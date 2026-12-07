@@ -211,7 +211,12 @@
       '@media(max-width:560px){.mh-fgrid{grid-template-columns:1fr}}',
       '.mh-fgrid input,.mh-fgrid select{width:100%!important;box-sizing:border-box;height:36px}',
       '.mh-drow{display:flex;gap:7px;flex-wrap:wrap;align-items:center}',
-      '.mh-drow input[type="date"]{width:146px!important;box-sizing:border-box;height:34px;padding:4px 9px}',
+      '.mh-dwrap{display:inline-flex;align-items:center;border:1px solid var(--c-b);border-radius:9px;background:var(--c-bg);overflow:hidden;height:34px;box-sizing:border-box;position:relative}',
+      '.mh-dwrap:focus-within{border-color:#0284c7}',
+      '.mh-dtxt{width:104px!important;border:none!important;background:transparent!important;padding:4px 6px 4px 9px!important;height:32px!important;font-size:12px!important;color:var(--c-t)!important;font-variant-numeric:tabular-nums}',
+      '.mh-dpick{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}',
+      '.mh-dcal{border:none;background:transparent;color:var(--c-m);cursor:pointer;padding:0 8px 0 3px;height:32px;display:inline-flex;align-items:center;font-size:12px}',
+      '.mh-dcal:hover{color:#0284c7}',
       '.mh-pill,.mh-btn{width:auto!important}',
       '.mh-bulk{position:sticky;top:8px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;border-radius:12px;background:linear-gradient(135deg,#0f172a,#1e293b);border:1.5px solid #0284c7;color:#fff;margin-bottom:12px;box-shadow:0 8px 24px rgba(2,132,199,.25)}',
       '.mh-twrap{background:var(--c-bg);border:1px solid var(--c-b);border-radius:14px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.05)}',
@@ -246,7 +251,14 @@
       S.loadedAt = Date.now(); S.error = '';
     } catch (e) { S.error = e.message; }
     S.loading = false;
-    render();
+    if ($('mhMainRoot') && S.view === 'history') {
+      updateHeaderCounts();
+      if (!isFilterFocused()) refreshJournalBody();
+    } else if ($('mhMainRoot') && isFilterFocused()) {
+      updateHeaderCounts();
+    } else {
+      render();
+    }
   }
 
   async function syncAfterChange() {
@@ -306,22 +318,42 @@
     return c;
   }
 
+  function isFilterFocused() {
+    var ae = document.activeElement;
+    if (!ae) return false;
+    var el = root();
+    if (!el || (typeof el.contains === 'function' && !el.contains(ae))) return false;
+    return /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName || '');
+  }
+
+  function updateHeaderCounts() {
+    var c = counts();
+    if ($('mhKpiUrgent')) $('mhKpiUrgent').textContent = c.urgent;
+    if ($('mhKpiSoon')) $('mhKpiSoon').textContent = c.soon;
+    if ($('mhKpiPending')) $('mhKpiPending').textContent = c.pending;
+    if ($('mhKpiReady')) $('mhKpiReady').textContent = c.readyDa;
+    var tp = $('mhTabEm_pending');
+    if (tp) { tp.textContent = c.pending || ''; tp.style.display = c.pending ? '' : 'none'; tp.className = c.pending > 0 ? 'hot' : ''; }
+    var th = $('mhTabEm_history');
+    if (th) { th.textContent = c.readyDa || ''; th.style.display = c.readyDa ? '' : 'none'; }
+  }
+
   function render() {
     var el = root(); if (!el) return;
     css(); ensureExtraCss();
     var c = counts();
-    var kp = function (v, l, color, view, extra) {
-      return '<div class="mh-kpi" style="--k:' + color + '" onclick="MaintenanceHub.go(\'' + view + '\'' + (extra ? ',\'' + extra + '\'' : '') + ')"><b>' + v + '</b><span>' + l + '</span></div>';
+    var kp = function (id, v, l, color, view, extra) {
+      return '<div class="mh-kpi" style="--k:' + color + '" onclick="MaintenanceHub.go(\'' + view + '\'' + (extra ? ',\'' + extra + '\'' : '') + ')"><b id="' + id + '">' + v + '</b><span>' + l + '</span></div>';
     };
     var tab = function (v, ic, l, n, hot) {
       return '<button class="mh-tab' + (S.view === v ? ' on' : '') + '" onclick="MaintenanceHub.go(\'' + v + '\')"><i class="fa-solid ' + ic + '"></i>' + l +
-        (n ? '<em' + (hot ? ' class="hot"' : '') + '>' + n + '</em>' : '') + '</button>';
+        '<em id="mhTabEm_' + v + '"' + (hot ? ' class="hot"' : '') + (n ? '' : ' style="display:none"') + '>' + (n || '') + '</em></button>';
     };
-    var h = '<div class="mh"><div class="mh-kpis">' +
-      kp(c.urgent, 'Vidanges urgentes', '#ef4444', 'todo', 'urgent') +
-      kp(c.soon, 'Bientôt dues', '#f59e0b', 'todo', 'soon') +
-      kp(c.pending, 'À valider', c.pending ? '#0284c7' : '#16a34a', 'pending') +
-      kp(c.readyDa, 'Journal (prêtes DA)', '#16a34a', 'history') +
+    var h = '<div id="mhMainRoot" class="mh"><div class="mh-kpis">' +
+      kp('mhKpiUrgent', c.urgent, 'Vidanges urgentes', '#ef4444', 'todo', 'urgent') +
+      kp('mhKpiSoon', c.soon, 'Bientôt dues', '#f59e0b', 'todo', 'soon') +
+      kp('mhKpiPending', c.pending, 'À valider', c.pending ? '#0284c7' : '#16a34a', 'pending') +
+      kp('mhKpiReady', c.readyDa, 'Journal (prêtes DA)', '#16a34a', 'history') +
       '</div><div class="mh-tabs">' +
       tab('todo', 'fa-oil-can', 'Flotte') +
       tab('pending', 'fa-inbox', 'À valider', c.pending, c.pending > 0) +
@@ -719,6 +751,14 @@
     if (bulk) bulk.innerHTML = bulkBarInnerHtml();
   }
 
+  function dateBoxHtml(key, txtId, pickId, isoVal) {
+    return '<span class="mh-dwrap">' +
+      '<input id="' + txtId + '" class="mh-dtxt" type="text" inputmode="numeric" maxlength="10" placeholder="JJ/MM/AAAA" value="' + esc(isoToFr(isoVal)) + '" oninput="MaintenanceHub.onJDateText(\'' + key + '\',this)" onblur="MaintenanceHub.onJDateBlur(\'' + key + '\',this)">' +
+      '<input id="' + pickId + '" class="mh-dpick" type="date" tabindex="-1" value="' + esc(isoVal) + '" onchange="MaintenanceHub.onJDatePick(\'' + key + '\',this.value)">' +
+      '<button type="button" class="mh-dcal" tabindex="-1" title="Choisir dans le calendrier" onclick="MaintenanceHub.openDatePicker(\'' + pickId + '\')"><i class="fa-regular fa-calendar"></i></button>' +
+    '</span>';
+  }
+
   function viewHistory() {
     var list = filteredJournal();
     var siteMap = {};
@@ -756,9 +796,9 @@
       '<div class="mh-drow">' +
         pp('all', 'Tout') + pp('today', 'Aujourd\'hui') + pp('7d', '7 jours') + pp('30d', '30 jours') + pp('month', 'Ce mois') +
         '<span class="mh-sub" style="margin-left:4px;font-weight:700">Du</span>' +
-        '<input id="mhJFrom" type="date" min="2000-01-01" max="2099-12-31" value="' + esc(S.jFrom) + '" oninput="MaintenanceHub.setJDate(\'jFrom\',this.value)" onchange="MaintenanceHub.setJDate(\'jFrom\',this.value)">' +
+        dateBoxHtml('jFrom', 'mhJFrom', 'mhJFromPick', S.jFrom) +
         '<span class="mh-sub" style="font-weight:700">Au</span>' +
-        '<input id="mhJTo" type="date" min="2000-01-01" max="2099-12-31" value="' + esc(S.jTo) + '" oninput="MaintenanceHub.setJDate(\'jTo\',this.value)" onchange="MaintenanceHub.setJDate(\'jTo\',this.value)">' +
+        dateBoxHtml('jTo', 'mhJTo', 'mhJToPick', S.jTo) +
         '<button type="button" class="mh-btn" onclick="MaintenanceHub.resetJFilters()"><i class="fa-solid fa-rotate-left"></i> Réinitialiser</button>' +
         '<span style="flex:1"></span>' +
         '<span id="mhJCount" class="mh-sub">' + journalSummaryHtml(list) + '</span>' +
@@ -1183,23 +1223,80 @@
     var bm = $('mhBulkMount'); if (bm) bm.innerHTML = '';
   }
 
+  function isoToFr(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+    return m ? (m[3] + '/' + m[2] + '/' + m[1]) : '';
+  }
+  function parseUserDate(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return '';
+    var m = /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/.exec(s);
+    var yr, mo, dy;
+    if (m) { dy = parseInt(m[1], 10); mo = parseInt(m[2], 10); yr = parseInt(m[3], 10); }
+    else if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s))) { yr = parseInt(m[1], 10); mo = parseInt(m[2], 10); dy = parseInt(m[3], 10); }
+    else if ((m = /^(\d{2})(\d{2})(\d{4})$/.exec(s))) { dy = parseInt(m[1], 10); mo = parseInt(m[2], 10); yr = parseInt(m[3], 10); }
+    else return null;
+    if (yr < 2000 || yr > 2099 || mo < 1 || mo > 12 || dy < 1 || dy > 31) return null;
+    var chk = new Date(yr, mo - 1, dy);
+    if (chk.getFullYear() !== yr || chk.getMonth() !== (mo - 1) || chk.getDate() !== dy) return null;
+    return String(yr) + '-' + String(mo).padStart(2, '0') + '-' + String(dy).padStart(2, '0');
+  }
   function syncJPills() {
     document.querySelectorAll('.mh-jpill').forEach(function (b) {
       b.classList.toggle('on', b.getAttribute('data-jp') === S.jPeriod);
     });
   }
+  function applyJDateIso(k, iso) {
+    S[k] = iso || '';
+    var pickEl = $(k === 'jFrom' ? 'mhJFromPick' : 'mhJToPick');
+    if (pickEl) pickEl.value = S[k];
+    S.jPeriod = (S.jFrom || S.jTo) ? 'custom' : 'all';
+    syncJPills();
+    refreshJournalBody();
+  }
   function setJSearch(v) { S.jSearch = v || ''; refreshJournalBody(); }
   function setJFilter(k, v) { S[k] = v; refreshJournalBody(); }
   function setJDate(k, v) {
-    S[k] = v || '';
-    S.jPeriod = (S.jFrom || S.jTo) ? 'custom' : 'all';
-    syncJPills();
-    if (!v || validDateBound(v, false)) refreshJournalBody();
+    var iso = parseUserDate(v);
+    if (iso === null) return;
+    var txtEl = $(k === 'jFrom' ? 'mhJFrom' : 'mhJTo');
+    if (txtEl) txtEl.value = iso ? isoToFr(iso) : '';
+    applyJDateIso(k, iso);
+  }
+  function onJDateText(k, inp) {
+    var raw = String((inp && inp.value) || '').trim();
+    if (!raw) { if (S[k]) applyJDateIso(k, ''); return; }
+    var iso = parseUserDate(raw);
+    if (iso) {
+      if (/^\d{8}$/.test(raw) && inp) inp.value = isoToFr(iso);
+      if (S[k] !== iso) applyJDateIso(k, iso);
+    } else if (S[k]) {
+      applyJDateIso(k, '');
+    }
+  }
+  function onJDateBlur(k, inp) {
+    var raw = String((inp && inp.value) || '').trim();
+    if (!raw) { if (S[k]) applyJDateIso(k, ''); return; }
+    var iso = parseUserDate(raw);
+    if (iso) { if (inp) inp.value = isoToFr(iso); if (S[k] !== iso) applyJDateIso(k, iso); }
+  }
+  function onJDatePick(k, isoVal) {
+    var iso = parseUserDate(isoVal) || '';
+    var txtEl = $(k === 'jFrom' ? 'mhJFrom' : 'mhJTo');
+    if (txtEl) txtEl.value = iso ? isoToFr(iso) : '';
+    applyJDateIso(k, iso);
+  }
+  function openDatePicker(pickId) {
+    var el = $(pickId); if (!el) return;
+    try { if (typeof el.showPicker === 'function') { el.showPicker(); return; } } catch (_) {}
+    try { el.click(); } catch (_) {}
   }
   function setJPeriod(p) {
     S.jPeriod = p; S.jFrom = ''; S.jTo = '';
     if ($('mhJFrom')) $('mhJFrom').value = '';
     if ($('mhJTo')) $('mhJTo').value = '';
+    if ($('mhJFromPick')) $('mhJFromPick').value = '';
+    if ($('mhJToPick')) $('mhJToPick').value = '';
     syncJPills();
     refreshJournalBody();
   }
@@ -1231,10 +1328,20 @@
   function setT(v) { S.tFilter = v; render(); }
   function togglePAll(on) { S.pAll = !!on; render(); }
   function refresh() { S.loadedAt = 0; load(true); }
-  function mount() { render(); load(false); }
+  function refreshLive() {
+    if (!$('mhMainRoot')) { mount(); return; }
+    updateHeaderCounts();
+    if (S.view === 'todo' && !isFilterFocused()) render();
+    load(false);
+  }
+  function mount() {
+    if ($('mhMainRoot') && isFilterFocused()) { refreshLive(); return; }
+    render();
+    load(false);
+  }
 
   window.MaintenanceHub = {
-    mount: mount, refresh: refresh, go: go, setTodo: setTodo, setSearch: setSearch,
+    mount: mount, refresh: refresh, refreshLive: refreshLive, go: go, setTodo: setTodo, setSearch: setSearch,
     openTruck: openTruck, setT: setT, togglePAll: togglePAll,
     newVidange: newVidange, nvPick: nvPick, nvUpdPrev: nvUpdPrev, doNewVidange: doNewVidange,
     qualify: qualify, updQualPrev: updQualPrev, doQualify: doQualify, quickValidate: quickValidate,
@@ -1242,13 +1349,17 @@
     downloadDa: downloadDa, downloadBulk: downloadBulk, exportCsv: exportCsv, pdf: pdf,
     toggleSel: toggleSel, selAllVis: selAllVis, clearSel: clearSel,
     setJSearch: setJSearch, setJFilter: setJFilter, setJDate: setJDate,
+    onJDateText: onJDateText, onJDateBlur: onJDateBlur, onJDatePick: onJDatePick, openDatePicker: openDatePicker,
     setJPeriod: setJPeriod, resetJFilters: resetJFilters, openJournalForTruck: openJournalForTruck
   };
 
   function patch() {
     if (!window.ui || window.ui.__mhPatchedV5) return false;
     window.ui.__mhPatchedV5 = true;
-    window.ui.renderVidangeSection = function () { mount(); };
+    window.ui.renderVidangeSection = function (forceMount) {
+      if (forceMount && !$('mhMainRoot')) mount();
+      else refreshLive();
+    };
     window.ui.quickAddVidange = function (devId) { newVidange(devId, 'Vidange'); };
     var origFetch = window.ui.fetchAndRenderMaintenance;
     window.ui.fetchAndRenderMaintenance = async function () {

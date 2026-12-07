@@ -1955,7 +1955,7 @@ renderDecouchageList() {
     }
     if (tabName === 'fuelSection') this.renderFuelSection();
     if (tabName === 'vidangePageSection' && window.VidangeCenter) window.VidangeCenter.mount();
-    if (tabName === 'vidangeSection') this.renderVidangeSection(); 
+    if (tabName === 'vidangeSection') this.renderVidangeSection(true); 
     if (tabName === 'atelierSection') {
       // Atelier Biskra lives under the "Maintenance" menu button (data-tab="vidangeSection")
       const mBtn = document.querySelector('[data-tab="vidangeSection"]');
@@ -2138,7 +2138,13 @@ renderDecouchageList() {
         } 
         else if (activeTab === 'fuelSection') { this.renderFuelSection(); } 
         else if (activeTab === 'vidangePageSection' && window.VidangeCenter) { window.VidangeCenter.refreshLive(); }
-        else if (activeTab === 'vidangeSection') { this.renderVidangeSection(); }
+        else if (activeTab === 'vidangeSection') {
+          const ae = document.activeElement;
+          if (!(ae && ae.closest && ae.closest('#vidangeSectionContainer'))) {
+            if (window.MaintenanceHub) window.MaintenanceHub.refreshLive();
+            else this.renderVidangeSection(false);
+          }
+        }
     });
   }
 
