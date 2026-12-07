@@ -4066,6 +4066,11 @@ exportRefuelCSV() {
     if (!gridEl) return;
     var allT = (typeof app!=='undefined'?app.getAllTrucks():[]) || [];
     var db = this.truckDbCache || [];
+    if (!allT.length && db.length) {
+      allT = db.filter(function(d){ return d && d.deviceId && d.deviceId !== 'undefined'; }).map(function(d){
+        return { id: String(d.deviceId), deviceId: String(d.deviceId), name: d.truckName || String(d.deviceId), fuelPercentage: d.lastFuelPercent || 0, fuelLiters: d.lastFuelLiters || 0, lat: d.lat || 0, lng: d.lng || 0 };
+      });
+    }
     var q = (this.naftalSearchQuery||'').toLowerCase();
     // Show ALL trucks — even those without carteNaftal (they show with ⚠️ badge)
     var naftalTrucks = allT.filter(function(t) {

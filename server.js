@@ -2898,11 +2898,13 @@ async function runVidangeDetection(truck, dbTruck, config) {
   if (maintLocations.length === 0) return;
 
   let odometerKm = 0;
-  const modelName = truck.model ? truck.model.toUpperCase() : "";
+  const modelName = `${truck.model || ''} ${truckName || ''}`.toUpperCase();
   if ((modelName.includes('HOWO') || !truck.params?.io192) && truck.odometer) {
     odometerKm = parseFloat(truck.odometer) || 0;
-  } else {
-    odometerKm = (parseInt(truck.params?.io192) || 0) / 1000;
+  } else if (truck.params?.io192) {
+    odometerKm = (parseInt(truck.params.io192, 10) || 0) / 1000;
+  } else if (truck.odometer) {
+    odometerKm = parseFloat(truck.odometer) || 0;
   }
   odometerKm = Math.round(odometerKm);
   // ✅ Apply vidange override (if user/auto already confirmed a vidange for the upcoming milestone)
@@ -3476,12 +3478,21 @@ async function runFleetBot() {
       }
     }
 
+    const _mUp = `${truck.model || dbTruck.model || ''} ${truckName || ''}`.toUpperCase();
+    const liveOdoKm = Math.round(
+      ((_mUp.includes('HOWO') || !truck.params?.io192) && truck.odometer)
+        ? (parseFloat(truck.odometer) || 0)
+        : (truck.params?.io192 ? ((parseInt(truck.params.io192, 10) || 0) / 1000) : (parseFloat(truck.odometer) || parseFloat(dbTruck.odometer) || 0))
+    );
+
     let payload = {
       truckName, lastUpdate: now, lastFuelLiters: currentLiters,
       lastFuelPercent: fuelData.percent || 0,
       lat: finalLat, lng: finalLng, speed, params: truck.params,
       engineState: nextEngineState
     };
+    if (liveOdoKm > 0) payload.odometer = liveOdoKm;
+    if (truck.model) payload.model = truck.model;
 
     // Run vidange/maintenance zone detection + non-blocking email alerts
     const freshDbTruck = { ...dbTruck.toObject(), ...payload };

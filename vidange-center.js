@@ -106,28 +106,46 @@
   function isCancelled(x) { return /^annul|cancel/i.test(String((x && x.status) || '')); }
   function isVidangeEntry(x) { return x && !isCancelled(x) && /vidange/i.test(String(x.type || '')); }
 
-  function resolveLastVidange(devId) {
-    var id = String(devId || '');
+  function normCode(name) {
+    var m = String(name || '').toUpperCase().match(/\b(T\s*\d{2,4})\b/);
+    return m ? m[1].replace(/\s+/g, '') : String(name || '').trim().toUpperCase();
+  }
+
+  function resolveLastVidange(devId, tName) {
+    var id = String(devId || ''), codeKey = normCode(tName);
     var hist = S.logs.filter(function (x) {
-      return String(x.deviceId) === id && isVidangeEntry(x) && Number(x.odometer) > 0;
-    }).sort(function (a, b) {
-      return (Number(b.odometer) - Number(a.odometer)) || (new Date(b.date || 0) - new Date(a.date || 0));
-    });
+      if (!isVidangeEntry(x)) return false;
+      var xDev = String(x.deviceId || '');
+      if (xDev && xDev !== 'undefined') return xDev === id;
+      return !!(codeKey && normCode(x.truckName) === codeKey);
+    }).slice();
 
     var root = fc();
     var ovrMap = root.VIDANGE_OVERRIDES || root.vidangeOverrides || {};
     var ovr = ovrMap[id] || null;
     var ovrKm = ovr ? Math.round(Number(ovr.lastVidangeKm || ovr.odometerAtConfirm || ovr.skipUntilKm) || 0) : 0;
-    var topLog = hist[0] || null;
-    var logKm = topLog ? Math.round(Number(topLog.odometer) || 0) : 0;
 
-    if (logKm >= ovrKm && logKm > 0) {
-      return { lastKm: logKm, lastDate: topLog.date || topLog.createdAt || null, lastLoc: topLog.location || '', count: hist.length, hist: hist };
+    if (ovrKm > 0 && !hist.some(function (x) { return Math.abs((Number(x.odometer) || 0) - ovrKm) <= 100; })) {
+      hist.push({
+        id: '', isBaseline: true, deviceId: id, truckName: tName || (ovr && ovr.truckName) || id,
+        type: 'Vidange', odometer: ovrKm, date: (ovr && ovr.confirmedAt) || null,
+        location: 'Référence Système', note: (ovr && ovr.note) || 'Dernière vidange confirmée'
+      });
     }
-    if (ovrKm > 0) {
-      return { lastKm: ovrKm, lastDate: ovr.confirmedAt || (topLog && topLog.date) || null, lastLoc: (topLog && topLog.location) || '', count: Math.max(1, hist.length), hist: hist };
-    }
-    return { lastKm: 0, lastDate: null, lastLoc: '', count: hist.length, hist: hist };
+
+    hist.sort(function (a, b) {
+      return (Number(b.odometer || 0) - Number(a.odometer || 0)) || (new Date(b.date || 0) - new Date(a.date || 0));
+    });
+
+    var top = hist.find(function (x) { return Number(x.odometer) > 0; }) || null;
+    var bestKm = top ? Math.round(Number(top.odometer) || 0) : 0;
+    return {
+      lastKm: bestKm,
+      lastDate: top ? (top.date || top.createdAt || null) : null,
+      lastLoc: top ? (top.location || '') : '',
+      count: hist.length,
+      hist: hist
+    };
   }
 
   function closestPackKm(km, rule) {
@@ -139,7 +157,7 @@
   function computeTruckEntry(t) {
     var odo = Math.round(Number(t.odometer) || 0);
     var rule = resolveTruckRule(t.id);
-    var lv = resolveLastVidange(t.id);
+    var lv = resolveLastVidange(t.id, t.name);
     var calcFn = (typeof calculateVidangeStatus === 'function' && calculateVidangeStatus) || window.calculateVidangeStatus;
     var calc = calcFn
       ? calcFn(odo, { vidangeStartKm: rule.startKm, vidangeRotationKm: rule.rotKm, vidangeAlertKm: rule.alertKm }, lv.lastKm || null)
@@ -176,8 +194,9 @@
     var st = document.createElement('style');
     st.id = 'vcCss';
     st.textContent = [
-      '.vc{--bg:#131c2e;--surf:#0c1322;--head:#19253b;--bd:rgba(255,255,255,.11);--tx:#f1f5f9;--mu:#94a3b8;color:var(--tx);padding:4px 0 24px}',
-      ':root[data-theme="light"] .vc{--bg:#ffffff;--surf:#f8fafc;--head:#f1f5f9;--bd:#e2e8f0;--tx:#0f172a;--mu:#475569}',
+      '.vc,.vc-ov{--bg:#131c2e;--surf:#0c1322;--head:#19253b;--bd:rgba(255,255,255,.13);--tx:#f1f5f9;--mu:#94a3b8;color:var(--tx)}',
+      '.vc{padding:4px 0 24px}',
+      ':root[data-theme="light"] .vc,:root[data-theme="light"] .vc-ov{--bg:#ffffff;--surf:#f8fafc;--head:#f1f5f9;--bd:#cbd5e1;--tx:#0f172a;--mu:#475569}',
       '.vc-hero{background:var(--bg);border:1px solid var(--bd);border-radius:16px;padding:18px 20px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;box-shadow:0 2px 10px rgba(0,0,0,.05)}',
       '.vc-calbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}',
       '.vc-chip{font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:var(--head);border:1px solid var(--bd);color:var(--mu);display:inline-flex;align-items:center;gap:5px}',
@@ -211,12 +230,10 @@
       '.vc-tbl{width:100%;border-collapse:collapse;font-size:12px;background:var(--bg)}',
       '.vc-tbl th{background:var(--head);color:var(--mu);font-size:10px;font-weight:800;text-transform:uppercase;padding:11px 12px;text-align:left;border-bottom:1px solid var(--bd)}',
       '.vc-tbl td{padding:11px 12px;border-bottom:1px solid var(--bd);vertical-align:middle}',
-      '.vc-ov{position:fixed;inset:0;background:rgba(15,23,42,.68);backdrop-filter:blur(3px);z-index:10060;display:flex;align-items:center;justify-content:center;padding:16px}',
-      '.vc-dlg{background:var(--bg-elevated,#1a2332);color:var(--text-primary,#f1f5f9);border:1px solid rgba(148,163,184,.25);border-radius:16px;width:100%;max-width:540px;padding:20px;max-height:90vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.4)}',
-      ':root[data-theme="light"] .vc-dlg{background:#ffffff;color:#0f172a;border-color:#cbd5e1}',
-      '.vc-dlg label{display:block;font-size:11px;font-weight:700;color:#64748b;margin:10px 0 4px}',
-      '.vc-dlg input,.vc-dlg select{width:100%!important;box-sizing:border-box;padding:8px 11px;border-radius:9px;border:1px solid rgba(148,163,184,.35);background:var(--bg-surface,#0f172a);color:inherit;font-size:12px}',
-      ':root[data-theme="light"] .vc-dlg input,:root[data-theme="light"] .vc-dlg select{background:#f8fafc;color:#0f172a;border-color:#cbd5e1}'
+      '.vc-ov{position:fixed;inset:0;background:rgba(15,23,42,.72);backdrop-filter:blur(4px);z-index:100060;display:flex;align-items:center;justify-content:center;padding:16px}',
+      '.vc-dlg{background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:16px;width:100%;max-width:560px;padding:22px;max-height:90vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.45)}',
+      '.vc-dlg label{display:block;font-size:11px;font-weight:700;color:var(--mu);margin:10px 0 4px}',
+      '.vc-dlg input,.vc-dlg select{width:100%!important;box-sizing:border-box;padding:9px 11px;border-radius:9px;border:1px solid var(--bd);background:var(--surf);color:var(--tx);font-size:12.5px;font-family:inherit}'
     ].join('\n');
     document.head.appendChild(st);
   }
@@ -486,6 +503,7 @@
   // ───────────────────────── MANUAL VIDANGE IN HISTORY & MODALS ─────────────────────────
   function closeDlg() { var ov = $('vcOv'); if (ov) ov.remove(); }
   function openModal(html) {
+    injectCss();
     closeDlg();
     var ov = document.createElement('div');
     ov.id = 'vcOv'; ov.className = 'vc-ov';
@@ -509,25 +527,28 @@
   function openCreate(devId) {
     var list = trucks().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'fr', { numeric: true }); });
     var t = devId ? truckById(devId) : (list[0] || null);
-    var km = t ? Math.round(Number(t.odometer) || 0) : 0;
+    var lv = t ? resolveLastVidange(t.id, t.name) : { lastKm: 0 };
+    var km = t ? (Math.round(Number(t.odometer) || 0) || lv.lastKm || 0) : 0;
     var today = new Date().toISOString().slice(0, 10);
     var locs = (fc().CUSTOM_LOCATIONS || []).filter(function (l) { return l.type === 'maintenance'; });
 
     openModal(
-      '<h3 style="margin:0 0 4px;font-size:17px"><i class="fa-solid fa-oil-can" style="color:#f59e0b"></i> Enregistrer une Vidange dans l\'Historique</h3>' +
-      '<div style="font-size:11.5px;color:#64748b;margin-bottom:8px">Met à jour l\'historique et recalcule automatiquement la prochaine échéance de ce camion.</div>' +
+      '<h3 style="margin:0 0 4px;font-size:17px"><i class="fa-solid fa-oil-can" style="color:#f59e0b"></i> Déclarer une Vidange (Historique)</h3>' +
+      '<div style="font-size:11.5px;color:var(--mu);margin-bottom:8px">Enregistre la vidange dans l\'historique et recalcule immédiatement la prochaine échéance.</div>' +
       '<label>Camion / Tracteur</label>' +
       '<select id="vcCrTruck" onchange="VidangeCenter.onPickCreateTruck(this.value)">' +
         list.map(function (k) {
-          return '<option value="' + esc(k.id) + '"' + (t && String(k.id) === String(t.id) ? ' selected' : '') + '>' + esc(k.name) + ' — actuel ' + num(k.odometer) + ' km</option>';
+          var m = truckMeta(k.id, k.name);
+          var immStr = m.immatriculation ? ' [' + m.immatriculation + ']' : '';
+          return '<option value="' + esc(k.id) + '"' + (t && String(k.id) === String(t.id) ? ' selected' : '') + '>' + esc(k.name + immStr) + ' — ' + num(k.odometer) + ' km</option>';
         }).join('') +
       '</select>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
         '<div><label>Date de la vidange</label><input id="vcCrDate" type="date" value="' + today + '"></div>' +
-        '<div><label>Compteur à la vidange (km)</label><input id="vcCrKm" type="number" min="1" value="' + km + '" oninput="VidangeCenter.updCreatePreview()"></div>' +
+        '<div><label>Compteur à la vidange (km)</label><input id="vcCrKm" type="number" min="1" value="' + (km || '') + '" placeholder="Saisir km…" oninput="VidangeCenter.updCreatePreview()"></div>' +
       '</div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
-        '<div><label>Atelier / Site</label><input id="vcCrLoc" type="text" list="vcMaintSitesDl" placeholder="Ex: Atelier MAN / Biskra">' +
+        '<div><label>Atelier / Site</label><input id="vcCrLoc" type="text" list="vcMaintSitesDl" placeholder="Ex: Maghreb Truck Company SPA">' +
           '<datalist id="vcMaintSitesDl">' + locs.map(function (l) { return '<option value="' + esc(l.name) + '">'; }).join('') + '</datalist></div>' +
         '<div><label>Coût (DA, optionnel)</label><input id="vcCrCost" type="number" min="0" placeholder="0"></div>' +
       '</div>' +
@@ -536,17 +557,21 @@
         '<div><label>Huile / Filtres / Note</label><input id="vcCrNote" type="text" placeholder="Ex: 15W40 + filtres complets"></div>' +
       '</div>' +
       '<div id="vcCrPrev">' + (t ? buildCreatePreviewHtml(t.id, km) : '') + '</div>' +
+      '<div id="vcCrErr" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);color:#ef4444;font-size:12px;font-weight:700"></div>' +
       '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:16px">' +
         '<button type="button" class="vc-btn" onclick="VidangeCenter.closeDlg()">Annuler</button>' +
-        '<button type="button" class="vc-btn ok" onclick="VidangeCenter.submitCreate(false)"><i class="fa-solid fa-check"></i> Enregistrer</button>' +
-        '<button type="button" class="vc-btn da" onclick="VidangeCenter.submitCreate(true)"><i class="fa-solid fa-file-word"></i> Enregistrer &amp; DA .docx</button>' +
+        '<button type="button" id="vcCrBtnOk" class="vc-btn ok" onclick="VidangeCenter.submitCreate(false)"><i class="fa-solid fa-check"></i> Déclarer &amp; Enregistrer</button>' +
+        '<button type="button" id="vcCrBtnDa" class="vc-btn da" onclick="VidangeCenter.submitCreate(true)"><i class="fa-solid fa-file-word"></i> Enregistrer &amp; DA .docx</button>' +
       '</div>'
     );
   }
 
   function onPickCreateTruck(devId) {
     var t = truckById(devId);
-    if (t && $('vcCrKm')) $('vcCrKm').value = Math.round(Number(t.odometer) || 0);
+    if (t && $('vcCrKm')) {
+      var lv = resolveLastVidange(t.id, t.name);
+      $('vcCrKm').value = Math.round(Number(t.odometer) || 0) || lv.lastKm || '';
+    }
     updCreatePreview();
   }
   function updCreatePreview() {
@@ -557,6 +582,8 @@
   }
 
   async function submitCreate(andDownloadDa) {
+    var errEl = $('vcCrErr');
+    var showErr = function (m) { if (errEl) { errEl.style.display = 'block'; errEl.textContent = m; } toast(m, 'warning'); };
     var devId = ($('vcCrTruck') && $('vcCrTruck').value) || '';
     var km = Math.round(Number($('vcCrKm') && $('vcCrKm').value) || 0);
     var dt = ($('vcCrDate') && $('vcCrDate').value) || new Date().toISOString().slice(0, 10);
@@ -565,8 +592,10 @@
     var tech = (($('vcCrTech') && $('vcCrTech').value) || '').trim();
     var note = (($('vcCrNote') && $('vcCrNote').value) || '').trim();
     var t = truckById(devId);
-    if (!t) { toast('Veuillez sélectionner un camion.', 'warning'); return; }
-    if (km <= 0) { toast('Veuillez saisir un kilométrage valide (> 0 km).', 'warning'); return; }
+    if (!t) { showErr('Veuillez sélectionner un camion.'); return; }
+    if (km <= 0) { showErr('Veuillez saisir le compteur kilométrique (> 0 km).'); return; }
+    if ($('vcCrBtnOk')) $('vcCrBtnOk').disabled = true;
+    if ($('vcCrBtnDa')) $('vcCrBtnDa').disabled = true;
     var meta = truckMeta(t.id, t.name);
     try {
       var res = await api('/api/maintenance/add', 'POST', {
@@ -577,12 +606,16 @@
         status: 'termine', isAuto: false, verified: true
       });
       closeDlg();
-      toast('✅ Vidange enregistrée pour ' + t.name + ' (' + num(km) + ' km).', 'success');
+      toast('✅ Vidange déclarée pour ' + t.name + ' (' + num(km) + ' km).', 'success');
       await syncAll();
       if (andDownloadDa && res && res.id && window.MaintenanceHub && MaintenanceHub.downloadDa) {
         await MaintenanceHub.downloadDa(String(res.id));
       }
-    } catch (e) { toast('Erreur : ' + e.message, 'error'); }
+    } catch (e) {
+      if ($('vcCrBtnOk')) $('vcCrBtnOk').disabled = false;
+      if ($('vcCrBtnDa')) $('vcCrBtnDa').disabled = false;
+      showErr('Erreur serveur : ' + e.message);
+    }
   }
 
   function openHistory(devId) {
@@ -598,22 +631,25 @@
     });
 
     var rowsHtml = e.hist.length
-      ? '<div style="border:1px solid rgba(148,163,184,.28);border-radius:11px;overflow:hidden;margin-top:10px"><table class="vc-tbl"><thead><tr>' +
-          '<th>Date</th><th>Compteur</th><th>Intervalle</th><th>Site / Note</th><th style="text-align:right">Actions</th>' +
-        '</tr></thead><tbody>' + e.hist.map(function (x) {
+      ? '<div style="border:1px solid var(--bd);border-radius:11px;overflow:hidden;margin-top:10px"><table class="vc-tbl"><thead><tr>' +
+          '<th>Date</th><th>Compteur</th><th>Intervalle</th><th>Site / Source</th><th style="text-align:right">Actions</th>' +
+        '</tr></thead><tbody>' + e.hist.map(function (x, idx) {
           var xid = String(x.id || x._id || '');
-          var dl = deltaMap[xid] || 0;
+          var key = xid || ('base_' + idx);
+          var dl = deltaMap[key] || 0;
           return '<tr>' +
             '<td style="white-space:nowrap;font-weight:700">' + fmtD(x.date) + '</td>' +
-            '<td style="font-family:monospace;font-weight:800">' + num(x.odometer) + ' km</td>' +
+            '<td style="font-family:monospace;font-weight:800">' + (Number(x.odometer) > 0 ? num(x.odometer) + ' km' : '—') + '</td>' +
             '<td>' + (dl > 0 ? '<span class="vc-chip">+' + num(dl) + ' km</span>' : '—') + '</td>' +
-            '<td style="font-size:11px">' + esc(x.location || '—') + (x.note ? '<div style="color:#64748b">' + esc(x.note) + '</div>' : '') + '</td>' +
+            '<td style="font-size:11px">' + esc(x.location || '—') + (x.note ? '<div style="color:var(--mu)">' + esc(x.note) + '</div>' : '') + '</td>' +
             '<td style="text-align:right;white-space:nowrap">' +
-              (xid ? '<button type="button" class="vc-btn da" style="padding:4px 8px;font-size:10.5px" onclick="if(window.MaintenanceHub)MaintenanceHub.downloadDa(\'' + esc(xid) + '\')" title="Télécharger DA .docx"><i class="fa-solid fa-file-word"></i> DA</button> ' : '') +
-              (xid ? '<button type="button" class="vc-btn" style="padding:4px 8px;font-size:10.5px;color:#ef4444" onclick="VidangeCenter.delHist(\'' + esc(xid) + '\',\'' + esc(e.id) + '\')"><i class="fa-solid fa-trash"></i></button>' : '') +
+              (x.isBaseline
+                ? '<span class="vc-chip" title="Dernière vidange confirmée en base">Réf. confirmée</span>'
+                : (xid ? '<button type="button" class="vc-btn da" style="padding:4px 8px;font-size:10.5px" onclick="if(window.MaintenanceHub)MaintenanceHub.downloadDa(\'' + esc(xid) + '\')" title="Télécharger DA .docx"><i class="fa-solid fa-file-word"></i> DA</button> ' +
+                    '<button type="button" class="vc-btn" style="padding:4px 8px;font-size:10.5px;color:#ef4444" onclick="VidangeCenter.delHist(\'' + esc(xid) + '\',\'' + esc(e.id) + '\')"><i class="fa-solid fa-trash"></i></button>' : '')) +
             '</td></tr>';
         }).join('') + '</tbody></table></div>'
-      : '<div style="padding:26px 12px;text-align:center;color:#64748b;border:1px dashed rgba(148,163,184,.35);border-radius:11px;margin-top:10px">Aucune vidange enregistrée dans l\'historique pour ce camion.</div>';
+      : '<div style="padding:26px 12px;text-align:center;color:var(--mu);border:1px dashed var(--bd);border-radius:11px;margin-top:10px">Aucune vidange enregistrée dans l\'historique pour ce camion.</div>';
 
     openModal(
       '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">' +

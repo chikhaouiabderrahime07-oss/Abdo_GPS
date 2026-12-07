@@ -135,6 +135,7 @@
     return false;
   }
   function canDownloadDa(x) {
+    if (!x || x.isBaseline) return false;
     var s = stOf(x);
     if (s === 'annule') return false;
     if (isPending(x)) return false;
@@ -149,8 +150,8 @@
     st.textContent = [
       '#vidangeSection .controls-section>h2{display:none}',
       '#vidangeSection .controls-section{background:transparent;border:none;box-shadow:none;padding:0}',
-      '.mh{--c-bg:#141d2e;--c-surf:#0d1422;--c-head:#1a253a;--c-b:rgba(255,255,255,.12);--c-t:#f1f5f9;--c-m:#94a3b8;--c-hov:rgba(56,189,248,.06);--c-sel:rgba(14,165,233,.15);color:var(--c-t)}',
-      ':root[data-theme="light"] .mh{--c-bg:#ffffff;--c-surf:#f8fafc;--c-head:#f1f5f9;--c-b:#e2e8f0;--c-t:#0f172a;--c-m:#475569;--c-hov:#f8fafc;--c-sel:#e0f2fe}',
+      '.mh,.mh-ov{--c-bg:#141d2e;--c-surf:#0d1422;--c-head:#1a253a;--c-b:rgba(255,255,255,.13);--c-t:#f1f5f9;--c-m:#94a3b8;--c-hov:rgba(56,189,248,.06);--c-sel:rgba(14,165,233,.15);color:var(--c-t)}',
+      ':root[data-theme="light"] .mh,:root[data-theme="light"] .mh-ov{--c-bg:#ffffff;--c-surf:#f8fafc;--c-head:#f1f5f9;--c-b:#cbd5e1;--c-t:#0f172a;--c-m:#475569;--c-hov:#f8fafc;--c-sel:#e0f2fe}',
       '.mh-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-bottom:14px}',
       '.mh-kpi{background:var(--c-bg);border:1px solid var(--c-b);border-radius:13px;padding:12px 15px;cursor:pointer;transition:.15s;position:relative;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06)}',
       '.mh-kpi:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--k,#64748b)}',
@@ -205,6 +206,13 @@
       '.mh-insight.bad{background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.35)}',
       '.mh-insight.good{background:rgba(16,185,129,.1);border-color:rgba(16,185,129,.35)}',
       '.mh-fbox{background:var(--c-bg);border:1px solid var(--c-b);border-radius:14px;padding:14px;margin-bottom:12px;display:flex;flex-direction:column;gap:10px;box-shadow:0 1px 4px rgba(0,0,0,.05)}',
+      '.mh-fgrid{display:grid;grid-template-columns:minmax(220px,2fr) repeat(3,minmax(160px,1fr));gap:8px;align-items:center}',
+      '@media(max-width:920px){.mh-fgrid{grid-template-columns:1fr 1fr}}',
+      '@media(max-width:560px){.mh-fgrid{grid-template-columns:1fr}}',
+      '.mh-fgrid input,.mh-fgrid select{width:100%!important;box-sizing:border-box;height:36px}',
+      '.mh-drow{display:flex;gap:7px;flex-wrap:wrap;align-items:center}',
+      '.mh-drow input[type="date"]{width:146px!important;box-sizing:border-box;height:34px;padding:4px 9px}',
+      '.mh-pill,.mh-btn{width:auto!important}',
       '.mh-bulk{position:sticky;top:8px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;border-radius:12px;background:linear-gradient(135deg,#0f172a,#1e293b);border:1.5px solid #0284c7;color:#fff;margin-bottom:12px;box-shadow:0 8px 24px rgba(2,132,199,.25)}',
       '.mh-twrap{background:var(--c-bg);border:1px solid var(--c-b);border-radius:14px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.05)}',
       '.mh-tbl{width:100%;border-collapse:collapse;font-size:12px}',
@@ -212,14 +220,12 @@
       '.mh-tbl td{padding:11px 12px;border-bottom:1px solid var(--c-b);vertical-align:middle;color:var(--c-t)}',
       '.mh-tbl tbody tr:hover{background:var(--c-hov)}',
       '.mh-tbl tbody tr.sel{background:var(--c-sel)}',
-      '.mh-chk{width:17px;height:17px;accent-color:#0284c7;cursor:pointer}',
-      '.mh-ov{position:fixed;inset:0;background:rgba(15,23,42,.68);backdrop-filter:blur(3px);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px}',
-      '.mh-dlg{background:var(--bg-elevated,#1a2332);color:var(--text-primary,#f1f5f9);border:1px solid var(--border,rgba(255,255,255,.15));border-radius:16px;width:100%;max-width:480px;padding:20px;max-height:92vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.4)}',
-      ':root[data-theme="light"] .mh-dlg{background:#ffffff;color:#0f172a;border-color:#cbd5e1}',
+      '.mh-chk{width:17px!important;height:17px!important;accent-color:#0284c7;cursor:pointer}',
+      '.mh-ov{position:fixed;inset:0;background:rgba(15,23,42,.72);backdrop-filter:blur(4px);z-index:100050;display:flex;align-items:center;justify-content:center;padding:16px}',
+      '.mh-dlg{background:var(--c-bg);color:var(--c-t);border:1px solid var(--c-b);border-radius:16px;width:100%;max-width:500px;padding:22px;max-height:92vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.45)}',
       '.mh-dlg h3{margin:0 0 4px;font-size:17px}',
-      '.mh-dlg label{display:block;font-size:11px;font-weight:700;color:var(--text-muted,#64748b);margin:10px 0 4px}',
-      '.mh-dlg input,.mh-dlg select,.mh-dlg textarea{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,.35);background:var(--bg-surface,#0f172a);color:inherit;font-size:12px;font-family:inherit}',
-      ':root[data-theme="light"] .mh-dlg input,:root[data-theme="light"] .mh-dlg select,:root[data-theme="light"] .mh-dlg textarea{background:#f8fafc;color:#0f172a;border-color:#cbd5e1}',
+      '.mh-dlg label{display:block;font-size:11px;font-weight:700;color:var(--c-m);margin:10px 0 4px}',
+      '.mh-dlg input,.mh-dlg select,.mh-dlg textarea{width:100%!important;box-sizing:border-box;padding:8px 11px;border-radius:9px;border:1px solid var(--c-b);background:var(--c-surf);color:var(--c-t);font-size:12.5px;font-family:inherit}',
       '.mh-note{font-size:11px;padding:10px 12px;border-radius:9px;background:rgba(2,132,199,.1);border:1px solid rgba(2,132,199,.3);margin-top:12px}'
     ].join('\n');
     document.head.appendChild(st);
@@ -488,15 +494,49 @@
     return m.length ? '<div class="mh-insight ' + type + '"><i class="fa-solid fa-lightbulb" style="margin-top:2px"></i><div>' + m.join('<br>') + '</div></div>' : '';
   }
 
+  function journalLogs() {
+    var baseList = S.logs.slice();
+    var ovrMap = fc().VIDANGE_OVERRIDES || fc().vidangeOverrides || {};
+    Object.keys(ovrMap).forEach(function (devId) {
+      var o = ovrMap[devId];
+      var km = o ? Math.round(Number(o.lastVidangeKm || o.odometerAtConfirm || 0)) : 0;
+      if (!(km > 0)) return;
+      var hasMatch = baseList.some(function (x) {
+        return String(x.deviceId) === String(devId) && isVid(x) && stOf(x) !== 'annule' && Math.abs((Number(x.odometer) || 0) - km) <= 100;
+      });
+      if (!hasMatch) {
+        var t = truckById(devId), meta = truckDbMeta(devId, o.truckName);
+        baseList.push({
+          id: 'ovr_' + devId, isBaseline: true, deviceId: String(devId),
+          truckName: (t && t.name) || o.truckName || meta.truckName || String(devId),
+          type: 'Vidange', odometer: km, date: o.confirmedAt || null,
+          location: 'Référence Système', note: o.note || 'Dernière vidange confirmée',
+          status: 'termine', isAuto: false, verified: true
+        });
+      }
+    });
+    return baseList;
+  }
+
+  function validDateBound(s, endOfDay) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+    if (!m) return null;
+    var yr = parseInt(m[1], 10);
+    if (!yr || yr < 1995 || yr > 2100) return null;
+    var dt = new Date(s + (endOfDay ? 'T23:59:59' : 'T00:00:00'));
+    return isNaN(dt) ? null : dt;
+  }
+
   function truckTimelineHtml(devId, st) {
     var f = S.tFilter;
-    var list = S.logs.filter(function (x) { return String(x.deviceId) === String(devId); })
+    var allForTruck = journalLogs().filter(function (x) { return String(x.deviceId) === String(devId); });
+    var list = allForTruck
       .filter(function (x) { return f === 'all' || (f === 'vidange' ? isVid(x) : !isVid(x)); })
       .sort(function (a, b) { return dateOf(b) - dateOf(a); });
     var prevKm = {};
     st.points.forEach(function (p, i) { if (p.id) prevKm[p.id] = i > 0 ? p.km - st.points[i - 1].km : 0; });
     var pill = function (v, l) { return '<button class="mh-pill' + (f === v ? ' on' : '') + '" onclick="MaintenanceHub.setT(\'' + v + '\')">' + l + '</button>'; };
-    var h = '<div class="mh-bar">' + pill('all', 'Tout (' + S.logs.filter(function (x) { return String(x.deviceId) === String(devId); }).length + ')') + pill('vidange', '🛢 Vidanges') + pill('other', '🛑 Plaquettes & Autres') + '</div>';
+    var h = '<div class="mh-bar">' + pill('all', 'Tout (' + allForTruck.length + ')') + pill('vidange', '🛢 Vidanges') + pill('other', '🛑 Plaquettes & Autres') + '</div>';
     if (!list.length) return h + '<div class="mh-twrap"><div class="mh-empty">Aucun historique pour ce camion</div></div>';
     return h + renderJournalTable(list, false, prevKm);
   }
@@ -519,7 +559,10 @@
     else if (S.jPeriod === '30d') pStart = new Date(now.getTime() - 30 * 86400000);
     else if (S.jPeriod === 'month') pStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
-    return S.logs.filter(function (x) {
+    var dFrom = validDateBound(S.jFrom, false);
+    var dTo = validDateBound(S.jTo, true);
+
+    return journalLogs().filter(function (x) {
       var s = stOf(x), eType = effType(x), pend = isPending(x), ready = canDownloadDa(x);
       // Status filter
       if (S.jStatus === 'ready' && !ready) return false;
@@ -539,8 +582,8 @@
       // Period & custom dates
       var dt = dateOf(x);
       if (pStart && dt < pStart) return false;
-      if (S.jFrom && dt < new Date(S.jFrom + 'T00:00:00')) return false;
-      if (S.jTo && dt > new Date(S.jTo + 'T23:59:59')) return false;
+      if (dFrom && dt < dFrom) return false;
+      if (dTo && dt > dTo) return false;
 
       // Smart multi-field search (Truck, IMM, Chassis, Prestation, Pack km, Site, Tech, Note)
       if (q) {
@@ -588,23 +631,29 @@
 
       var typeBg = vid ? 'rgba(245,158,11,.15)' : (plaq ? 'rgba(2,132,199,.14)' : 'rgba(139,92,246,.14)');
       var typeCol = vid ? '#d97706' : (plaq ? '#0284c7' : '#7c3aed');
-      var stBadge = s === 'annule'
-        ? '<span class="mh-badge" style="--mhc:#64748b">Annulé</span>'
-        : pend
-          ? '<span class="mh-badge" style="--mhc:#0284c7">À valider</span>'
-          : '<span class="mh-badge" style="--mhc:#16a34a">Validé</span>';
+      var stBadge = x.isBaseline
+        ? '<span class="mh-badge" style="--mhc:#f59e0b">Réf. Vidange</span>'
+        : s === 'annule'
+          ? '<span class="mh-badge" style="--mhc:#64748b">Annulé</span>'
+          : pend
+            ? '<span class="mh-badge" style="--mhc:#0284c7">À valider</span>'
+            : '<span class="mh-badge" style="--mhc:#16a34a">Validé</span>';
 
       var acts = '';
-      if (ready) {
-        acts += '<button type="button" class="mh-btn da" onclick="MaintenanceHub.downloadDa(\'' + id + '\')" title="Télécharger Demande de Service (.docx)"><i class="fa-solid fa-file-word"></i> DA .docx</button>';
-        acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.qualify(\'' + id + '\')" title="Rectifier prestation / date / km"><i class="fa-solid fa-pen"></i></button>';
-      } else if (pend) {
-        acts += '<button type="button" class="mh-btn ok" onclick="MaintenanceHub.quickValidate(\'' + id + '\')" title="Valider d\'abord pour débloquer la DA"><i class="fa-solid fa-check"></i> Valider</button>';
-        acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.qualify(\'' + id + '\')" title="Rectifier"><i class="fa-solid fa-pen"></i></button>';
-      } else if (s === 'annule') {
-        acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.reopen(\'' + id + '\')"><i class="fa-solid fa-rotate-left"></i> Rouvrir</button>';
+      if (x.isBaseline) {
+        acts += '<button type="button" class="mh-btn warn" onclick="MaintenanceHub.newVidange(\'' + esc(x.deviceId) + '\',\'Vidange\')" title="Créer une fiche complète pour DA .docx"><i class="fa-solid fa-plus"></i> Déclarer</button>';
+      } else {
+        if (ready) {
+          acts += '<button type="button" class="mh-btn da" onclick="MaintenanceHub.downloadDa(\'' + id + '\')" title="Télécharger Demande de Service (.docx)"><i class="fa-solid fa-file-word"></i> DA .docx</button>';
+          acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.qualify(\'' + id + '\')" title="Rectifier prestation / date / km"><i class="fa-solid fa-pen"></i></button>';
+        } else if (pend) {
+          acts += '<button type="button" class="mh-btn ok" onclick="MaintenanceHub.quickValidate(\'' + id + '\')" title="Valider d\'abord pour débloquer la DA"><i class="fa-solid fa-check"></i> Valider</button>';
+          acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.qualify(\'' + id + '\')" title="Rectifier"><i class="fa-solid fa-pen"></i></button>';
+        } else if (s === 'annule') {
+          acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.reopen(\'' + id + '\')"><i class="fa-solid fa-rotate-left"></i> Rouvrir</button>';
+        }
+        acts += '<button type="button" class="mh-btn bad" onclick="ui.deleteMaintenanceEntry(\'' + id + '\')" title="Supprimer"><i class="fa-solid fa-trash"></i></button>';
       }
-      acts += '<button type="button" class="mh-btn bad" onclick="ui.deleteMaintenanceEntry(\'' + id + '\')" title="Supprimer"><i class="fa-solid fa-trash"></i></button>';
 
       return '<tr id="mhRow_' + id + '" class="' + (ready && S.sel[rawId] ? 'sel' : '') + '">' +
         (showTruckCol ? '<td style="width:36px;text-align:center">' +
@@ -673,30 +722,30 @@
   function viewHistory() {
     var list = filteredJournal();
     var siteMap = {};
-    S.logs.forEach(function (x) {
+    journalLogs().forEach(function (x) {
       var loc = String(x.location || '').trim();
       if (loc) siteMap[loc] = (siteMap[loc] || 0) + 1;
     });
     var sites = Object.keys(siteMap).sort(function (a, b) { return a.localeCompare(b, 'fr'); });
     var pp = function (p, lbl) {
-      return '<button type="button" class="mh-pill' + (S.jPeriod === p ? ' on' : '') + '" onclick="MaintenanceHub.setJPeriod(\'' + p + '\')">' + lbl + '</button>';
+      return '<button type="button" class="mh-pill mh-jpill' + (S.jPeriod === p ? ' on' : '') + '" data-jp="' + p + '" onclick="MaintenanceHub.setJPeriod(\'' + p + '\')">' + lbl + '</button>';
     };
 
     var h = '<div class="mh-fbox">' +
-      '<div style="display:grid;grid-template-columns:minmax(220px,2fr) repeat(auto-fit,minmax(165px,1fr));gap:8px;align-items:center">' +
+      '<div class="mh-fgrid">' +
         '<input id="mhJSearch" type="text" placeholder="🔍 Rechercher camion, N° IMM, N° châssis, pack km, site…" value="' + esc(S.jSearch) + '" oninput="MaintenanceHub.setJSearch(this.value)">' +
-        '<select onchange="MaintenanceHub.setJFilter(\'jType\',this.value)">' +
+        '<select id="mhJTypeSel" onchange="MaintenanceHub.setJFilter(\'jType\',this.value)">' +
           '<option value=""' + (S.jType === '' ? ' selected' : '') + '>Toutes les prestations</option>' +
           '<option value="Vidange"' + (S.jType === 'Vidange' ? ' selected' : '') + '>🛢️ Vidange périodique</option>' +
           '<option value="Plaquettes de Frein"' + (S.jType === 'Plaquettes de Frein' ? ' selected' : '') + '>🛑 Plaquettes de Frein</option>' +
           '<option value="Maintenance Générale"' + (S.jType === 'Maintenance Générale' ? ' selected' : '') + '>🔧 Maintenance Générale</option>' +
           '<option value="other"' + (S.jType === 'other' ? ' selected' : '') + '>⚙️ Autres prestations</option>' +
         '</select>' +
-        '<select onchange="MaintenanceHub.setJFilter(\'jSite\',this.value)">' +
+        '<select id="mhJSiteSel" onchange="MaintenanceHub.setJFilter(\'jSite\',this.value)">' +
           '<option value="">📍 Tous les sites / ateliers (' + sites.length + ')</option>' +
           sites.map(function (s) { return '<option value="' + esc(s) + '"' + (S.jSite === s ? ' selected' : '') + '>' + esc(s) + ' (' + siteMap[s] + ')</option>'; }).join('') +
         '</select>' +
-        '<select onchange="MaintenanceHub.setJFilter(\'jStatus\',this.value)">' +
+        '<select id="mhJStatSel" onchange="MaintenanceHub.setJFilter(\'jStatus\',this.value)">' +
           '<option value="no_cancel"' + (S.jStatus === 'no_cancel' ? ' selected' : '') + '>📋 Actives (hors annulées)</option>' +
           '<option value="ready"' + (S.jStatus === 'ready' ? ' selected' : '') + '>✅ Validées (prêtes DA .docx)</option>' +
           '<option value="pending"' + (S.jStatus === 'pending' ? ' selected' : '') + '>📥 À valider uniquement</option>' +
@@ -704,12 +753,12 @@
           '<option value="all"' + (S.jStatus === 'all' ? ' selected' : '') + '>Tout afficher</option>' +
         '</select>' +
       '</div>' +
-      '<div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">' +
+      '<div class="mh-drow">' +
         pp('all', 'Tout') + pp('today', 'Aujourd\'hui') + pp('7d', '7 jours') + pp('30d', '30 jours') + pp('month', 'Ce mois') +
-        '<span class="mh-sub" style="margin-left:4px">Du</span>' +
-        '<input type="date" value="' + esc(S.jFrom) + '" onchange="MaintenanceHub.setJDate(\'jFrom\',this.value)" style="padding:5px 8px">' +
-        '<span class="mh-sub">Au</span>' +
-        '<input type="date" value="' + esc(S.jTo) + '" onchange="MaintenanceHub.setJDate(\'jTo\',this.value)" style="padding:5px 8px">' +
+        '<span class="mh-sub" style="margin-left:4px;font-weight:700">Du</span>' +
+        '<input id="mhJFrom" type="date" min="2000-01-01" max="2099-12-31" value="' + esc(S.jFrom) + '" oninput="MaintenanceHub.setJDate(\'jFrom\',this.value)" onchange="MaintenanceHub.setJDate(\'jFrom\',this.value)">' +
+        '<span class="mh-sub" style="font-weight:700">Au</span>' +
+        '<input id="mhJTo" type="date" min="2000-01-01" max="2099-12-31" value="' + esc(S.jTo) + '" oninput="MaintenanceHub.setJDate(\'jTo\',this.value)" onchange="MaintenanceHub.setJDate(\'jTo\',this.value)">' +
         '<button type="button" class="mh-btn" onclick="MaintenanceHub.resetJFilters()"><i class="fa-solid fa-rotate-left"></i> Réinitialiser</button>' +
         '<span style="flex:1"></span>' +
         '<span id="mhJCount" class="mh-sub">' + journalSummaryHtml(list) + '</span>' +
@@ -733,6 +782,7 @@
     var ov = $('mhOv'); if (ov) ov.remove();
   }
   function dlg(innerHtml) {
+    css(); ensureExtraCss();
     closeOv();
     var ov = document.createElement('div');
     ov.id = 'mhOv'; ov.className = 'mh-ov';
@@ -1133,10 +1183,26 @@
     var bm = $('mhBulkMount'); if (bm) bm.innerHTML = '';
   }
 
+  function syncJPills() {
+    document.querySelectorAll('.mh-jpill').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-jp') === S.jPeriod);
+    });
+  }
   function setJSearch(v) { S.jSearch = v || ''; refreshJournalBody(); }
   function setJFilter(k, v) { S[k] = v; refreshJournalBody(); }
-  function setJDate(k, v) { S[k] = v || ''; S.jPeriod = (S.jFrom || S.jTo) ? 'custom' : 'all'; render(); }
-  function setJPeriod(p) { S.jPeriod = p; S.jFrom = ''; S.jTo = ''; render(); }
+  function setJDate(k, v) {
+    S[k] = v || '';
+    S.jPeriod = (S.jFrom || S.jTo) ? 'custom' : 'all';
+    syncJPills();
+    if (!v || validDateBound(v, false)) refreshJournalBody();
+  }
+  function setJPeriod(p) {
+    S.jPeriod = p; S.jFrom = ''; S.jTo = '';
+    if ($('mhJFrom')) $('mhJFrom').value = '';
+    if ($('mhJTo')) $('mhJTo').value = '';
+    syncJPills();
+    refreshJournalBody();
+  }
   function resetJFilters() {
     S.jSearch = ''; S.jType = ''; S.jSite = ''; S.jStatus = 'no_cancel';
     S.jPeriod = 'all'; S.jFrom = ''; S.jTo = '';
@@ -1152,6 +1218,7 @@
     S.view = v;
     if (v === 'todo' && extra) S.todoFilter = extra;
     render();
+    if (!S.loadedAt && !S.loading) load(false);
   }
   function setTodo(v) { S.todoFilter = v; render(); }
   function setSearch(v) {
