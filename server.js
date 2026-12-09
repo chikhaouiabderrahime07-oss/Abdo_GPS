@@ -93,12 +93,11 @@ const TruckSchema = new mongoose.Schema({
   pendingExitTime: Number
 }, { strict: false });
 
-const expireRule = { expires: '90d' };
-
+// Full history retention — NO TTL expiration (previously 90d TTL silently purged old refuels, maintenance & decouchages)
 const RefuelSchema = new mongoose.Schema({
   deviceId: String, truckName: String,
   addedLiters: Number, oldLevel: Number, newLevel: Number,
-  timestamp: { type: Date, required: true, index: expireRule },
+  timestamp: { type: Date, required: true, index: true },
   locationRaw: String, isInternal: Boolean,
   lat: Number, lng: Number,
   source: { type: String, default: 'live-bot' },
@@ -108,7 +107,7 @@ const RefuelSchema = new mongoose.Schema({
 const MaintenanceSchema = new mongoose.Schema({
   truckName: String, deviceId: String, type: String,
   location: String, odometer: Number,
-  date: { type: Date, required: true, index: expireRule },
+  date: { type: Date, required: true, index: true },
   exitDate: Date, note: String, isAuto: Boolean,
   // ✅ NEW: Enhanced maintenance tracking fields
   status: { type: String, default: 'en_cours' },   // en_cours, termine, annule
@@ -142,7 +141,7 @@ const MaintenanceSchema = new mongoose.Schema({
 // Added locationName field; removed mandatory status (simplified)
 const DecouchageSchema = new mongoose.Schema({
   date: String,
-  snapshotTime: { type: Date, required: true, index: expireRule },
+  snapshotTime: { type: Date, required: true, index: true },
   deviceId: String, truckName: String,
   locationAtMidnight: { lat: Number, lng: Number },
   locationName: String,
@@ -3740,7 +3739,15 @@ app.get('/api/zone-events/active', checkAccess, async (req, res) => {
 
 app.get('/api/alerts/timeline', checkAccess, async (req, res) => {
   try {
-    const violations = await SpeedViolation.find().sort({ timestamp: -1 }).limit(100);
+    const filter = {};
+    if (req.query.deviceId) filter.deviceId = String(req.query.deviceId);
+    if (req.query.start || req.query.end) {
+      filter.timestamp = {};
+      if (req.query.start) filter.timestamp.$gte = new Date(req.query.start);
+      if (req.query.end) filter.timestamp.$lte = new Date(req.query.end);
+    }
+    const maxLimit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 1000, 10000));
+    const violations = await SpeedViolation.find(filter).sort({ timestamp: -1 }).limit(maxLimit);
     // You could also fetch Refuels, Maintenances here and merge them
     res.json({ success: true, timeline: violations.map(v => ({
       id: v._id,
@@ -3892,10 +3899,13 @@ app.get('/api/speeding/history', checkAccess, async (req, res) => {
   try {
     const filter = {};
     if (req.query.deviceId) filter.deviceId = req.query.deviceId;
-    if (req.query.start && req.query.end) {
-      filter.timestamp = { $gte: new Date(req.query.start), $lte: new Date(req.query.end) };
+    if (req.query.start || req.query.end) {
+      filter.timestamp = {};
+      if (req.query.start) filter.timestamp.$gte = new Date(req.query.start);
+      if (req.query.end) filter.timestamp.$lte = new Date(req.query.end);
     }
-    const violations = await SpeedViolation.find(filter).sort({ timestamp: -1 }).limit(500);
+    const maxLimit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 2000, 20000));
+    const violations = await SpeedViolation.find(filter).sort({ timestamp: -1 }).limit(maxLimit);
     res.json({ success: true, violations });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -3992,9 +4002,20 @@ app.post('/api/vidange/acknowledge', checkAccess, async (req, res) => {
 });
 
 app.get('/api/maintenance', checkAccess, async (req, res) => {
-  const limit = Math.min(parseInt(req.query.limit) || 1000, 2000);
-  const data = await Maintenance.find().sort({ date: -1 }).limit(limit);
-  res.json(fmt(data));
+  try {
+    const filter = {};
+    if (req.query.deviceId) filter.deviceId = String(req.query.deviceId);
+    if (req.query.start || req.query.end) {
+      filter.date = {};
+      if (req.query.start) filter.date.$gte = new Date(req.query.start);
+      if (req.query.end) filter.date.$lte = new Date(req.query.end);
+    }
+    const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 10000, 50000));
+    const data = await Maintenance.find(filter).sort({ date: -1 }).limit(limit);
+    res.json(fmt(data));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 app.post('/api/maintenance/add', checkAccess, async (req, res) => {
   try {
@@ -4454,7 +4475,7 @@ app.get('/api/refuels', checkAccess, async (req, res) => {
     if (deviceId) query.deviceId = String(deviceId);
     if (truckName) query.truckName = new RegExp(String(truckName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 
-    const parsedLimit = Math.max(1, Math.min(parseInt(limit, 10) || (query.timestamp ? 20000 : 1000), 50000));
+    const parsedLimit = Math.max(1, Math.min(parseInt(limit, 10) || (query.timestamp ? 50000 : 20000), 100000));
     const data = await Refuel.find(query).sort({ timestamp: -1 }).limit(parsedLimit);
 
     // ✅ DEDUP V2 — Multi-rule deduplication
@@ -4502,7 +4523,7 @@ app.get('/api/refuels', checkAccess, async (req, res) => {
 // ============================================================
 app.get('/api/repair-orders', checkAccess, async (req, res) => {
   try {
-    const limit = Math.min(5000, parseInt(req.query.limit, 10) || 500);
+    const limit = Math.max(1, Math.min(50000, parseInt(req.query.limit, 10) || 5000));
     const filter = {};
     if (req.query.truck) {
       filter.$or = [
@@ -5645,7 +5666,7 @@ app.get('/api/fleet/history', checkAccess, async (req, res) => {
     if (eventType) filter.eventType = eventType;
     if (status) filter.status = status;
 
-    const maxItems = Math.min(1000, parseInt(limit, 10) || 300);
+    const maxItems = Math.max(1, Math.min(20000, parseInt(limit, 10) || 2000));
     const history = await FleetAssignmentHistory.find(filter)
       .sort({ timestamp: -1 })
       .limit(maxItems)
@@ -5714,7 +5735,7 @@ app.post('/api/fleet/status/trailer', checkAccess, async (req, res) => {
 // 🔧 FIX: Découchage route with pagination, truck and date filters (F28)
 app.get('/api/decouchages', checkAccess, async (req, res) => {
   try {
-    const limit = Math.min(5000, parseInt(req.query.limit, 10) || 500);
+    const limit = Math.max(1, Math.min(50000, parseInt(req.query.limit, 10) || 5000));
     const filter = {};
     if (req.query.truck) {
       filter.$or = [
@@ -5911,6 +5932,62 @@ app.post('/api/backup/restore', checkAccess, async (req, res) => {
     res.json({ success: true, restored: stats });
   } catch (e) {
     console.error('❌ /api/backup/restore error:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Non-destructive history merge (inserts ONLY missing _id docs into history collections; never overwrites live state)
+async function mergeHistoryDocumentsNonDestructive(payload) {
+  const inserted = { maintenance: 0, refuels: 0, decouchages: 0, zoneEvents: 0, speedViolations: 0 };
+  const mergeCollection = async (Model, docs, key) => {
+    if (!Array.isArray(docs) || docs.length === 0) return;
+    const ops = [];
+    for (const raw of docs) {
+      if (!raw || !raw._id) continue;
+      const doc = { ...raw };
+      delete doc.__v;
+      let idVal = doc._id;
+      if (typeof idVal === 'string' && mongoose.isValidObjectId(idVal)) {
+        idVal = new mongoose.Types.ObjectId(idVal);
+        doc._id = idVal;
+      }
+      if (key === 'maintenance') {
+        for (const df of ['date', 'exitDate', 'gpsConfirmedAt', 'geofenceTriggeredAt', 'geofenceExitAt', 'verifiedAt']) {
+          if (doc[df]) doc[df] = new Date(doc[df]);
+        }
+      }
+      if (doc.timestamp && (key === 'refuels' || key === 'speedViolations')) doc.timestamp = new Date(doc.timestamp);
+      if (doc.snapshotTime && key === 'decouchages') doc.snapshotTime = new Date(doc.snapshotTime);
+      if (doc.createdAt && key === 'zoneEvents') doc.createdAt = new Date(doc.createdAt);
+      ops.push({
+        updateOne: {
+          filter: { _id: idVal },
+          update: { $setOnInsert: doc },
+          upsert: true
+        }
+      });
+    }
+    const BATCH = 500;
+    for (let i = 0; i < ops.length; i += BATCH) {
+      const r = await Model.bulkWrite(ops.slice(i, i + BATCH), { ordered: false }).catch(() => null);
+      if (r && r.upsertedCount) inserted[key] += r.upsertedCount;
+    }
+  };
+  await mergeCollection(Maintenance, payload.maintenance, 'maintenance');
+  await mergeCollection(Refuel, payload.refuels, 'refuels');
+  await mergeCollection(Decouchage, payload.decouchages, 'decouchages');
+  await mergeCollection(ZoneEvent, payload.zoneEvents, 'zoneEvents');
+  await mergeCollection(SpeedViolation, payload.speedViolations, 'speedViolations');
+  return inserted;
+}
+
+app.post('/api/backup/merge-history', checkAccess, async (req, res) => {
+  try {
+    const inserted = await mergeHistoryDocumentsNonDestructive(req.body || {});
+    DB_STATS.lastWriteAt = new Date().toISOString();
+    res.json({ success: true, inserted });
+  } catch (e) {
+    console.error('❌ /api/backup/merge-history error:', e.message);
     res.status(500).json({ error: e.message });
   }
 });
@@ -6266,7 +6343,7 @@ app.get('/api/zone-events', checkAccess, async (req, res) => {
       if (maxDuration) filter.durationMinutes.$lte = parseInt(maxDuration, 10);
     }
 
-    const limit = Math.min(5000, parseInt(limitRaw, 10) || 50);
+    const limit = Math.max(1, Math.min(50000, parseInt(limitRaw, 10) || 50));
     const page = Math.max(1, parseInt(pageRaw, 10) || 1);
     const skip = (page - 1) * limit;
     const sortDir = sortParam === 'asc' ? 1 : -1;  // default: newest first
@@ -9201,10 +9278,8 @@ app.get('/api/admin/repair', checkAccess, async (req, res) => {
 });
 
 app.get('/api/admin/flush-all-history', checkAccess, async (req, res) => {
-  await Refuel.deleteMany({});
-  await Decouchage.deleteMany({});
-  await Truck.updateMany({}, { $set: { lastFuelLiters: 0, engineState: null } });
-  res.json({ success: true, message: "History cleared." });
+  // Disabled permanently to prevent accidental loss of fleet history
+  res.status(403).json({ success: false, error: 'Historique protégé : la suppression globale est désactivée.' });
 });
 
 // 🔧 NEW: Admin tool to reset engine states (use if refill detection seems stuck)
@@ -10050,16 +10125,10 @@ mongoose.connection.on('error', (err) => {
 });
 
 if (DB_URI) {
-  // ── 6-MONTH DATA CLEANUP — remove zone events older than 180 days to save MongoDB space ──
+  // Full history retention enabled — disabled automatic 180-day ZoneEvent deletion so no historical records are purged
 async function cleanupOldZoneEvents() {
-  try {
-    const cutoff = Date.now() - (180 * 24 * 3600000);
-    const result = await ZoneEvent.deleteMany({ entryTime: { $lt: cutoff }, exitTime: { $ne: null } });
-    if (result.deletedCount > 0) console.log(`🧹 Cleanup: ${result.deletedCount} old zone events removed (>6 months)`);
-  } catch (e) { console.error('Cleanup error:', e.message); }
+  // Intentionally disabled to preserve complete truck history
 }
-// Run cleanup every 24h
-setInterval(cleanupOldZoneEvents, 24 * 3600000);
 
 // ════════════════════════════════════════════════════════════════
 // AUTO HISTORY SCANNERS
@@ -10512,7 +10581,7 @@ async function runDailyBackup() {
       maintenance: await Maintenance.find(),
       decouchages: await Decouchage.find(),
       transportReports: await TransportReportEntry.find(),
-      zoneEvents: await ZoneEvent.find({ timestamp: { $gte: fourteenDaysAgo } }),
+      zoneEvents: await ZoneEvent.find({ entryTime: { $gte: fourteenDaysAgo.getTime() } }),
       zoneOperations: await ZoneOperation.find(),
       maintenanceArticles: await MaintenanceArticle.find(),
       vehicleReferences: await VehicleReference.find(),
@@ -10526,23 +10595,24 @@ async function runDailyBackup() {
     const savedStat = fs.statSync(backupPath);
     console.log(`[AutoBackup] ✅ Backup saved: ${backupPath} (${(savedStat.size / 1024).toFixed(1)} KB)`);
 
-    // Clean up backups older than 7 days (saves disk space for 200MB quota)
+    // Clean up daily backups older than 7 days (NEVER touch recovery_*.json archives)
     const sevenDaysAgo = now.getTime() - 7 * 24 * 3600000;
-    const allJsonFiles = fs.readdirSync(backupsDir).filter(f => f.endsWith('.json'));
+    const isDailyBackup = (f) => /^backup_\d{4}-\d{2}-\d{2}\.json$/.test(f);
+    const allJsonFiles = fs.readdirSync(backupsDir).filter(isDailyBackup);
     for (const file of allJsonFiles) {
       const filePath = path.join(backupsDir, file);
       try {
         const stat = fs.statSync(filePath);
         if (stat.mtimeMs < sevenDaysAgo) {
           fs.unlinkSync(filePath);
-          console.log(`[AutoBackup] 🗑️ Deleted old backup (>7d): ${file}`);
+          console.log(`[AutoBackup] 🗑️ Deleted old daily backup (>7d): ${file}`);
         }
       } catch(e) {}
     }
 
-    // Safety quota enforcer: if total backups directory exceeds 35MB, prune oldest files until <= 25MB
+    // Safety quota enforcer: prune only daily backups (NEVER recovery archives)
     let remainingFiles = fs.readdirSync(backupsDir)
-      .filter(f => f.endsWith('.json'))
+      .filter(isDailyBackup)
       .map(f => ({ name: f, path: path.join(backupsDir, f), stat: fs.statSync(path.join(backupsDir, f)) }))
       .sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs);
 
@@ -11622,6 +11692,64 @@ console.log('║  📍  dedsite.online                             ║');
 console.log('║  👨‍💻  Dev: Chikhaoui Abderrahime                 ║');
 console.log('║  📊  Zone Mission Control + Power BI API        ║');
 console.log('╚════════════════════════════════════════════════╝\n');
+// Drop ALL MongoDB TTL indexes across the ENTIRE database so Atlas NEVER auto-deletes any history again
+async function dropLegacyTtlIndexes() {
+  try {
+    const db = mongoose.connection.db;
+    if (db) {
+      const cols = await db.listCollections().toArray();
+      for (const c of cols) {
+        try {
+          const col = db.collection(c.name);
+          const indexes = await col.indexes();
+          for (const idx of indexes) {
+            if (idx && idx.expireAfterSeconds !== undefined) {
+              await col.dropIndex(idx.name);
+              console.log(`🛡️ [Retention] Dropped TTL index ${c.name}.${idx.name} (was ${idx.expireAfterSeconds}s)`);
+            }
+          }
+        } catch (ce) {
+          console.warn(`⚠️ [Retention] Index scan warning on ${c.name}:`, ce.message);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('⚠️ [Retention] DB-wide TTL scan warning:', e.message);
+  }
+  // Ensure normal (non-TTL) descending date indexes exist for fast queries
+  for (const t of [
+    { model: Refuel, field: 'timestamp' },
+    { model: Maintenance, field: 'date' },
+    { model: Decouchage, field: 'snapshotTime' }
+  ]) {
+    try { await t.model.collection.createIndex({ [t.field]: -1 }); } catch (_) {}
+  }
+}
+
+async function recoverMissingHistoryFromLocalBackup() {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const candidates = [
+      path.join(__dirname, 'backups', 'recovery_history_2026-05_to_2026-10.json'),
+      path.join(__dirname, 'backups', 'backup_2026-10-17.json')
+    ];
+    for (const seedPath of candidates) {
+      if (!fs.existsSync(seedPath)) continue;
+      const raw = JSON.parse(fs.readFileSync(seedPath, 'utf8'));
+      const inserted = await mergeHistoryDocumentsNonDestructive(raw);
+      const total = Object.values(inserted).reduce((a, b) => a + b, 0);
+      if (total > 0) {
+        console.log(`📦 [Retention] Auto-recovered missing history from ${path.basename(seedPath)}:`, inserted);
+      } else {
+        console.log(`📦 [Retention] Archive ${path.basename(seedPath)} already synced (0 missing docs).`);
+      }
+    }
+  } catch (e) {
+    console.warn('⚠️ [Retention] Backup merge skipped:', e.message);
+  }
+}
+
 mongoose.connect(DB_URI, {
     serverSelectionTimeoutMS: 10000,
     socketTimeoutMS: 45000,
@@ -11631,6 +11759,9 @@ mongoose.connect(DB_URI, {
       DB_STATS.connected = true;
       console.log("✅ MongoDB Connected! Starting App...");
 
+      // Immediately strip legacy 90d TTL indexes BEFORE restoring or writing history
+      await dropLegacyTtlIndexes();
+
       // ── CRITICAL: Restore init state from DB before bot starts ──
       // Without this, live-bot is gated (INIT_STATE.initialized = false)
       // even after a successful previous initialization, on every restart.
@@ -11638,6 +11769,8 @@ mongoose.connect(DB_URI, {
       await loadSettings();
 
       app.listen(PORT, () => console.log(`🚀 Fleet Analytics Engine running on port ${PORT}`));
+      // Run non-destructive recovery from local backup right after bind (after TTL indexes are dropped)
+      setTimeout(() => recoverMissingHistoryFromLocalBackup(), 2000);
       runFleetBot();
       // 🔄 Keep Render Free container awake 24/7 so runFleetBot & emailAlerts never sleep
       const selfPingUrl = process.env.RENDER_EXTERNAL_URL || (process.env.RENDER ? 'https://dedgps.site' : '');

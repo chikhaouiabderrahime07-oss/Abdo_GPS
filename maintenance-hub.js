@@ -245,7 +245,7 @@
       if (window.ui && (!ui.truckDbCache || !ui.truckDbCache.length) && ui.loadTruckDbCache) {
         await ui.loadTruckDbCache();
       }
-      var j = await api('/api/maintenance?limit=2000');
+      var j = await api('/api/maintenance?limit=10000');
       S.logs = Array.isArray(j) ? j : (j.data || []);
       if (window.ui) window.ui.allMaintenanceLogs = S.logs;
       S.loadedAt = Date.now(); S.error = '';
@@ -647,7 +647,7 @@
   }
 
   function renderJournalTable(list, showTruckCol, prevKmMap) {
-    var slice = list.slice(0, 350);
+    var slice = list.slice(0, 5000);
     var eligibleIds = slice.filter(canDownloadDa).map(idOf);
     var allChecked = eligibleIds.length > 0 && eligibleIds.every(function (k) { return !!S.sel[k]; });
 
@@ -720,7 +720,7 @@
       '<th>Statut</th>' +
       '<th style="text-align:right">Actions</th>' +
       '</tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
-      (list.length > 350 ? '<div class="mh-sub" style="padding:10px;text-align:center">350 premières lignes affichées sur ' + list.length + ' — affinez les filtres pour tout voir.</div>' : '') +
+      (list.length > 5000 ? '<div class="mh-sub" style="padding:10px;text-align:center">5000 premières lignes affichées sur ' + list.length + ' — affinez les filtres pour tout voir.</div>' : '') +
       '</div>';
   }
 
@@ -1189,7 +1189,7 @@
   // ───────────────────────── INSTANT MULTI-SELECT & NAVIGATION ─────────────────────────
   function syncMasterChk() {
     var m = $('mhMasterChk'); if (!m) return;
-    var slice = filteredJournal().slice(0, 350).filter(canDownloadDa).map(idOf);
+    var slice = filteredJournal().slice(0, 5000).filter(canDownloadDa).map(idOf);
     m.disabled = !slice.length;
     m.checked = slice.length > 0 && slice.every(function (k) { return !!S.sel[k]; });
   }
@@ -1203,7 +1203,7 @@
     var bm = $('mhBulkMount'); if (bm) bm.innerHTML = bulkBarInnerHtml();
   }
   function selAllVis(on) {
-    var slice = filteredJournal().slice(0, 350);
+    var slice = filteredJournal().slice(0, 5000);
     slice.forEach(function (x) {
       if (!canDownloadDa(x)) return;
       var k = idOf(x);

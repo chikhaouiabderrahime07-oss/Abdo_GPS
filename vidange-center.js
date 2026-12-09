@@ -254,7 +254,7 @@
       if ((!u || !u.truckDbCache || !u.truckDbCache.length) && !S.dbTrucks.length) {
         try { var dbt = await api('/api/trucks/db'); if (Array.isArray(dbt)) S.dbTrucks = dbt; } catch (_) {}
       }
-      var j = await api('/api/maintenance?limit=2000');
+      var j = await api('/api/maintenance?limit=10000');
       S.logs = Array.isArray(j) ? j : (j.data || []);
       if (u) u.allMaintenanceLogs = S.logs;
       S.loadedAt = Date.now();

@@ -1112,7 +1112,7 @@ initElements() {
           const truckFilter = ((this.decouchageTruckSearch && this.decouchageTruckSearch.value) || '').toLowerCase().trim();
 
           // Use server-stored decouchage records (reliable, no GPS history needed)
-          let url = `${FLEET_CONFIG.API.baseUrl}/api/decouchages?limit=2000`;
+          let url = `${FLEET_CONFIG.API.baseUrl}/api/decouchages?limit=20000`;
           if (startNight) url += `&startDate=${encodeURIComponent(startNight)}`;
           if (endNight) url += `&endDate=${encodeURIComponent(endNight)}`;
           if (truckFilter) url += `&truck=${encodeURIComponent(truckFilter)}`;
@@ -6736,8 +6736,8 @@ exportRefuelCSV() {
     if (btn) { btn.disabled=true; btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Scan...'; }
     if (res) res.innerHTML = '<div style="text-align:center;padding:28px;color:var(--text-muted,#888);"><i class="fa-solid fa-spinner fa-spin" style="font-size:22px;color:#a78bfa;display:block;margin-bottom:10px;"></i>Analyse en cours...</div>';
     try {
-      const urlEvts = `${FLEET_CONFIG.API.baseUrl}/api/zone-events?limit=5000&start=${new Date(start).toISOString()}&end=${new Date(end+'T23:59:59').toISOString()}`;
-      const urlDecs = `${FLEET_CONFIG.API.baseUrl}/api/decouchages?limit=5000`; // decouchages are great for finding unknown stops!
+      const urlEvts = `${FLEET_CONFIG.API.baseUrl}/api/zone-events?limit=50000&start=${new Date(start).toISOString()}&end=${new Date(end+'T23:59:59').toISOString()}`;
+      const urlDecs = `${FLEET_CONFIG.API.baseUrl}/api/decouchages?limit=20000`; // decouchages are great for finding unknown stops!
       
       const [rEvts, rDecs] = await Promise.all([
         fetch(urlEvts, { headers: { 'x-access-code': localStorage.getItem('fleetAccessCode') || '' } }),
@@ -7459,7 +7459,7 @@ exportRefuelCSV() {
     container.innerHTML = `<div style="padding:30px;text-align:center;color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin" style="font-size:24px;"></i><p>Chargement de l'historique...</p></div>`;
 
     try {
-      const r = await fetch(`${FLEET_CONFIG.API.baseUrl}/api/maintenance?limit=1000`, {
+      const r = await fetch(`${FLEET_CONFIG.API.baseUrl}/api/maintenance?limit=10000`, {
         headers: { 'x-access-code': localStorage.getItem('fleetAccessCode') || '' }
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -7845,7 +7845,7 @@ async loadZoneHistory() {
   const maxDuration = document.getElementById('zrFilterMaxDur')?.value || '';
   const verifiedOnly = document.getElementById('zrFilterVerified')?.checked;
 
-  let url = `${FLEET_CONFIG.API.baseUrl}/api/zone-events?limit=2000`;
+  let url = `${FLEET_CONFIG.API.baseUrl}/api/zone-events?limit=50000`;
   if (zone)        url += `&zone=${encodeURIComponent(zone)}`;
   if (truck)       url += `&truck=${encodeURIComponent(truck)}`;
   if (start)       url += `&entryStart=${new Date(start).toISOString()}`;
@@ -9113,7 +9113,7 @@ async runZoneHistoryScan() {
     try {
       if (!this.allDecouchageLogs || this.allDecouchageLogs.length === 0) {
         try {
-          const res = await fetch(`${FLEET_CONFIG.API.baseUrl}/api/decouchages?limit=1000`);
+          const res = await fetch(`${FLEET_CONFIG.API.baseUrl}/api/decouchages?limit=20000`);
           if (res.ok) this.allDecouchageLogs = await res.json();
         } catch (e) { console.warn('Super report: Decouchage fetch error', e); }
       }
@@ -14923,7 +14923,7 @@ async runZoneHistoryScan() {
       if (!entry) entry = (this.allMaintenanceLogs || []).find(l => String(l._id || l.id) === String(id));
       // Fall back to a fresh fetch from API
       if (!entry) {
-        const r = await fetch(`${FLEET_CONFIG.API.baseUrl}/api/maintenance?limit=1000`, {
+        const r = await fetch(`${FLEET_CONFIG.API.baseUrl}/api/maintenance?limit=10000`, {
           headers: { 'x-access-code': localStorage.getItem('fleetAccessCode') || '' }
         });
         const json = await r.json();
@@ -17307,7 +17307,7 @@ _naftalSortTable(tblId, colIdx) {
       container.innerHTML = '<div style="text-align:center; padding:30px; color:var(--text-muted);"><i class="fa-solid fa-sync fa-spin"></i> Chargement de l\'historique...</div>';
     }
 
-    let url = `${FLEET_CONFIG.API.baseUrl}/api/fleet/history?limit=300`;
+    let url = `${FLEET_CONFIG.API.baseUrl}/api/fleet/history?limit=10000`;
     if (filter.driverId) url += `&driverId=${encodeURIComponent(filter.driverId)}`;
     if (filter.truckDeviceId) url += `&truckDeviceId=${encodeURIComponent(filter.truckDeviceId)}`;
     if (filter.trailerPlate) url += `&trailerPlate=${encodeURIComponent(filter.trailerPlate)}`;
