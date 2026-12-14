@@ -135,7 +135,7 @@
     return false;
   }
   function canDownloadDa(x) {
-    if (!x || x.isBaseline) return false;
+    if (!x) return false;
     var s = stOf(x);
     if (s === 'annule') return false;
     if (isPending(x)) return false;
@@ -277,14 +277,6 @@
       return String(x.deviceId) === String(devId) && isVid(x) && stOf(x) !== 'annule' && Number(x.odometer) > 0;
     }).sort(function (a, b) { return dateOf(a) - dateOf(b); });
     var pts = ents.map(function (x) { return { km: Number(x.odometer), date: dateOf(x), cost: Number(x.cost) || 0, id: idOf(x) }; });
-    var ovr = ((fc().vidangeOverrides || fc().VIDANGE_OVERRIDES || {})[String(devId)]);
-    if (ovr && Number(ovr.lastVidangeKm) > 0) {
-      var km = Number(ovr.lastVidangeKm);
-      if (!pts.some(function (p) { return Math.abs(p.km - km) <= 50; })) {
-        pts.push({ km: km, date: new Date(ovr.confirmedAt || Date.now()), cost: 0, synthetic: true });
-        pts.sort(function (a, b) { return a.date - b.date; });
-      }
-    }
     var intervals = [], dupes = 0;
     for (var i = 1; i < pts.length; i++) {
       var dk = pts[i].km - pts[i - 1].km;
@@ -526,28 +518,9 @@
     return m.length ? '<div class="mh-insight ' + type + '"><i class="fa-solid fa-lightbulb" style="margin-top:2px"></i><div>' + m.join('<br>') + '</div></div>' : '';
   }
 
+  // Strictly use real Maintenance database records (never fabricate phantom "Réf. Vidange" rows)
   function journalLogs() {
-    var baseList = S.logs.slice();
-    var ovrMap = fc().VIDANGE_OVERRIDES || fc().vidangeOverrides || {};
-    Object.keys(ovrMap).forEach(function (devId) {
-      var o = ovrMap[devId];
-      var km = o ? Math.round(Number(o.lastVidangeKm || o.odometerAtConfirm || 0)) : 0;
-      if (!(km > 0)) return;
-      var hasMatch = baseList.some(function (x) {
-        return String(x.deviceId) === String(devId) && isVid(x) && stOf(x) !== 'annule' && Math.abs((Number(x.odometer) || 0) - km) <= 100;
-      });
-      if (!hasMatch) {
-        var t = truckById(devId), meta = truckDbMeta(devId, o.truckName);
-        baseList.push({
-          id: 'ovr_' + devId, isBaseline: true, deviceId: String(devId),
-          truckName: (t && t.name) || o.truckName || meta.truckName || String(devId),
-          type: 'Vidange', odometer: km, date: o.confirmedAt || null,
-          location: 'Référence Système', note: o.note || 'Dernière vidange confirmée',
-          status: 'termine', isAuto: false, verified: true
-        });
-      }
-    });
-    return baseList;
+    return S.logs.slice();
   }
 
   function validDateBound(s, endOfDay) {
@@ -663,29 +636,23 @@
 
       var typeBg = vid ? 'rgba(245,158,11,.15)' : (plaq ? 'rgba(2,132,199,.14)' : 'rgba(139,92,246,.14)');
       var typeCol = vid ? '#d97706' : (plaq ? '#0284c7' : '#7c3aed');
-      var stBadge = x.isBaseline
-        ? '<span class="mh-badge" style="--mhc:#f59e0b">Réf. Vidange</span>'
-        : s === 'annule'
-          ? '<span class="mh-badge" style="--mhc:#64748b">Annulé</span>'
-          : pend
-            ? '<span class="mh-badge" style="--mhc:#0284c7">À valider</span>'
-            : '<span class="mh-badge" style="--mhc:#16a34a">Validé</span>';
+      var stBadge = s === 'annule'
+        ? '<span class="mh-badge" style="--mhc:#64748b">Annulé</span>'
+        : pend
+          ? '<span class="mh-badge" style="--mhc:#0284c7">À valider</span>'
+          : '<span class="mh-badge" style="--mhc:#16a34a">Validé</span>';
 
       var acts = '';
-      if (x.isBaseline) {
-        acts += '<button type="button" class="mh-btn warn" onclick="MaintenanceHub.newVidange(\'' + esc(x.deviceId) + '\',\'Vidange\')" title="Créer une fiche complète pour DA .docx"><i class="fa-solid fa-plus"></i> Déclarer</button>';
-      } else {
-        if (ready) {
-          acts += '<button type="button" class="mh-btn da" onclick="MaintenanceHub.downloadDa(\'' + id + '\')" title="Télécharger Demande de Service (.docx)"><i class="fa-solid fa-file-word"></i> DA .docx</button>';
-          acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.qualify(\'' + id + '\')" title="Rectifier prestation / date / km"><i class="fa-solid fa-pen"></i></button>';
-        } else if (pend) {
-          acts += '<button type="button" class="mh-btn ok" onclick="MaintenanceHub.quickValidate(\'' + id + '\')" title="Valider d\'abord pour débloquer la DA"><i class="fa-solid fa-check"></i> Valider</button>';
-          acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.qualify(\'' + id + '\')" title="Rectifier"><i class="fa-solid fa-pen"></i></button>';
-        } else if (s === 'annule') {
-          acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.reopen(\'' + id + '\')"><i class="fa-solid fa-rotate-left"></i> Rouvrir</button>';
-        }
-        acts += '<button type="button" class="mh-btn bad" onclick="ui.deleteMaintenanceEntry(\'' + id + '\')" title="Supprimer"><i class="fa-solid fa-trash"></i></button>';
+      if (ready) {
+        acts += '<button type="button" class="mh-btn da" onclick="MaintenanceHub.downloadDa(\'' + id + '\')" title="Télécharger Demande de Service (.docx)"><i class="fa-solid fa-file-word"></i> DA .docx</button>';
+        acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.qualify(\'' + id + '\')" title="Rectifier prestation / date / km"><i class="fa-solid fa-pen"></i></button>';
+      } else if (pend) {
+        acts += '<button type="button" class="mh-btn ok" onclick="MaintenanceHub.quickValidate(\'' + id + '\')" title="Valider d\'abord pour débloquer la DA"><i class="fa-solid fa-check"></i> Valider</button>';
+        acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.qualify(\'' + id + '\')" title="Rectifier"><i class="fa-solid fa-pen"></i></button>';
+      } else if (s === 'annule') {
+        acts += '<button type="button" class="mh-btn" onclick="MaintenanceHub.reopen(\'' + id + '\')"><i class="fa-solid fa-rotate-left"></i> Rouvrir</button>';
       }
+      acts += '<button type="button" class="mh-btn bad" onclick="ui.deleteMaintenanceEntry(\'' + id + '\')" title="Supprimer"><i class="fa-solid fa-trash"></i></button>';
 
       return '<tr id="mhRow_' + id + '" class="' + (ready && S.sel[rawId] ? 'sel' : '') + '">' +
         (showTruckCol ? '<td style="width:36px;text-align:center">' +

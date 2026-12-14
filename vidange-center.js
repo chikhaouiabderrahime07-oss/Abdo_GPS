@@ -120,19 +120,7 @@
       return !!(codeKey && normCode(x.truckName) === codeKey);
     }).slice();
 
-    var root = fc();
-    var ovrMap = root.VIDANGE_OVERRIDES || root.vidangeOverrides || {};
-    var ovr = ovrMap[id] || null;
-    var ovrKm = ovr ? Math.round(Number(ovr.lastVidangeKm || ovr.odometerAtConfirm || ovr.skipUntilKm) || 0) : 0;
-
-    if (ovrKm > 0 && !hist.some(function (x) { return Math.abs((Number(x.odometer) || 0) - ovrKm) <= 100; })) {
-      hist.push({
-        id: '', isBaseline: true, deviceId: id, truckName: tName || (ovr && ovr.truckName) || id,
-        type: 'Vidange', odometer: ovrKm, date: (ovr && ovr.confirmedAt) || null,
-        location: 'Référence Système', note: (ovr && ovr.note) || 'Dernière vidange confirmée'
-      });
-    }
-
+    // Strictly use real Maintenance database records (never fabricate phantom "Réf. confirmée" entries)
     hist.sort(function (a, b) {
       return (Number(b.odometer || 0) - Number(a.odometer || 0)) || (new Date(b.date || 0) - new Date(a.date || 0));
     });
@@ -633,20 +621,17 @@
     var rowsHtml = e.hist.length
       ? '<div style="border:1px solid var(--bd);border-radius:11px;overflow:hidden;margin-top:10px"><table class="vc-tbl"><thead><tr>' +
           '<th>Date</th><th>Compteur</th><th>Intervalle</th><th>Site / Source</th><th style="text-align:right">Actions</th>' +
-        '</tr></thead><tbody>' + e.hist.map(function (x, idx) {
+        '</tr></thead><tbody>' + e.hist.map(function (x) {
           var xid = String(x.id || x._id || '');
-          var key = xid || ('base_' + idx);
-          var dl = deltaMap[key] || 0;
+          var dl = (xid && deltaMap[xid]) || 0;
           return '<tr>' +
             '<td style="white-space:nowrap;font-weight:700">' + fmtD(x.date) + '</td>' +
             '<td style="font-family:monospace;font-weight:800">' + (Number(x.odometer) > 0 ? num(x.odometer) + ' km' : '—') + '</td>' +
             '<td>' + (dl > 0 ? '<span class="vc-chip">+' + num(dl) + ' km</span>' : '—') + '</td>' +
             '<td style="font-size:11px">' + esc(x.location || '—') + (x.note ? '<div style="color:var(--mu)">' + esc(x.note) + '</div>' : '') + '</td>' +
             '<td style="text-align:right;white-space:nowrap">' +
-              (x.isBaseline
-                ? '<span class="vc-chip" title="Dernière vidange confirmée en base">Réf. confirmée</span>'
-                : (xid ? '<button type="button" class="vc-btn da" style="padding:4px 8px;font-size:10.5px" onclick="if(window.MaintenanceHub)MaintenanceHub.downloadDa(\'' + esc(xid) + '\')" title="Télécharger DA .docx"><i class="fa-solid fa-file-word"></i> DA</button> ' +
-                    '<button type="button" class="vc-btn" style="padding:4px 8px;font-size:10.5px;color:#ef4444" onclick="VidangeCenter.delHist(\'' + esc(xid) + '\',\'' + esc(e.id) + '\')"><i class="fa-solid fa-trash"></i></button>' : '')) +
+              (xid ? '<button type="button" class="vc-btn da" style="padding:4px 8px;font-size:10.5px" onclick="if(window.MaintenanceHub)MaintenanceHub.downloadDa(\'' + esc(xid) + '\')" title="Télécharger DA .docx"><i class="fa-solid fa-file-word"></i> DA</button> ' +
+                  '<button type="button" class="vc-btn" style="padding:4px 8px;font-size:10.5px;color:#ef4444" onclick="VidangeCenter.delHist(\'' + esc(xid) + '\',\'' + esc(e.id) + '\')"><i class="fa-solid fa-trash"></i></button>' : '') +
             '</td></tr>';
         }).join('') + '</tbody></table></div>'
       : '<div style="padding:26px 12px;text-align:center;color:var(--mu);border:1px dashed var(--bd);border-radius:11px;margin-top:10px">Aucune vidange enregistrée dans l\'historique pour ce camion.</div>';

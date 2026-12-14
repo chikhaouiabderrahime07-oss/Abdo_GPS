@@ -12222,14 +12222,15 @@ async runZoneHistoryScan() {
 
           <!-- Search/Filter bar for results -->
           <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap;">
-            <input type="text" id="vscanResultSearch" placeholder="🔍 Filtrer par camion..." oninput="ui._filterVidangeScanResults(this.value)" style="flex:1;min-width:160px;padding:8px 14px;border:1.5px solid #e2e8f0;border-radius:20px;font-size:12px;outline:none;">
-            <div style="display:flex;gap:4px;" id="vscanStatusBtns">
+            <input type="text" id="vscanResultSearch" placeholder="🔍 Filtrer par camion ou site..." oninput="ui._filterVidangeScanResults(this.value)" style="flex:1;min-width:160px;padding:8px 14px;border:1.5px solid #e2e8f0;border-radius:20px;font-size:12px;outline:none;">
+            <div style="display:flex;gap:4px;flex-wrap:wrap;" id="vscanStatusBtns">
               <button onclick="ui._filterVidangeScanByStatus('all',this)" class="vscan-status-btn" style="padding:6px 12px;border:1.5px solid #0284c7;border-radius:16px;font-size:11px;font-weight:700;background:#0284c7;color:#fff;cursor:pointer;">Tous</button>
-              <button onclick="ui._filterVidangeScanByStatus('overdue',this)" class="vscan-status-btn" style="padding:6px 12px;border:1.5px solid #ef4444;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#ef4444;cursor:pointer;">🔴 En retard</button>
-              <button onclick="ui._filterVidangeScanByStatus('alert',this)" class="vscan-status-btn" style="padding:6px 12px;border:1.5px solid #f59e0b;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#f59e0b;cursor:pointer;">🟡 Alerte</button>
-              <button onclick="ui._filterVidangeScanByStatus('ok',this)" class="vscan-status-btn" style="padding:6px 12px;border:1.5px solid #16a34a;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#16a34a;cursor:pointer;">✅ OK</button>
+              <button onclick="ui._filterVidangeScanByStatus('vidange',this)" class="vscan-status-btn" style="padding:6px 12px;border:1.5px solid #ea580c;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#ea580c;cursor:pointer;">🛢️ Vidanges</button>
+              <button onclick="ui._filterVidangeScanByStatus('other',this)" class="vscan-status-btn" style="padding:6px 12px;border:1.5px solid #0284c7;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#0284c7;cursor:pointer;">🛑 Plaquettes / Autres</button>
+              <button onclick="ui._filterVidangeScanByStatus('unrecorded',this)" class="vscan-status-btn" style="padding:6px 12px;border:1.5px solid #f59e0b;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#f59e0b;cursor:pointer;">⚠️ À enregistrer</button>
+              <button onclick="ui._filterVidangeScanByStatus('recorded',this)" class="vscan-status-btn" style="padding:6px 12px;border:1.5px solid #16a34a;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#16a34a;cursor:pointer;">✅ Enregistrés</button>
             </div>
-            <button onclick="ui._sortVidangeScanResults()" id="vscanSortBtn" style="padding:6px 12px;border:1.5px solid #e2e8f0;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#64748b;cursor:pointer;">Trier ⇅</button>
+            <button onclick="ui._sortVidangeScanResults()" id="vscanSortBtn" style="padding:6px 12px;border:1.5px solid #e2e8f0;border-radius:16px;font-size:11px;font-weight:700;background:#fff;color:#64748b;cursor:pointer;">Date ↓</button>
           </div>
 
           <!-- Table -->
@@ -12257,8 +12258,9 @@ async runZoneHistoryScan() {
     modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
     // Store scan data for filtering/sorting
     this._vscanData = [];
-    this._vscanSortField = 'status';
-    this._vscanSortDir = 'asc';
+    this._vscanSearch = '';
+    this._vscanSortField = 'date';
+    this._vscanSortDir = 'desc';
     this._vscanStatusFilter = 'all';
   }
 
@@ -12320,15 +12322,15 @@ async runZoneHistoryScan() {
 
       this._vscanData = results;
 
-      const vidanges = results.filter(x => x.detectedType === 'Vidange');
-      const maintGen = results.filter(x => x.detectedType === 'Maintenance Générale');
+      const vidanges = results.filter(x => /vidange/i.test(x.detectedType || ''));
+      const maintGen = results.filter(x => !/vidange/i.test(x.detectedType || ''));
       const unrec    = results.filter(x => !x.isRecorded);
       const recorded = results.filter(x => x.isRecorded);
 
       const statsEl = document.getElementById('vscanProgressStats');
       if (statsEl) statsEl.innerHTML = `
         <span style="color:#ef4444;font-weight:700;"><i class="fa-solid fa-oil-can"></i> ${vidanges.length} Vidange(s)</span>
-        <span style="color:#0284c7;font-weight:700;"><i class="fa-solid fa-wrench"></i> ${maintGen.length} Maintenance Générale</span>
+        <span style="color:#0284c7;font-weight:700;"><i class="fa-solid fa-wrench"></i> ${maintGen.length} Plaquettes / Autres</span>
         <span style="color:#f59e0b;font-weight:700;"><i class="fa-solid fa-triangle-exclamation"></i> ${unrec.length} À Enregistrer</span>
         <span style="color:#16a34a;font-weight:700;"><i class="fa-solid fa-check-circle"></i> ${recorded.length} Enregistré(s)</span>`;
 
@@ -12344,7 +12346,7 @@ async runZoneHistoryScan() {
         </div>
         <div style="flex:1;min-width:110px;background:#e0f2fe;border-radius:10px;padding:10px 14px;text-align:center;">
           <div style="font-size:24px;font-weight:900;color:#0284c7;">${maintGen.length}</div>
-          <div style="font-size:11px;font-weight:700;color:#0369a1;">🔧 MAINT. GÉNÉRALE</div>
+          <div style="font-size:11px;font-weight:700;color:#0369a1;">🛑 PLAQUETTES / AUTRES</div>
         </div>
         <div style="flex:1;min-width:110px;background:#fef3c7;border-radius:10px;padding:10px 14px;text-align:center;">
           <div style="font-size:24px;font-weight:900;color:#d97706;">${unrec.length}</div>
@@ -12355,7 +12357,7 @@ async runZoneHistoryScan() {
           <div style="font-size:11px;font-weight:700;color:#15803d;">✅ DÉJÀ VALIDÉ</div>
         </div>`;
 
-      this._renderVidangeScanTable(results);
+      this._applyVidangeScanFilters();
 
     } catch(e) {
       setProgress(0, 'Erreur', e.message);
@@ -12373,10 +12375,13 @@ async runZoneHistoryScan() {
       return;
     }
     tbody.innerHTML = data.map(x => {
-      const isVidange = x.detectedType === 'Vidange';
-      const typeColor = isVidange ? '#ea580c' : '#0284c7';
-      const typeBg = isVidange ? '#ffedd5' : '#e0f2fe';
-      const typeBadge = `<span style="background:${typeBg};color:${typeColor};border-radius:8px;padding:3px 10px;font-size:11px;font-weight:800;display:inline-flex;align-items:center;gap:4px;">${isVidange ? '🛢️ Vidange' : '🔧 Maint. Générale'}</span>`;
+      const dType = x.detectedType || 'Plaquettes de Frein';
+      const isVidange = /vidange/i.test(dType);
+      const isPlaq = /plaquette|frein/i.test(dType);
+      const typeColor = isVidange ? '#ea580c' : (isPlaq ? '#0284c7' : '#7c3aed');
+      const typeBg = isVidange ? '#ffedd5' : (isPlaq ? '#e0f2fe' : '#f3e8ff');
+      const typeIcon = isVidange ? '🛢️' : (isPlaq ? '🛑' : '🔧');
+      const typeBadge = `<span style="background:${typeBg};color:${typeColor};border-radius:8px;padding:3px 10px;font-size:11px;font-weight:800;display:inline-flex;align-items:center;gap:4px;">${typeIcon} ${dType}</span>`;
 
       const dateStr = x.entryTime ? new Date(x.entryTime).toLocaleDateString('fr-DZ', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : 'N/D';
       const durStr = x.durationMinutes ? `${Math.floor(x.durationMinutes/60)}h ${x.durationMinutes%60}m` : 'En cours';
@@ -12432,30 +12437,55 @@ async runZoneHistoryScan() {
     }
   }
 
-  _sortVidangeScanResults(field) {
-    if (!field) field = this._vscanSortField || 'status';
-    if (field === this._vscanSortField) {
-      this._vscanSortDir = this._vscanSortDir === 'asc' ? 'desc' : 'asc';
-    } else {
-      this._vscanSortField = field;
-      this._vscanSortDir = 'asc';
-    }
-    const sorted = [...this._vscanData].sort((a, b) => {
-      let va, vb;
-      if (field === 'name')      { va=(a.truckName||'').toLowerCase();  vb=(b.truckName||'').toLowerCase(); }
-      else if (field === 'km')   { va=a.odometerKm||0;                  vb=b.odometerKm||0; }
-      else if (field === 'next') { va=a.nextVidangeKm||0;               vb=b.nextVidangeKm||0; }
-      else if (field === 'remaining'){ va=a.kmUntilNext||0;             vb=b.kmUntilNext||0; }
-      else { // status
-        const rank = { overdue:0, alert:1, ok:2 };
-        va = rank[a.isOverdue?'overdue':a.isAlert?'alert':'ok']??2;
-        vb = rank[b.isOverdue?'overdue':b.isAlert?'alert':'ok']??2;
+  _applyVidangeScanFilters() {
+    const q = (this._vscanSearch || '').toLowerCase().trim();
+    const st = this._vscanStatusFilter || 'all';
+    const dir = this._vscanSortDir === 'asc' ? 1 : -1;
+    let list = (this._vscanData || []).filter(x => {
+      if (q) {
+        const hay = `${x.truckName || ''} ${x.zoneName || ''} ${x.detectedType || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
-      return this._vscanSortDir === 'asc' ? (va<vb?-1:va>vb?1:0) : (va>vb?-1:va<vb?1:0);
+      const isVid = /vidange/i.test(x.detectedType || '');
+      if (st === 'vidange' && !isVid) return false;
+      if (st === 'other' && isVid) return false;
+      if (st === 'unrecorded' && x.isRecorded) return false;
+      if (st === 'recorded' && !x.isRecorded) return false;
+      if (st === 'overdue' && !(x.vidangeStatus && x.vidangeStatus.isOverdue)) return false;
+      if (st === 'alert' && !(x.vidangeStatus && x.vidangeStatus.isAlert)) return false;
+      if (st === 'ok' && !x.isRecorded) return false;
+      return true;
     });
-    this._renderVidangeScanTable(sorted);
+    list = list.slice().sort((a, b) => ((a.entryTime || 0) - (b.entryTime || 0)) * dir);
+    this._renderVidangeScanTable(list);
+  }
+
+  _filterVidangeScanResults(query) {
+    this._vscanSearch = String(query || '');
+    this._applyVidangeScanFilters();
+  }
+
+  _filterVidangeScanByStatus(status, btnEl) {
+    this._vscanStatusFilter = status || 'all';
+    const colors = { all: '#0284c7', vidange: '#ea580c', other: '#0284c7', unrecorded: '#f59e0b', recorded: '#16a34a', overdue: '#ef4444', alert: '#f59e0b', ok: '#16a34a' };
+    document.querySelectorAll('#vscanStatusBtns .vscan-status-btn').forEach(b => {
+      const c = b.style.borderColor || '#0284c7';
+      b.style.background = '#fff';
+      b.style.color = c;
+    });
+    if (btnEl) {
+      const activeColor = colors[status] || '#0284c7';
+      btnEl.style.background = activeColor;
+      btnEl.style.color = '#fff';
+    }
+    this._applyVidangeScanFilters();
+  }
+
+  _sortVidangeScanResults() {
+    this._vscanSortDir = this._vscanSortDir === 'asc' ? 'desc' : 'asc';
+    this._applyVidangeScanFilters();
     const sortBtn = document.getElementById('vscanSortBtn');
-    if (sortBtn) sortBtn.textContent = `Trier ${this._vscanSortDir==='asc'?'↑':'↓'}`;
+    if (sortBtn) sortBtn.textContent = `Date ${this._vscanSortDir === 'asc' ? '↑' : '↓'}`;
   }
 
 
@@ -15010,25 +15040,12 @@ async runZoneHistoryScan() {
       await this.refreshMaintenanceFollowup();
       if (typeof this.fetchAndRenderMaintenance === 'function') await this.fetchAndRenderMaintenance();
 
-      // ✅ Update vidange overrides and live refresh UI
+      // ✅ Update vidange overrides from server-reconciled response and live refresh UI
       if (resData && resData.vidangeOverrides) {
         FLEET_CONFIG.VIDANGE_OVERRIDES = resData.vidangeOverrides;
         FLEET_CONFIG.vidangeOverrides = resData.vidangeOverrides;
       } else if (typeof this.loadSettingsFromCloud === 'function') {
         await this.loadSettingsFromCloud();
-      }
-
-      const isVidangeType = type && (type.toLowerCase().includes('vidange'));
-      if (isVidangeType && deviceId && odometer > 0) {
-        if (!FLEET_CONFIG.VIDANGE_OVERRIDES) FLEET_CONFIG.VIDANGE_OVERRIDES = {};
-        if (!FLEET_CONFIG.vidangeOverrides) FLEET_CONFIG.vidangeOverrides = FLEET_CONFIG.VIDANGE_OVERRIDES;
-        FLEET_CONFIG.VIDANGE_OVERRIDES[String(deviceId)] = {
-          lastVidangeKm: odometer,
-          odometerAtConfirm: odometer,
-          confirmedAt: new Date().toISOString(),
-          truckName: truckName || ''
-        };
-        FLEET_CONFIG.vidangeOverrides[String(deviceId)] = FLEET_CONFIG.VIDANGE_OVERRIDES[String(deviceId)];
       }
 
       const appInstance = (typeof app !== 'undefined' && app) || window.app;

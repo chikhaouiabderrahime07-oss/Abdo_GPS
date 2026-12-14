@@ -1952,36 +1952,99 @@ async function acknowledgeVidange(deviceId, truckName, odometerKm, date = null, 
     }
 }
 
-// If a Vidange entry that is the CURRENT rotation anchor gets cancelled / reclassified,
-// fall back to the previous valid vidange (or drop the anchor). Never touches manual anchors
-// that came from somewhere else (anchor km must equal the entry km).
-async function revertVidangeAnchorIfSource(deviceId, entryKm, entryId) {
+// Canonical reconciliation: keeps Settings.vidangeOverrides[deviceId] 100% locked to
+// the truck's highest non-cancelled Maintenance record matching /vidange/i with odometer > 0.
+// Never leaves stale or orphan "Réf. Vidange" entries behind.
+async function reconcileVidangeOverrideForDevice(deviceId, save = true) {
   try {
     const id = String(deviceId || '');
-    if (!id) return;
-    const ovr = SYSTEM_SETTINGS.vidangeOverrides && SYSTEM_SETTINGS.vidangeOverrides[id];
-    if (!ovr) return;
-    if (Math.round(Number(ovr.lastVidangeKm) || 0) !== Math.round(Number(entryKm) || 0)) return;
-    const prev = await Maintenance.findOne({
-      _id: { $ne: entryId },
+    if (!id) return null;
+    if (!SYSTEM_SETTINGS.vidangeOverrides) SYSTEM_SETTINGS.vidangeOverrides = {};
+    const best = await Maintenance.findOne({
       deviceId: id,
       type: /vidange/i,
-      status: { $nin: ['annule', 'annulé'] },
+      status: { $nin: ['annule', 'annulé', 'cancelled'] },
       odometer: { $gt: 0 }
-    }).sort({ odometer: -1 });
-    if (prev) {
+    }).sort({ odometer: -1, date: -1 }).lean();
+
+    if (best) {
+      const odo = Math.round(Number(best.odometer));
+      const dt = best.exitDate || best.date || new Date();
       SYSTEM_SETTINGS.vidangeOverrides[id] = {
-        lastVidangeKm: Math.round(prev.odometer),
-        odometerAtConfirm: Math.round(prev.odometer),
-        confirmedAt: prev.date ? new Date(prev.date).toISOString() : new Date().toISOString(),
-        truckName: prev.truckName || ovr.truckName || ''
+        lastVidangeKm: odo,
+        odometerAtConfirm: odo,
+        confirmedAt: new Date(dt).toISOString(),
+        truckName: best.truckName || SYSTEM_SETTINGS.vidangeOverrides[id]?.truckName || id,
+        note: best.note || ''
       };
     } else {
       delete SYSTEM_SETTINGS.vidangeOverrides[id];
     }
     SYSTEM_SETTINGS.VIDANGE_OVERRIDES = SYSTEM_SETTINGS.vidangeOverrides;
-    await saveSettings();
-  } catch (e) { console.warn('revertVidangeAnchorIfSource failed:', e.message); }
+    if (save) await saveSettings();
+    return SYSTEM_SETTINGS.vidangeOverrides[id] || null;
+  } catch (e) {
+    console.warn('reconcileVidangeOverrideForDevice failed:', e.message);
+    return null;
+  }
+}
+
+async function reconcileAllVidangeOverrides(save = true) {
+  try {
+    await loadSettings();
+    if (!SYSTEM_SETTINGS.vidangeOverrides) SYSTEM_SETTINGS.vidangeOverrides = {};
+    const entries = await Maintenance.find({
+      type: /vidange/i,
+      status: { $nin: ['annule', 'annulé', 'cancelled'] },
+      odometer: { $gt: 0 }
+    }).sort({ odometer: -1, date: -1 }).lean();
+
+    const bestByDevice = {};
+    for (const v of entries) {
+      if (!v.deviceId) continue;
+      const key = String(v.deviceId);
+      const odo = Math.round(Number(v.odometer) || 0);
+      if (odo <= 0) continue;
+      if (!bestByDevice[key] || odo > Math.round(Number(bestByDevice[key].odometer) || 0)) {
+        bestByDevice[key] = v;
+      }
+    }
+
+    const oldOv = SYSTEM_SETTINGS.vidangeOverrides || {};
+    const nextOv = {};
+    let removedOrphans = 0, updated = 0;
+
+    for (const [id, v] of Object.entries(bestByDevice)) {
+      const odo = Math.round(Number(v.odometer));
+      const dt = v.exitDate || v.date || new Date();
+      const prevKm = oldOv[id] ? Math.round(Number(oldOv[id].lastVidangeKm || oldOv[id].odometerAtConfirm || 0)) : 0;
+      if (prevKm !== odo) updated++;
+      nextOv[id] = {
+        lastVidangeKm: odo,
+        odometerAtConfirm: odo,
+        confirmedAt: new Date(dt).toISOString(),
+        truckName: v.truckName || oldOv[id]?.truckName || id,
+        note: v.note || ''
+      };
+    }
+    for (const id of Object.keys(oldOv)) {
+      if (!nextOv[id]) removedOrphans++;
+    }
+
+    SYSTEM_SETTINGS.vidangeOverrides = nextOv;
+    SYSTEM_SETTINGS.VIDANGE_OVERRIDES = nextOv;
+    if (save && (removedOrphans > 0 || updated > 0 || Object.keys(oldOv).length !== Object.keys(nextOv).length)) {
+      await saveSettings();
+    }
+    return { total: Object.keys(nextOv).length, updated, removedOrphans };
+  } catch (e) {
+    console.warn('reconcileAllVidangeOverrides failed:', e.message);
+    return { total: 0, updated: 0, removedOrphans: 0 };
+  }
+}
+
+async function revertVidangeAnchorIfSource(deviceId) {
+  return reconcileVidangeOverrideForDevice(deviceId, true);
 }
 
 const fmt = (list) => {
@@ -2988,9 +3051,9 @@ async function runVidangeDetection(truck, dbTruck, config) {
           note: `Auto-détecté: ${durationMins} min sur place (${currentZone.name})`
         });
 
-        // ✅ If it was a Vidange, acknowledge it so the "vidange alert" goes away for the serviced milestone
-        if (maintenanceType === 'Vidange' || maintenanceType === 'Vidange Complète') {
-          await acknowledgeVidange(deviceId, truckName, odometerKm, createdLog.date);
+        // ✅ Synchronize canonical vidange anchor from Maintenance DB
+        if (/vidange/i.test(maintenanceType)) {
+          await reconcileVidangeOverrideForDevice(deviceId);
         }
 
         // Save logId so we can close the session when the truck leaves
@@ -3962,9 +4025,20 @@ app.post('/api/vidange/acknowledge', checkAccess, async (req, res) => {
     const confirmedDate = date ? new Date(date) : new Date();
     const confirmedAt = confirmedDate.toISOString();
 
+    // Ensure a real Maintenance Vidange record exists so NO orphan "Réf. Vidange" override is ever created
     let maintenanceId = null;
-    // Default createMaintenanceRecord to true if not explicitly false
-    if (createMaintenanceRecord !== false) {
+    const existingNearby = createMaintenanceRecord === false
+      ? await Maintenance.findOne({
+          deviceId: id,
+          type: /vidange/i,
+          status: { $nin: ['annule', 'annulé', 'cancelled'] },
+          odometer: { $gte: Math.max(1, odo - 100), $lte: odo + 100 }
+        }).lean()
+      : null;
+
+    if (existingNearby) {
+      maintenanceId = existingNearby._id.toString();
+    } else {
       const maintDoc = await Maintenance.create({
         deviceId: id,
         truckName: resolvedTruckName,
@@ -3974,6 +4048,7 @@ app.post('/api/vidange/acknowledge', checkAccess, async (req, res) => {
         note: note || 'Vidange déclarée via /api/vidange/acknowledge',
         technician: technician || '',
         status: 'termine',
+        verified: true,
         exitDate: confirmedDate
       });
       maintenanceId = maintDoc._id.toString();
@@ -3982,6 +4057,8 @@ app.post('/api/vidange/acknowledge', checkAccess, async (req, res) => {
     }
 
     const ackResult = await acknowledgeVidange(id, resolvedTruckName, odo, confirmedAt, note);
+    // Lock override to the highest recorded Maintenance Vidange (avoids lowering a newer anchor)
+    await reconcileVidangeOverrideForDevice(id, true);
     if (!ackResult) {
       return res.status(500).json({ error: "Échec de l'enregistrement de l'acquittement de vidange" });
     }
@@ -4025,21 +4102,16 @@ app.post('/api/maintenance/add', checkAccess, async (req, res) => {
     DB_STATS.lastWriteAt = new Date().toISOString();
     DB_STATS.totalWrites++;
 
-    // ✅ If a Vidange was manually added, acknowledge it to silence the current milestone alert and reset rotation anchor
+    // ✅ Reconcile vidange anchor strictly from Maintenance DB
     let ackResult = null;
     try {
-      const isVidange = req.body && (req.body.type === 'Vidange' || req.body.type === 'Vidange Complète');
-      if (isVidange && req.body.deviceId && req.body.odometer) {
-        ackResult = await acknowledgeVidange(
-          req.body.deviceId,
-          req.body.truckName,
-          parseInt(req.body.odometer, 10),
-          req.body.date || req.body.entryDate,
-          req.body.notes || req.body.note
-        );
+      const isVidange = /vidange/i.test(String(req.body?.type || '')) && !/^annul|cancel/i.test(String(req.body?.status || ''));
+      if (isVidange && req.body.deviceId) {
+        const reconciled = await reconcileVidangeOverrideForDevice(req.body.deviceId, true);
+        if (reconciled) ackResult = { vidangeStatus: null };
       }
     } catch (e) {
-      console.warn('Vidange acknowledge (manual) failed:', e.message);
+      console.warn('Vidange reconcile (add) failed:', e.message);
     }
 
     res.json({
@@ -4086,32 +4158,17 @@ app.post('/api/maintenance/update', checkAccess, async (req, res) => {
     if (immatriculation !== undefined) doc.immatriculation = immatriculation;
     await doc.save();
 
-    // ✅ If the entry is a Vidange (or updated to Vidange), synchronize vidangeOverrides
+    // ✅ Synchronize vidangeOverrides strictly from Maintenance DB (supports Vidange / Complète / Moteur / Légère)
     let ackResult = null;
     try {
-      const wasVid = /vidange/i.test(prevType || '');
-      const isVidange = doc.type && doc.type.toLowerCase().includes('vidange');
-      if (wasVid && !isVidange) {
-        await revertVidangeAnchorIfSource(doc.deviceId, prevOdo, doc._id);
-      }
-      if (isVidange && doc.deviceId) {
-        let odoToAck = parseInt(doc.odometer, 10) || 0;
-        if (odoToAck <= 0) {
-          const truckRec = await Truck.findOne({ deviceId: doc.deviceId }).lean();
-          if (truckRec && truckRec.odometer) odoToAck = parseInt(truckRec.odometer, 10) || 0;
-        }
-        if (odoToAck > 0) {
-          ackResult = await acknowledgeVidange(
-            doc.deviceId,
-            doc.truckName,
-            odoToAck,
-            doc.date,
-            doc.note
-          );
+      if (doc.deviceId) {
+        const reconciled = await reconcileVidangeOverrideForDevice(doc.deviceId, true);
+        if (reconciled && /vidange/i.test(String(doc.type || ''))) {
+          ackResult = { vidangeStatus: null };
         }
       }
     } catch (e) {
-      console.warn('Vidange acknowledge (update) failed:', e.message);
+      console.warn('Vidange reconcile (update) failed:', e.message);
     }
 
     res.json({
@@ -4124,36 +4181,24 @@ app.post('/api/maintenance/update', checkAccess, async (req, res) => {
 
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// Remove any "Réf. Vidange" baseline (vidangeOverrides entry) for one truck & reconcile strictly with Maintenance DB
+app.post('/api/vidange/override/delete', checkAccess, async (req, res) => {
+  try {
+    const id = String((req.body && req.body.deviceId) || '');
+    if (!id) return res.status(400).json({ error: 'deviceId requis' });
+    const had = !!(SYSTEM_SETTINGS.vidangeOverrides && SYSTEM_SETTINGS.vidangeOverrides[id]);
+    await reconcileVidangeOverrideForDevice(id, true);
+    res.json({ success: true, removed: had, vidangeOverrides: SYSTEM_SETTINGS.vidangeOverrides });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.post('/api/maintenance/delete', checkAccess, async (req, res) => {
   try {
     const doc = await Maintenance.findById(req.body.id);
     if (doc) {
-      if (doc.type === 'Vidange' || doc.type === 'Vidange Complète') {
-        if (SYSTEM_SETTINGS.vidangeOverrides && SYSTEM_SETTINGS.vidangeOverrides[doc.deviceId]) {
-          // Check if there is an earlier completed vidange record to fallback to
-          const prevVidange = await Maintenance.findOne({
-            _id: { $ne: doc._id },
-            deviceId: doc.deviceId,
-            type: { $in: ['Vidange', 'Vidange Complète'] },
-            status: { $nin: ['annule', 'annulé'] },
-            odometer: { $gt: 0 }
-          }).sort({ odometer: -1 });
-
-          if (prevVidange) {
-            SYSTEM_SETTINGS.vidangeOverrides[doc.deviceId] = {
-              lastVidangeKm: Math.round(prevVidange.odometer),
-              odometerAtConfirm: Math.round(prevVidange.odometer),
-              confirmedAt: prevVidange.date ? new Date(prevVidange.date).toISOString() : new Date().toISOString(),
-              truckName: prevVidange.truckName || doc.truckName || ''
-            };
-          } else {
-            delete SYSTEM_SETTINGS.vidangeOverrides[doc.deviceId];
-          }
-          SYSTEM_SETTINGS.VIDANGE_OVERRIDES = SYSTEM_SETTINGS.vidangeOverrides;
-          await saveSettings();
-        }
-      }
+      const devId = doc.deviceId;
       await Maintenance.findByIdAndDelete(req.body.id);
+      if (devId) await reconcileVidangeOverrideForDevice(devId, true);
     }
     DB_STATS.lastWriteAt = new Date().toISOString();
     DB_STATS.totalWrites++;
@@ -4307,28 +4352,15 @@ app.post('/api/maintenance/close', checkAccess, async (req, res) => {
     if (req.body.exitDate) { const ed = new Date(req.body.exitDate); if (!isNaN(ed)) doc.exitDate = ed; }
     await doc.save();
 
-    // ✅ If closing a vidange record, acknowledge vidange if not already acknowledged
+    // ✅ Reconcile canonical vidange anchor strictly from Maintenance DB
     let ackResult = null;
     try {
-      const isVidange = doc.type && doc.type.toLowerCase().includes('vidange');
-      if (isVidange && doc.deviceId) {
-        let odoToAck = parseInt(doc.odometer, 10) || 0;
-        if (odoToAck <= 0) {
-          const truckRec = await Truck.findOne({ deviceId: doc.deviceId }).lean();
-          if (truckRec && truckRec.odometer) odoToAck = parseInt(truckRec.odometer, 10) || 0;
-        }
-        if (odoToAck > 0) {
-          ackResult = await acknowledgeVidange(
-            doc.deviceId,
-            doc.truckName,
-            odoToAck,
-            doc.exitDate || doc.date,
-            doc.note
-          );
-        }
+      if (/vidange/i.test(String(doc.type || '')) && doc.deviceId) {
+        const reconciled = await reconcileVidangeOverrideForDevice(doc.deviceId, true);
+        if (reconciled) ackResult = { vidangeStatus: null };
       }
     } catch (e) {
-      console.warn('Vidange acknowledge (close) failed:', e.message);
+      console.warn('Vidange reconcile (close) failed:', e.message);
     }
 
     res.json({
@@ -4355,26 +4387,20 @@ app.post('/api/maintenance/gps-confirm', checkAccess, async (req, res) => {
       doc.status = 'termine';
       doc.exitDate = new Date();
 
-      // ✅ If confirmed order was a Vidange, acknowledge vidange override
-      try {
-        const isVidange = doc.type === 'Vidange' || doc.type === 'Vidange Complète';
-        if (isVidange && doc.deviceId && doc.odometer) {
-          ackResult = await acknowledgeVidange(
-            doc.deviceId,
-            doc.truckName,
-            parseInt(doc.odometer, 10),
-            doc.exitDate || doc.date,
-            doc.note
-          );
-        }
-      } catch (e) {
-        console.warn('Vidange acknowledge (gps-confirm) failed:', e.message);
-      }
+      // Reconcile after doc.save() so status & odometer are persisted in Maintenance first
     } else {
       doc.gpsRejected = true;
       doc.gpsRejectedReason = rejectedReason || 'Non confirmé par utilisateur';
     }
     await doc.save();
+    if (confirmed && /vidange/i.test(String(doc.type || '')) && doc.deviceId) {
+      try {
+        const reconciled = await reconcileVidangeOverrideForDevice(doc.deviceId, true);
+        if (reconciled) ackResult = { vidangeStatus: null };
+      } catch (e) {
+        console.warn('Vidange reconcile (gps-confirm) failed:', e.message);
+      }
+    }
     res.json({
       success: true,
       order: doc,
@@ -5927,6 +5953,7 @@ app.post('/api/backup/restore', checkAccess, async (req, res) => {
         }
       }
     }
+    await reconcileAllVidangeOverrides(true);
     DB_STATS.lastWriteAt = new Date().toISOString();
     console.log('✅ Backup restored:', stats);
     res.json({ success: true, restored: stats });
@@ -9312,187 +9339,30 @@ app.get('/api/admin/reset-engine-states', async (req, res) => {
 //
 // It will return a list of what was reset for each truck.
 // =============================================================
+// Disabled legacy bulk reset endpoint: it created synthetic "Réf. Vidange" entries without real Maintenance records.
+// Reconciles existing overrides against Maintenance DB safely instead.
 app.get('/api/admin/reset-overdue-vidanges', async (req, res) => {
-  // Uses master secret OR access code header
   const MASTER_SECRET = 'Douroub2025AdminSecure';
   const userCode = req.headers['x-access-code'] || req.query.secret;
   if (userCode !== MASTER_SECRET) {
     const isValid = userCode ? await AccessCode.findOne({ code: userCode }) : null;
     if (!isValid) return res.status(403).json({ error: 'Access Denied. Add ?secret=Douroub2025AdminSecure to the URL' });
   }
-  try {
-    await loadSettings();
-
-    // Threshold: if a milestone is >10,000 km overdue, consider it "already done"
-    const OVERDUE_THRESHOLD_KM = parseInt(req.query.threshold || 10000);
-
-    // Fetch live GPS data to get current odometers
-    let rawData;
-    try {
-      const response = await fetch(GPS_API_URL);
-      const json = await response.json();
-      rawData = json.data || json;
-    } catch (e) {
-      return res.status(500).json({ error: 'Could not fetch GPS data', details: e.message });
-    }
-
-    const truckArray = Array.isArray(rawData) ? rawData : Object.entries(rawData).map(([id, val]) => ({ ...val, id }));
-    const results = [];
-
-    for (const truck of truckArray) {
-      const deviceId = String(truck.id || truck.imei);
-      if (!truck.params || !deviceId) continue;
-
-      const truckName = truck.name;
-      const config = getTruckConfig(deviceId);
-      let odometerKm = 0;
-      const modelName = truck.model ? truck.model.toUpperCase() : "";
-      if ((modelName.includes('HOWO') || !truck.params?.io192) && truck.odometer) {
-        odometerKm = parseFloat(truck.odometer) || 0;
-      } else {
-        odometerKm = (parseInt(truck.params?.io192) || 0) / 1000;
-      }
-      odometerKm = Math.round(odometerKm);
-
-      // Parse milestones
-      const milestones = parseVidangeMilestones(config.vidangeMilestones);
-      if (!milestones || milestones.length === 0) {
-        results.push({ truck: truckName, deviceId, odometer: odometerKm, action: 'SKIP - no milestones defined' });
-        continue;
-      }
-
-      // Current skip (already acknowledged milestones)
-      const currentSkip = SYSTEM_SETTINGS.vidangeOverrides?.[String(deviceId)]?.skipUntilKm
-        ? parseInt(SYSTEM_SETTINGS.vidangeOverrides[String(deviceId)].skipUntilKm, 10) : 0;
-
-      // Find the HIGHEST milestone that is >OVERDUE_THRESHOLD_KM behind current odometer
-      // Example: odometer=75000, milestones=[30000,60000,90000], threshold=10000
-      //   30000 → 75000-30000=45000 > 10000 → overdue, acknowledge
-      //   60000 → 75000-60000=15000 > 10000 → overdue, acknowledge  
-      //   90000 → 75000-90000=-15000 → NOT overdue, this is the next target
-      // So we set skipUntilKm = 60000 (highest overdue milestone)
-
-      let highestOverdue = null;
-      const skippedMilestones = [];
-
-      for (const m of milestones) {
-        if (m <= currentSkip) continue; // Already acknowledged
-        const diff = odometerKm - m;
-        if (diff > OVERDUE_THRESHOLD_KM) {
-          highestOverdue = m;
-          skippedMilestones.push(`${m} km (${diff} km ago)`);
-        }
-      }
-
-      if (highestOverdue) {
-        // Set the override so the system skips past all overdue milestones
-        if (!SYSTEM_SETTINGS.vidangeOverrides) SYSTEM_SETTINGS.vidangeOverrides = {};
-        SYSTEM_SETTINGS.vidangeOverrides[String(deviceId)] = {
-          skipUntilKm: highestOverdue,
-          confirmedAt: new Date().toISOString(),
-          odometerAtConfirm: odometerKm,
-          truckName: truckName,
-          note: 'Bulk reset - overdue vidanges acknowledged'
-        };
-
-        // Find the next milestone after the acknowledged ones
-        const nextMilestone = milestones.find(m => m > highestOverdue);
-        const nextInfo = nextMilestone ? `${nextMilestone} km (in ${nextMilestone - odometerKm} km)` : 'No more milestones';
-
-        results.push({
-          truck: truckName,
-          deviceId,
-          odometer: `${odometerKm} km`,
-          acknowledged: skippedMilestones,
-          nextTarget: nextInfo,
-          action: 'RESET ✅'
-        });
-      } else {
-        // Find current next milestone
-        const base = currentSkip || 0;
-        const nextM = milestones.find(m => m > base);
-        const status = nextM ? `Next: ${nextM} km (in ${nextM - odometerKm} km)` : 'All done';
-
-        results.push({
-          truck: truckName,
-          deviceId,
-          odometer: `${odometerKm} km`,
-          action: `OK - no overdue milestones (>${OVERDUE_THRESHOLD_KM} km). ${status}`
-        });
-      }
-    }
-
-    // Save all overrides to DB
-    await saveSettings();
-
-    res.json({
-      success: true,
-      threshold: `${OVERDUE_THRESHOLD_KM} km`,
-      date: new Date().toISOString(),
-      totalTrucks: truckArray.length,
-      resetCount: results.filter(r => r.action === 'RESET ✅').length,
-      results: results
-    });
-
-  } catch (e) {
-    console.error('Reset overdue vidanges error:', e);
-    res.status(500).json({ error: e.message });
-  }
+  const summary = await reconcileAllVidangeOverrides(true);
+  res.status(410).json({
+    success: false,
+    disabled: true,
+    error: 'Outil obsolète désactivé pour éviter les références fantômes (Réf. Vidange). Utilisez le module Vidanges.',
+    reconciled: summary
+  });
 });
-// ════════════════════════════════════════════════════════════════
-// POST /api/admin/sync-vidange-overrides
-// Reads all COMPLETED Vidange records from Maintenance DB and
-// calls acknowledgeVidange() for each truck so the UI correctly
-// reflects what was already done. No GPS API calls needed.
-// ════════════════════════════════════════════════════════════════
+
+// POST /api/admin/sync-vidange-overrides — full bidirectional reconciliation with Maintenance DB (removes orphans & upgrades all /vidange/i types)
 app.post('/api/admin/sync-vidange-overrides', checkAccess, async (req, res) => {
   try {
-    await loadSettings();
-
-    // Find all completed vidange records grouped by deviceId
-    const vidanges = await Maintenance.find({
-      type: { $in: ['Vidange', 'Vidange Complète'] },
-      status: { $nin: ['annule', 'annulé'] },
-      odometer: { $gt: 0 }
-    }).sort({ odometer: 1 }).lean();
-
-    // Group by deviceId — keep highest odometer per truck
-    const byDevice = {};
-    for (const v of vidanges) {
-      if (!v.deviceId) continue;
-      const key = String(v.deviceId);
-      if (!byDevice[key] || v.odometer > byDevice[key].odometer) {
-        byDevice[key] = v;
-      }
-    }
-
-    let synced = 0, skipped = 0;
-    const results = [];
-
-    for (const deviceId of Object.keys(byDevice)) {
-      const v = byDevice[deviceId];
-      const odometerKm = Math.round(v.odometer);
-
-      // Get current override
-      const _syncOvr = SYSTEM_SETTINGS.vidangeOverrides && SYSTEM_SETTINGS.vidangeOverrides[deviceId];
-      const currentLastKm = _syncOvr ? (parseInt(_syncOvr.lastVidangeKm || _syncOvr.odometerAtConfirm || 0)) : 0;
-
-      if (odometerKm <= currentLastKm) {
-        skipped++;
-        results.push({ truck: v.truckName, deviceId, odometer: odometerKm, action: 'SKIP - already acknowledged at ' + currentLastKm + ' km' });
-        continue;
-      }
-
-      // Acknowledge this vidange (stores lastVidangeKm = actual odometer)
-      await acknowledgeVidange(deviceId, v.truckName || deviceId, odometerKm);
-      synced++;
-      console.log('[VidangeSync] ' + (v.truckName||deviceId) + ' acknowledged at ' + odometerKm + ' km');
-      results.push({ truck: v.truckName, deviceId, odometer: odometerKm, action: 'SYNCED' });
-    }
-
-    await saveSettings();
-    console.log('[VidangeSync] Done: ' + synced + ' synced, ' + skipped + ' skipped');
-    res.json({ success: true, synced, skipped, total: Object.keys(byDevice).length, results });
+    const summary = await reconcileAllVidangeOverrides(true);
+    console.log('[VidangeSync] Bidirectional reconcile:', summary);
+    res.json({ success: true, ...summary, vidangeOverrides: SYSTEM_SETTINGS.vidangeOverrides });
   } catch (e) {
     console.error('[VidangeSync] Error:', e.message);
     res.status(500).json({ error: e.message });
@@ -9667,13 +9537,12 @@ app.patch('/api/maintenance/:id/cancel', checkAccess, async (req, res) => {
       return res.status(400).json({ error: 'Identifiant invalide' });
     }
     if (!doc) return res.status(404).json({ error: 'Ordre introuvable' });
-    const wasVid = /vidange/i.test(doc.type || '') && !/^annul/i.test(doc.status || '');
     doc.status = 'annule';
     doc.note = (doc.note || '') + '\n[ANNULÉ le ' + new Date().toLocaleString('fr-FR') + ']';
     doc.exitDate = new Date();
     doc.verified = true; // handled by a human → leaves the "À valider" queue
     await doc.save();
-    if (wasVid) await revertVidangeAnchorIfSource(doc.deviceId, doc.odometer, doc._id);
+    if (doc.deviceId) await reconcileVidangeOverrideForDevice(doc.deviceId, true);
     res.json({ success: true, vidangeOverrides: SYSTEM_SETTINGS.vidangeOverrides });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -9712,13 +9581,9 @@ app.patch('/api/maintenance/:id/classify', checkAccess, async (req, res) => {
     await doc.save();
 
     let ack = null;
-    if (wasVid && !nowVid) await revertVidangeAnchorIfSource(doc.deviceId, prevOdo, doc._id);
-    if (nowVid && doc.deviceId && Number(doc.odometer) > 0 && stOk(doc.status)) {
-      const cur = Number(SYSTEM_SETTINGS.vidangeOverrides?.[String(doc.deviceId)]?.lastVidangeKm) || 0;
-      // never move the anchor backwards when validating an older entry
-      if (Number(doc.odometer) >= cur) {
-        ack = await acknowledgeVidange(doc.deviceId, doc.truckName, Number(doc.odometer), doc.exitDate || doc.date, doc.note);
-      }
+    if (doc.deviceId) {
+      const reconciled = await reconcileVidangeOverrideForDevice(doc.deviceId, true);
+      if (reconciled && nowVid && stOk(doc.status)) ack = reconciled;
     }
     res.json({ success: true, entry: fmt([doc])[0], vidangeAcknowledged: !!ack, vidangeOverrides: SYSTEM_SETTINGS.vidangeOverrides });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -9739,7 +9604,10 @@ app.patch('/api/maintenance/:id/reopen', checkAccess, async (req, res) => {
     doc.exitDate = undefined;
     doc.note = (doc.note || '') + '\n[RÉOUVERT le ' + new Date().toLocaleString('fr-FR') + ']';
     await doc.save();
-    res.json({ success: true, entry: fmt([doc])[0] });
+    if (doc.deviceId && /vidange/i.test(String(doc.type || ''))) {
+      await reconcileVidangeOverrideForDevice(doc.deviceId, true);
+    }
+    res.json({ success: true, entry: fmt([doc])[0], vidangeOverrides: SYSTEM_SETTINGS.vidangeOverrides });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // PATCH complete maintenance order
@@ -9765,28 +9633,15 @@ app.patch('/api/maintenance/:id/complete', checkAccess, async (req, res) => {
     if (Array.isArray(parts)) doc.parts = parts;
     await doc.save();
 
-    // ✅ If completing a vidange record, synchronize vidangeOverrides
+    // ✅ Reconcile vidangeOverrides strictly from Maintenance DB
     let ackResult = null;
     try {
-      const isVidange = doc.type && doc.type.toLowerCase().includes('vidange');
-      if (isVidange && doc.deviceId) {
-        let odoToAck = parseInt(doc.odometer, 10) || 0;
-        if (odoToAck <= 0) {
-          const truckRec = await Truck.findOne({ deviceId: doc.deviceId }).lean();
-          if (truckRec && truckRec.odometer) odoToAck = parseInt(truckRec.odometer, 10) || 0;
-        }
-        if (odoToAck > 0) {
-          ackResult = await acknowledgeVidange(
-            doc.deviceId,
-            doc.truckName,
-            odoToAck,
-            doc.exitDate || doc.date,
-            doc.note
-          );
-        }
+      if (doc.type && /vidange/i.test(doc.type) && doc.deviceId) {
+        const reconciled = await reconcileVidangeOverrideForDevice(doc.deviceId, true);
+        if (reconciled) ackResult = { vidangeStatus: null };
       }
     } catch (e) {
-      console.warn('Vidange acknowledge (complete) failed:', e.message);
+      console.warn('Vidange reconcile (complete) failed:', e.message);
     }
 
     res.json({
@@ -9858,8 +9713,8 @@ app.post('/api/maintenance/rescan-vidange', checkAccess, async (req, res) => {
       const tid = String(visit.deviceId);
       const tName = visit.truckName || truckMap[tid] || tid;
 
-      // Filter check
-      if (filter && filter !== 'all' && filter !== tid) continue;
+      // Filter check (exact truck ID; 'alert' handled after vidangeStatus calculation)
+      if (filter && filter !== 'all' && filter !== 'alert' && filter !== tid) continue;
 
       // Odometer estimation at visit time
       const gps = gpsData[tid] || {};
@@ -9876,9 +9731,9 @@ app.post('/api/maintenance/rescan-vidange', checkAccess, async (req, res) => {
         vidangeMilestones: truckCfg.vidangeMilestones ?? ruleCfg.vidangeMilestones ?? settings.vidangeMilestones
       };
 
-      // Last recorded vidange
+      // Last recorded vidange (any /vidange/i type)
       const lastVidange = await Maintenance.findOne(
-        { deviceId: tid, type: { $in: ['Vidange', 'Vidange Complète'] }, status: 'termine' },
+        { deviceId: tid, type: /vidange/i, status: { $nin: ['annule', 'annulé', 'cancelled'] }, odometer: { $gt: 0 } },
         'odometer date type',
         { sort: { odometer: -1 } }
       ).lean();
@@ -9889,14 +9744,10 @@ app.post('/api/maintenance/rescan-vidange', checkAccess, async (req, res) => {
       const skipUntilKm = _ovr?.lastVidangeKm || _ovr?.odometerAtConfirm || _ovr?.skipUntilKm || null;
       const vidangeStatus = calculateVidangeStatus(liveOdo, cfg, skipUntilKm);
 
+      if (filter === 'alert' && !vidangeStatus.alert && !vidangeStatus.isOverdue) continue;
+
       // Duration in minutes
       const durMins = visit.durationMinutes || (visit.exitTime ? Math.round((visit.exitTime - visit.entryTime) / 60000) : 0);
-
-      // Logic: In vidange period -> Vidange; otherwise 95% -> Plaquettes de Frein
-      let detectedType = 'Plaquettes de Frein';
-      if (vidangeStatus.alert || vidangeStatus.isOverdue) {
-        detectedType = 'Vidange';
-      }
 
       // Cross-reference with existing Maintenance records (within +/- 48h for same truck)
       const matchedMaint = existingMaintenances.find(m => {
@@ -9904,6 +9755,12 @@ app.post('/api/maintenance/rescan-vidange', checkAccess, async (req, res) => {
         const diffHours = Math.abs(new Date(m.date).getTime() - visit.entryTime) / 3600000;
         return diffHours <= 48;
       });
+
+      // Logic: Preserve historical recorded type when matched; otherwise Vidange period -> Vidange, else Plaquettes de Frein
+      let detectedType = matchedMaint && matchedMaint.type
+        ? matchedMaint.type
+        : ((vidangeStatus.alert || vidangeStatus.isOverdue) ? 'Vidange' : 'Plaquettes de Frein');
+      const displayOdo = (matchedMaint && Number(matchedMaint.odometer) > 0) ? Math.round(Number(matchedMaint.odometer)) : liveOdo;
 
       let isRecorded = !!matchedMaint;
       let existingRecord = matchedMaint ? {
@@ -9929,8 +9786,8 @@ app.post('/api/maintenance/rescan-vidange', checkAccess, async (req, res) => {
             isAuto: true,
             note: `Auto-détecté par Scan GPS: ${durMins} min en zone (${visit.zoneName})`
           });
-          if (detectedType === 'Vidange') {
-            await acknowledgeVidange(tid, tName, liveOdo);
+          if (/vidange/i.test(detectedType)) {
+            await reconcileVidangeOverrideForDevice(tid, true);
           }
           isRecorded = true;
           existingRecord = {
@@ -9953,7 +9810,7 @@ app.post('/api/maintenance/rescan-vidange', checkAccess, async (req, res) => {
         entryTime: visit.entryTime,
         exitTime: visit.exitTime,
         durationMinutes: durMins,
-        odometerKm: liveOdo,
+        odometerKm: displayOdo,
         lastVidangeKm,
         detectedType,
         isRecorded,
@@ -11769,8 +11626,11 @@ mongoose.connect(DB_URI, {
       await loadSettings();
 
       app.listen(PORT, () => console.log(`🚀 Fleet Analytics Engine running on port ${PORT}`));
-      // Run non-destructive recovery from local backup right after bind (after TTL indexes are dropped)
-      setTimeout(() => recoverMissingHistoryFromLocalBackup(), 2000);
+      // Run non-destructive recovery first, THEN strictly reconcile vidangeOverrides (zero race & zero orphans)
+      setTimeout(async () => {
+        await recoverMissingHistoryFromLocalBackup();
+        await autoSyncVidangeOverrides();
+      }, 2000);
       runFleetBot();
       // 🔄 Keep Render Free container awake 24/7 so runFleetBot & emailAlerts never sleep
       const selfPingUrl = process.env.RENDER_EXTERNAL_URL || (process.env.RENDER ? 'https://dedgps.site' : '');
@@ -11803,48 +11663,20 @@ mongoose.connect(DB_URI, {
       app.listen(PORT, () => console.log(`🚀 Server running (DB FAILED) on port ${PORT}`));
     });
 
-// ═══ AUTO-SYNC VIDANGE OVERRIDES — runs on startup + every 24h ═══
+// ═══ AUTO-SYNC VIDANGE OVERRIDES — runs after startup recovery + every 24h ═══
+// Bidirectional: updates from all real /vidange/i docs AND removes any stale/orphan "Réf. Vidange" entries
 async function autoSyncVidangeOverrides() {
   try {
-    await loadSettings();
-    const entries = await Maintenance.find({
-      type: { $in: ['Vidange', 'Vidange Complète'] },
-      status: { $nin: ['annule', 'annulé'] },
-      odometer: { $gt: 0 }
-    }).sort({ odometer: 1 }).lean();
-
-    const byDevice = {};
-    for (const v of entries) {
-      if (!v.deviceId) continue;
-      const key = String(v.deviceId);
-      if (!byDevice[key] || v.odometer > byDevice[key].odometer) {
-        byDevice[key] = v;
-      }
-    }
-
-    let synced = 0;
-    for (const deviceId of Object.keys(byDevice)) {
-      const v = byDevice[deviceId];
-      const odometerKm = Math.round(v.odometer);
-      const _ovr = SYSTEM_SETTINGS.vidangeOverrides && SYSTEM_SETTINGS.vidangeOverrides[deviceId];
-      const currentLastKm = _ovr ? (parseInt(_ovr.lastVidangeKm || _ovr.odometerAtConfirm || 0)) : 0;
-      if (odometerKm > currentLastKm) {
-        await acknowledgeVidange(deviceId, v.truckName || deviceId, odometerKm, v.exitDate || v.date, v.note);
-        synced++;
-      }
-    }
-    if (synced > 0) {
-      await saveSettings();
-      console.log('[AutoSync] Vidange overrides synced: ' + synced + ' trucks updated');
+    const summary = await reconcileAllVidangeOverrides(true);
+    if (summary.updated > 0 || summary.removedOrphans > 0) {
+      console.log(`[AutoSync] Vidange overrides reconciled: ${summary.total} actifs, ${summary.updated} mis à jour, ${summary.removedOrphans} orphelins supprimés`);
     } else {
-      console.log('[AutoSync] Vidange overrides: all up to date');
+      console.log(`[AutoSync] Vidange overrides: all ${summary.total} up to date`);
     }
   } catch(e) { console.error('[AutoSync] Error:', e.message); }
 }
 
-// Run on startup (after 5s delay to let DB connect)
-setTimeout(autoSyncVidangeOverrides, 5000);
-// Run every 24 hours
+// Run every 24 hours (initial run triggers sequentially after recoverMissingHistoryFromLocalBackup)
 setInterval(autoSyncVidangeOverrides, 24 * 60 * 60 * 1000);
 
 } else {
