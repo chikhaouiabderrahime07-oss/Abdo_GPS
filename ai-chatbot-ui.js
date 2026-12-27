@@ -152,7 +152,7 @@
     return {
       role: 'model',
       isWelcome: true,
-      text: 'Salut ! 👋 Je suis **Douroub AI** (31 outils · Mode Smart · Vocal · Fichiers/Vision · Images IA · Recherche Web · 6 Thèmes).\n\nAstuces rapides :\n- Tapez **`@`** pour choisir un camion en direct (ex: `@T001`) ou **`/`** pour les commandes.\n- ☀️ *« Briefing du matin »* · 🏭 *« Combien de camions sur notre site principal ? »*\n- 📁 *« Tout l\'historique vidanges + consommation gasoil de T001 + Excel »*\n- 📎 *Déposez PDF, Excel, Word, CSV ou photo !*',
+      text: '👋 Salut ! Je suis **Douroub AI** *(version **Beta** — développé par **CHIKHAOUI Abderrahime**)*.\n\nPosez-moi n\'importe quelle question flotte, carte, gasoil, vidanges, Excel ou autre !\nSi je ne peux pas faire une tâche, demandez à mon développeur **CHIKHAOUI Abderrahime**.',
       downloads: [], actions: [], uiCommands: [], steps: [], followUps: [], ts: Date.now()
     };
   }
@@ -186,7 +186,7 @@
   }
 
   function isWelcomeLike(m, idx) {
-    return !!(m && (m.isWelcome || (idx === 0 && m.role === 'model' && /^Salut\s*!.*Douroub AI/i.test(String(m.text || '')))));
+    return !!(m && (m.isWelcome || (idx === 0 && m.role === 'model' && /^(👋\s*)?Salut\s*!.*Douroub AI/i.test(String(m.text || '')))));
   }
 
   function loadSessions() {

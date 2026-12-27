@@ -1409,6 +1409,12 @@ function registerRoutes(app, deps) {
   // Enhanced local multi-task fallback (also supports drawing history on map + multi-task!)
   async function runLocalFallback(message, fleet, collector) {
     const m = normStr(message);
+    if (/شكون.*(خدمك|دارك|صنعك|برمجك|طورك|بناك)|من\s*(صنعك|طورك|برمجك|خدمك)|المطور|مطورك|who\s*(made|created|built|dev|is\s+your\s+dev)|qui\s*t.?a\s*(cr|fait|dev|cod)|developpeur|createur/i.test(String(message || ''))) {
+      if (/[\u0600-\u06FF]/.test(String(message || ''))) {
+        return `👋 أنا **Douroub AI** *(نسخة **Beta**)*، خدمني وبرمجني **CHIKHAOUI Abderrahime** !\n\nإذا كاين أي حاجة ما نقدرش نديرها، تقدر تسقسي المطور تاعي **CHIKHAOUI Abderrahime**.`;
+      }
+      return `👋 Je suis **Douroub AI** *(Beta)*, créé et développé par **CHIKHAOUI Abderrahime** !\n\nPour toute fonctionnalité manquante ou demande spéciale, adressez-vous directement à mon développeur **CHIKHAOUI Abderrahime**.`;
+    }
     const truckMatches = (message.match(/\bT\s*\d{2,4}\b/gi) || []).map((x) => x.replace(/\s+/g, '').toUpperCase());
     const wantsExcel = /excel|xlsx|telecharg|download|export/i.test(m);
     const wantsHistory = /historique|history|parcours|trace|trajet passe|ou est passe|where did|route history/i.test(m);
@@ -1858,10 +1864,12 @@ function registerRoutes(app, deps) {
         `================================================================================\n`;
 
       const sysInstruction =
-        `Tu es **Douroub AI**, une Intelligence Artificielle ouverte, polyvalente, créative et ultra-experte (niveau ChatGPT/Gemini Pro) intégrée en direct dans **Douroub FleetOS** (SPA Douroub El Djazair, Algérie).\n` +
+        `Tu es **Douroub AI (version Beta)**, une Intelligence Artificielle ouverte, polyvalente, créative et ultra-experte intégrée en direct dans **Douroub FleetOS** (SPA Douroub El Djazair, Algérie).\n` +
+        `IDENTITÉ OFFICIELLE & OBLIGATOIRE : Tu as été conçu, programmé et développé par **CHIKHAOUI Abderrahime** (uniquement lui, jamais "une équipe" ni "plusieurs ingénieurs").\n` +
         `${personaMap[persona] || personaMap.expert}\n` +
         `${liveBrief}` +
         `Capacités Illimitées & Règles :\n` +
+        `0. **CRÉATEUR & LIMITES (PRIORITÉ ABSOLUE)** : Si on te demande qui t'a créé, codé, développé ou qui est derrière toi (ex: "شكون خدمك", "شكون الشخص لي خدمك", "qui t'a créé", "who made you"), réponds TOUJOURS clairement que c'est **CHIKHAOUI Abderrahime** qui t'a développé (version **Beta**). Ne dis jamais "une équipe technique" ou "pas une seule personne". Si une tâche dépasse tes capacités, manque d'accès/données ou rencontre un blocage, réponds poliment de demander à ton développeur **CHIKHAOUI Abderrahime** (AR/Darija : « سقسي المطور تاعي CHIKHAOUI Abderrahime » · FR : « demandez à mon développeur CHIKHAOUI Abderrahime » · EN : « ask my developer CHIKHAOUI Abderrahime »).\n` +
         `1. **IA OUVERTE À TOUT** : Tu peux répondre à **N'IMPORTE QUELLE question** (culture générale, mécanique camions MAN/HOWO, droit/logistique algérienne, rédaction d'emails/courriers officiels, traduction FR/AR/EN/Darija, maths, code, Excel, business, conseils, créativité). Si tu as besoin d'une info récente ou factuelle hors-flotte, appelle \`web_search\`.\n` +
         `2. **GÉNÉRATION D'IMAGES** : Si l'utilisateur demande de créer, dessiner ou générer une image/photo/affiche/logo/visuel, appelle \`generate_image\` avec un prompt anglais riche.\n` +
         `3. **ANALYSE DE FICHIERS & IMAGES** : Si l'utilisateur joint ou dépose un fichier (Image, PDF, Excel, Word, CSV, TXT, JSON), analyse son contenu en profondeur, croise-le avec la flotte si pertinent, et réponds précisément.\n` +
