@@ -197,7 +197,7 @@ function plateauLevel(P, peakIdx) {
   return median(vals);
 }
 
-/** Confidence from evidence (0..1). */
+/** Confidence from evidence (0..1) + flow-rate plausibility check. */
 function scoreEvent(ev, o) {
   let c = 0.62;
   if (ev.stationary) c += 0.14;
@@ -205,6 +205,8 @@ function scoreEvent(ev, o) {
   if (ev.ign === 0) c += 0.04;
   if (ev.addedLiters >= 100) c += 0.04;
   if (ev.nearStation) c += 0.1;
+  if (Number.isFinite(ev.avgFlowLpm) && ev.avgFlowLpm >= 15 && ev.avgFlowLpm <= 160) c += 0.04;
+  else if (Number.isFinite(ev.avgFlowLpm) && ev.avgFlowLpm > 260 && ev.detectionMode !== 'sleep-gap') c -= 0.08;
   return Math.max(0.3, Math.min(0.99, Math.round(c * 100) / 100));
 }
 
@@ -213,19 +215,28 @@ function buildEvent(P, baseIdx, endIdx, base, plateau, mode, o, persist) {
   const lat = Number.isFinite(b.lat) ? b.lat : a.lat;
   const lng = Number.isFinite(b.lng) ? b.lng : a.lng;
   const sp = spread(P, baseIdx, endIdx);
+  const durMin = Math.max(1, Math.round((b.time - a.time) / MIN));
+  const added = Math.round(plateau - base);
+  const avgFlowLpm = Math.round((added / durMin) * 10) / 10;
+  const nearStation = !!(o.isStation && Number.isFinite(lat) && Number.isFinite(lng) && o.isStation(lat, lng));
   const ev = {
     index: b.index, time: b.time, startTimeMs: a.time, endTimeMs: b.time,
     lat, lng,
-    addedLiters: Math.round(plateau - base), oldLevel: Math.round(base), newLevel: Math.round(plateau),
+    addedLiters: added, oldLevel: Math.round(base), newLevel: Math.round(plateau),
     speed: b.speed, ign: b.ign,
-    durationMin: Math.max(1, Math.round((b.time - a.time) / MIN)),
+    durationMin: durMin,
+    avgFlowLpm,
     detectionMode: mode, stationary: sp <= o.spreadM,
     persist: persist.state,
-    nearStation: !!(o.isStation && Number.isFinite(lat) && Number.isFinite(lng) && o.isStation(lat, lng))
+    nearStation
   };
   ev.confidence = scoreEvent(ev, o);
+  ev.qualityGrade = ev.confidence >= 0.85 ? 'high' : (ev.confidence >= 0.7 ? 'medium' : 'low');
+  if (ev.confidence < 0.72) {
+    ev.suspectReason = persist.state === 'tentative' ? 'Série courte (en cours)' : (avgFlowLpm > 260 ? 'Débit capteur atypique' : 'Confiance modérée');
+  }
   if (persist.state === 'tentative') ev.tentative = true;
-  delete ev.stationary; delete ev.persist; delete ev.nearStation;
+  delete ev.stationary; delete ev.persist;
   return ev;
 }
 
@@ -293,6 +304,65 @@ function mergeEvents(events, o) {
 }
 
 /**
+ * Detect abnormal rapid fuel drops (suspected theft / leak / siphoning).
+ * Stationary drop >= minDrainLiters OR rapid drop rate > 140 L/h that persists.
+ */
+function detectDrainsV4(points, options) {
+  const o = resolveOptions(options);
+  const minDrain = Math.max(20, num((options && options.minDrainLiters), 35));
+  const P = prepare(points, Number.isFinite(o.maxLiters) ? o.maxLiters : null);
+  if (P.length < 3) return [];
+
+  const drains = [];
+  let i = 0;
+  while (i < P.length - 1) {
+    const start = P[i];
+    let lowIdx = i;
+    let j = i + 1;
+    while (j < P.length && P[j].time - start.time <= 45 * MIN) {
+      if (P[j].L < P[lowIdx].L) lowIdx = j;
+      if (P[j].L - P[lowIdx].L > 12) break;
+      j += 1;
+    }
+    const drop = start.L - P[lowIdx].L;
+    if (lowIdx > i && drop >= minDrain) {
+      const durMin = Math.max(1, Math.round((P[lowIdx].time - start.time) / MIN));
+      const sp = spread(P, i, lowIdx);
+      const isStationary = sp <= o.spreadM && movingFraction(P, i, lowIdx, o.moveSpeed) <= 0.35;
+      const rateLph = (drop / durMin) * 60;
+
+      // Verify drop holds (not a transient sensor dip)
+      const post = [];
+      for (let k = lowIdx + 1; k < P.length && P[k].time - P[lowIdx].time <= 20 * MIN; k += 1) post.push(P[k].L);
+      const held = post.length < 2 || median(post) <= start.L - drop * 0.65;
+
+      if (held && (isStationary || rateLph > 140)) {
+        const end = P[lowIdx];
+        drains.push({
+          time: end.time,
+          startTimeMs: start.time,
+          endTimeMs: end.time,
+          lat: Number.isFinite(end.lat) ? end.lat : start.lat,
+          lng: Number.isFinite(end.lng) ? end.lng : start.lng,
+          drainedLiters: Math.round(drop),
+          oldLevel: Math.round(start.L),
+          newLevel: Math.round(end.L),
+          durationMin: durMin,
+          rateLph: Math.round(rateLph),
+          stationary: isStationary,
+          severity: drop >= 80 ? 'critical' : (drop >= 50 ? 'high' : 'medium'),
+          confidence: isStationary ? 0.88 : 0.72
+        });
+        i = lowIdx + 1;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return drains;
+}
+
+/**
  * Main entry. Same signature/return shape as the legacy detectRefillEventsFromSeries.
  */
 function detectRefillsV4(points, options) {
@@ -313,4 +383,26 @@ function detectRefillsV4(points, options) {
   return mergeEvents(events, o).filter((ev) => ev.addedLiters >= o.minLiters && ev.addedLiters <= o.maxLiters);
 }
 
-module.exports = { detectRefillsV4, resolveOptions };
+/** Unified fuel integrity analysis: refills + suspected drains + sensor health summary. */
+function analyzeFuelSeriesV4(points, options) {
+  const refills = detectRefillsV4(points, options);
+  const drains = detectDrainsV4(points, options);
+  const totalAdded = refills.reduce((s, r) => s + (r.addedLiters || 0), 0);
+  const totalDrained = drains.reduce((s, d) => s + (d.drainedLiters || 0), 0);
+  const avgConfidence = refills.length
+    ? Math.round((refills.reduce((s, r) => s + (r.confidence || 0.75), 0) / refills.length) * 100) / 100
+    : 1;
+  return {
+    refills,
+    drains,
+    summary: {
+      refillCount: refills.length,
+      drainCount: drains.length,
+      totalAdded,
+      totalDrained,
+      avgConfidence
+    }
+  };
+}
+
+module.exports = { detectRefillsV4, detectDrainsV4, analyzeFuelSeriesV4, resolveOptions };

@@ -703,7 +703,8 @@ function create(deps) {
     } catch (e) { console.error('[EmailAlerts] onTick error:', e.message); }
   }
 
-  function registerRoutes(app, checkAccess) {
+  function registerRoutes(app, checkAccess, requireSuperuser) {
+    const suGuard = typeof requireSuperuser === 'function' ? requireSuperuser : (req, res, next) => next();
     app.get('/api/email-alerts/config', checkAccess, (req, res) => {
       const s = getSettings() || {};
       const zones = (s.customLocations || []).map((z) => ({
@@ -720,7 +721,7 @@ function create(deps) {
       });
     });
 
-    app.post('/api/email-alerts/config', checkAccess, async (req, res) => {
+    app.post('/api/email-alerts/config', checkAccess, suGuard, async (req, res) => {
       try {
         const s = getSettings();
         const next = normalizeConfig(req.body || {});
@@ -796,7 +797,7 @@ function create(deps) {
     });
   }
 
-  return { onTick, notifyMaintAutoLogged, notifyZoneEntry, notifyZoneExit, registerRoutes, sanitizeForClient, buildEmailContent, gatherTruckFullProfile };
+  return { onTick, notifyMaintAutoLogged, notifyZoneEntry, notifyZoneExit, registerRoutes, sanitizeForClient, buildEmailContent, gatherTruckFullProfile, deliver, isDeliveryReady };
 }
 
 module.exports = { create, sanitizeForClient, defaultConfig, normalizeConfig };

@@ -2739,35 +2739,69 @@ async function persistDetectedRefills(deviceId, truckName, refillEvents = [], pe
       }
     };
 
+    const consolidateMs = Math.max(dedupeMs, 45 * 60 * 1000);
     const nearby = await Refuel.find({
       deviceId,
       timestamp: {
-        $gte: new Date(timeMs - Math.max(dedupeMs, 20 * 60 * 1000)),
-        $lte: new Date(timeMs + Math.max(dedupeMs, 20 * 60 * 1000))
+        $gte: new Date(timeMs - consolidateMs),
+        $lte: new Date(timeMs + consolidateMs)
       }
     }).sort({ timestamp: -1 });
 
-    const duplicate = nearby.find((row) => areRefuelRecordsEquivalent(row, candidate, {
-      timeToleranceMs: Math.max(dedupeMs, 20 * 60 * 1000),
-      levelTolerance,
-      addedTolerance: Math.max(15, levelTolerance * 1.5)
-    }));
+    // 1. Exact/near equivalent duplicate OR same-session auto refill within 45 min & 600m
+    const duplicate = nearby.find((row) => {
+      if (row.source === 'manual' || row.isAuto === false) return false;
+      if (areRefuelRecordsEquivalent(row, candidate, {
+        timeToleranceMs: consolidateMs,
+        levelTolerance,
+        addedTolerance: Math.max(15, levelTolerance * 1.5)
+      })) return true;
+      // Same pump session growing over multiple bot ticks -> ALWAYS merge instead of creating duplicates!
+      const rowTs = row.timestamp ? row.timestamp.getTime() : 0;
+      const dt = Math.abs(rowTs - timeMs);
+      const sameSpot = !Number.isFinite(lat) || !Number.isFinite(row.lat) ||
+        calculateDistance(lat, lng, parseFloat(row.lat), parseFloat(row.lng)) <= 600;
+      return dt <= consolidateMs && sameSpot;
+    });
 
     if (duplicate) {
-      const existingPriority = getRefuelSourcePriority(duplicate.source);
-      const incomingPriority = getRefuelSourcePriority(candidate.source);
-      const existingConfidence = getRefuelConfidenceValue(duplicate.meta && duplicate.meta.confidence);
-      const incomingConfidence = getRefuelConfidenceValue(candidate.meta && candidate.meta.confidence);
-      const shouldUpgrade = incomingPriority > existingPriority || (incomingPriority === existingPriority && incomingConfidence > existingConfidence);
-
       if (!persist) {
         skipped.push(duplicate.toObject ? duplicate.toObject() : duplicate);
         continue;
       }
+      const prevOld = Number.isFinite(parseFloat(duplicate.oldLevel)) && parseFloat(duplicate.oldLevel) > 0
+        ? parseFloat(duplicate.oldLevel) : candidate.oldLevel;
+      const prevNew = Number.isFinite(parseFloat(duplicate.newLevel)) ? parseFloat(duplicate.newLevel) : candidate.newLevel;
+      const mergedOld = Math.round(Math.min(prevOld, candidate.oldLevel || prevOld));
+      const mergedNew = Math.round(Math.max(prevNew, candidate.newLevel || prevNew));
+      const mergedAdded = Math.round(Math.max(
+        parseFloat(duplicate.addedLiters) || 0,
+        candidate.addedLiters || 0,
+        mergedNew - mergedOld
+      ));
+      const existingPriority = getRefuelSourcePriority(duplicate.source);
+      const incomingPriority = getRefuelSourcePriority(candidate.source);
+      const existingConfidence = getRefuelConfidenceValue(duplicate.meta && duplicate.meta.confidence);
+      const incomingConfidence = getRefuelConfidenceValue(candidate.meta && candidate.meta.confidence);
+      const grewSession = mergedAdded > (parseFloat(duplicate.addedLiters) || 0) + 4 || mergedNew > prevNew + 4;
+      const shouldUpgrade = grewSession || incomingPriority > existingPriority || (incomingPriority === existingPriority && incomingConfidence > existingConfidence);
 
       if (shouldUpgrade) {
-        await Refuel.findByIdAndUpdate(duplicate._id, { $set: candidate });
-        updated.push({ ...(duplicate.toObject ? duplicate.toObject() : duplicate), ...candidate, _id: duplicate._id });
+        const mergedDoc = {
+          ...candidate,
+          oldLevel: mergedOld,
+          newLevel: mergedNew,
+          addedLiters: mergedAdded,
+          source: incomingPriority >= existingPriority ? candidate.source : duplicate.source,
+          meta: {
+            ...(duplicate.meta || {}),
+            ...(candidate.meta || {}),
+            confidence: Math.max(existingConfidence || 0, incomingConfidence || 0) || candidate.meta.confidence,
+            consolidated: true
+          }
+        };
+        await Refuel.findByIdAndUpdate(duplicate._id, { $set: mergedDoc });
+        updated.push({ ...(duplicate.toObject ? duplicate.toObject() : duplicate), ...mergedDoc, _id: duplicate._id });
       } else {
         skipped.push(duplicate.toObject ? duplicate.toObject() : duplicate);
       }
@@ -3338,15 +3372,22 @@ async function runFleetBot() {
     });
 
     const latestLiveRefill = liveRefillEvents.length ? liveRefillEvents[liveRefillEvents.length - 1] : null;
-    if (latestLiveRefill && latestLiveRefill.time > (lastAcceptedRefuelTime + 30000)) {
+    // Wait for pump completion / stabilization (3 min plateau OR truck driving >= 8 km/h) so we NEVER log partial mid-fill duplicates!
+    const refillEndMs = latestLiveRefill ? (latestLiveRefill.endTimeMs || latestLiveRefill.time || 0) : 0;
+    const isStabilized = !!(latestLiveRefill && !latestLiveRefill.tentative && ((now - refillEndMs) >= 3 * 60 * 1000 || speed >= 8));
+    if (latestLiveRefill && isStabilized && latestLiveRefill.time > (lastAcceptedRefuelTime + 60000)) {
+      const sessionWindowMs = Math.max(DEDUPE_MS, 45 * 60 * 1000);
       const recentRefill = await Refuel.findOne({
         deviceId,
-        timestamp: { $gte: new Date(latestLiveRefill.time - DEDUPE_MS) }
+        isAuto: { $ne: false },
+        source: { $ne: 'manual' },
+        timestamp: { $gte: new Date(latestLiveRefill.time - sessionWindowMs) }
       }).sort({ timestamp: -1 });
       const sameLevelDuplicate = !!(
         recentRefill &&
         Number.isFinite(parseFloat(recentRefill.newLevel)) &&
-        Math.abs((parseFloat(recentRefill.newLevel) || 0) - (parseFloat(latestLiveRefill.newLevel) || 0)) <= DEDUPE_LEVEL_TOL
+        Math.abs((parseFloat(recentRefill.newLevel) || 0) - (parseFloat(latestLiveRefill.newLevel) || 0)) <= Math.max(DEDUPE_LEVEL_TOL, 15) &&
+        Math.abs((parseFloat(recentRefill.addedLiters) || 0) - (parseFloat(latestLiveRefill.addedLiters) || 0)) <= 15
       );
 
       if (!sameLevelDuplicate) {
@@ -3625,7 +3666,10 @@ async function closeMaintenanceSession(logId, truckName, exitTimeMs) {
 async function checkAccess(req, res, next) {
   const userCode = req.headers['x-access-code'] || req.query.secret || req.query.code || (req.body && req.body.accessCode);
   if (!userCode) return res.status(401).json({ error: "Access Denied: No Code" });
-  if (userCode === 'Douroub_2025_Admin_Secure' || userCode === 'Douroub2025AdminSecure') {
+  const configuredPass = SYSTEM_SETTINGS && SYSTEM_SETTINGS.appAccessPassword ? String(SYSTEM_SETTINGS.appAccessPassword).trim() : '';
+  if (configuredPass) {
+    if (userCode === configuredPass) return next();
+  } else if (userCode === 'Douroub_2025_Admin_Secure' || userCode === 'Douroub2025AdminSecure') {
     return next();
   }
   try {
@@ -3659,7 +3703,61 @@ const emailAlerts = require('./email-alerts').create({
   calculateDistance, calculateVidangeStatus, resolveZoneClientContext, resolveLocationName,
   httpFetch: fetch
 });
-emailAlerts.registerRoutes(app, checkAccess);
+
+// --- SUPERUSER EMAIL GATE (chikhaoui.abderrahime07@gmail.com) — see superuser-auth.js ---
+const superuserAuth = require('./superuser-auth').create({
+  getSettings: () => SYSTEM_SETTINGS,
+  saveSettings,
+  emailAlerts
+});
+superuserAuth.registerRoutes(app, checkAccess);
+emailAlerts.registerRoutes(app, checkAccess, superuserAuth.requireSuperuser);
+
+// Live trucks helper shared by Vidange Deep Scan & Gemini AI Chatbot
+async function getLiveTrucksSnapshot() {
+  if (typeof lastValidTrucksData !== 'undefined' && lastValidTrucksData) {
+    if (Array.isArray(lastValidTrucksData)) return lastValidTrucksData;
+    if (typeof lastValidTrucksData === 'object') {
+      return Object.entries(lastValidTrucksData).map(([id, t]) => ({ ...(t || {}), id: (t && (t.id || t.imei)) || id }));
+    }
+  }
+  try {
+    const https = require('https');
+    const agent = new https.Agent({ rejectUnauthorized: false });
+    const r = await fetch(GPS_API_URL, { agent, signal: AbortSignal.timeout(12000) });
+    const j = await r.json();
+    if (Array.isArray(j)) return j;
+    if (j && typeof j === 'object') return Object.entries(j).map(([id, t]) => ({ ...(t || {}), id: (t && (t.id || t.imei)) || id }));
+  } catch (_) {}
+  return [];
+}
+
+// --- ENHANCED GASOIL REPORTS & DRAIN SCANNER — see gasoil-reports-routes.js ---
+require('./gasoil-reports-routes').registerRoutes(app, {
+  checkAccess, Refuel, Truck,
+  getSettings: () => SYSTEM_SETTINGS,
+  getTruckConfig, resolveLocationName, calculateDistance,
+  fetchGpsHistoryWindow, parseGpsDateTimeFlexible
+});
+
+// --- SMART 3-LAYER VIDANGE SCANNER & BATCH MANUAL — see vidange-smart-routes.js ---
+require('./vidange-smart-routes').registerRoutes(app, {
+  checkAccess, Truck, Maintenance, ZoneEvent,
+  getSettings: () => SYSTEM_SETTINGS,
+  getTruckConfig, calculateVidangeStatus, calculateDistance,
+  reconcileVidangeOverrideForDevice, fetchGpsHistoryWindow,
+  parseGpsDateTimeFlexible, getLiveTrucksSnapshot
+});
+
+// --- GEMINI AI FLEET CHATBOT + ON-DEMAND EXCEL — see ai-chatbot-routes.js ---
+require('./ai-chatbot-routes').registerRoutes(app, {
+  checkAccess, Truck, Refuel, Maintenance, ZoneEvent, SpeedViolation, Driver, Trailer,
+  RepairOrder, VehicleReference, TransportReportEntry, emailAlerts,
+  getSettings: () => SYSTEM_SETTINGS,
+  getTruckConfig, calculateVidangeStatus, resolveLocationName, calculateDistance,
+  getLiveTrucksSnapshot, fetchGpsHistoryWindow, parseGpsDateTimeFlexible, httpFetch: fetch,
+  getDefaultGeminiKeys: superuserAuth.getDefaultGeminiKeys
+});
 
 // --- DEMANDE DE SERVICE (.docx generator — exact 1-page template) ---
 require('./demande-service-docx').registerRoutes(app, {
@@ -3979,18 +4077,40 @@ app.get('/api/settings', checkAccess, (req, res) => {
   if (!SYSTEM_SETTINGS.vidangeOverrides) SYSTEM_SETTINGS.vidangeOverrides = {};
   SYSTEM_SETTINGS.VIDANGE_OVERRIDES = SYSTEM_SETTINGS.vidangeOverrides;
   const safeCopy = { ...SYSTEM_SETTINGS };
+  delete safeCopy.appAccessPassword;
+  delete safeCopy.geminiApiKey;
+  delete safeCopy.geminiApiKeys;
+  delete safeCopy.superuserSessions;
   if (safeCopy.emailAlerts) safeCopy.emailAlerts = emailAlerts.sanitizeForClient(safeCopy.emailAlerts);
   res.json(safeCopy);
 });
-app.post('/api/settings', checkAccess, async (req, res) => {
+app.post('/api/settings', checkAccess, superuserAuth.requireSuperuser, async (req, res) => {
   if (req.body.VIDANGE_OVERRIDES && !req.body.vidangeOverrides) {
     req.body.vidangeOverrides = req.body.VIDANGE_OVERRIDES;
   }
   const prevEmailAlerts = SYSTEM_SETTINGS.emailAlerts;
+  const prevAppPass = SYSTEM_SETTINGS.appAccessPassword;
+  const prevAppPassAt = SYSTEM_SETTINGS.appPasswordUpdatedAt;
+  const prevGeminiKey = SYSTEM_SETTINGS.geminiApiKey;
+  const prevGeminiKeys = SYSTEM_SETTINGS.geminiApiKeys;
+  const prevGeminiModel = SYSTEM_SETTINGS.geminiModel;
+  const prevGeminiFallback = SYSTEM_SETTINGS.geminiAutoFallback;
+  const prevSuSessions = SYSTEM_SETTINGS.superuserSessions;
   const bodyCopy = { ...req.body };
-  delete bodyCopy.emailAlerts; // Managed safely via /api/email-alerts/config so secrets are never overwritten
+  delete bodyCopy.emailAlerts;
+  delete bodyCopy.appAccessPassword;
+  delete bodyCopy.geminiApiKey;
+  delete bodyCopy.geminiApiKeys;
+  delete bodyCopy.superuserSessions;
   SYSTEM_SETTINGS = { ...SYSTEM_SETTINGS, ...bodyCopy };
   if (prevEmailAlerts) SYSTEM_SETTINGS.emailAlerts = prevEmailAlerts;
+  if (prevAppPass) SYSTEM_SETTINGS.appAccessPassword = prevAppPass;
+  if (prevAppPassAt) SYSTEM_SETTINGS.appPasswordUpdatedAt = prevAppPassAt;
+  if (prevGeminiKey) SYSTEM_SETTINGS.geminiApiKey = prevGeminiKey;
+  if (prevGeminiKeys) SYSTEM_SETTINGS.geminiApiKeys = prevGeminiKeys;
+  if (prevGeminiModel && !SYSTEM_SETTINGS.geminiModel) SYSTEM_SETTINGS.geminiModel = prevGeminiModel;
+  if (prevGeminiFallback !== undefined && SYSTEM_SETTINGS.geminiAutoFallback === undefined) SYSTEM_SETTINGS.geminiAutoFallback = prevGeminiFallback;
+  if (prevSuSessions) SYSTEM_SETTINGS.superuserSessions = prevSuSessions;
   if (SYSTEM_SETTINGS.vidangeOverrides) {
     SYSTEM_SETTINGS.VIDANGE_OVERRIDES = SYSTEM_SETTINGS.vidangeOverrides;
   }
@@ -4214,7 +4334,7 @@ app.post('/api/maintenance/delete', checkAccess, async (req, res) => {
 // ✅ NEW: Get all trucks from DB with their metadata (chassis, imm, carte naftal, trailer, driver, situation)
 app.get('/api/trucks/db', checkAccess, async (req, res) => {
   try {
-    const trucks = await Truck.find({}, 'deviceId truckName chassisNumber immatriculation carteNaftal trailer trailerType driverId driverName driverPhone situation lastFuelLiters lastFuelPercent lat lng speed lastUpdate').sort({ truckName: 1 }).lean();
+    const trucks = await Truck.find({}, 'deviceId truckName chassisNumber immatriculation carteNaftal trailer trailerType driverId driverName driverPhone situation lastFuelLiters lastFuelPercent lat lng speed lastUpdate odometer manualOdometer manualOdometerAt').sort({ truckName: 1 }).lean();
     // Enrich: resolve driverPhone from Driver collection if missing on Truck
     const allDrivers = await Driver.find({}, 'driverId name phone assignedTruckDeviceId licenseExpiry licenseCategory').lean();
     const driverByTruck = new Map();
@@ -8858,7 +8978,7 @@ app.get('/api/keys', checkAccess, async (req, res) => {
     res.json(keys);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.post('/api/keys', checkAccess, async (req, res) => {
+app.post('/api/keys', checkAccess, superuserAuth.requireSuperuser, async (req, res) => {
   try {
     const { name } = req.body;
     if (!name) return res.status(400).json({ error: 'Le nom de la clé est requis' });
@@ -8868,7 +8988,7 @@ app.post('/api/keys', checkAccess, async (req, res) => {
     res.json(newKey);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.delete('/api/keys/:id', checkAccess, async (req, res) => {
+app.delete('/api/keys/:id', checkAccess, superuserAuth.requireSuperuser, async (req, res) => {
   try {
     await ApiKey.findByIdAndDelete(req.params.id);
     res.json({ success: true });

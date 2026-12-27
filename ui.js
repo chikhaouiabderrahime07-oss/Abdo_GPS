@@ -2530,26 +2530,28 @@ renderDecouchageList() {
       });
 
       const config = getTruckConfig(truck.id);
-      const ruleLabel = config._ruleName ? `<div style="font-size:9px; background:var(--teal); color:white; padding:2px 4px; border-radius:2px; display:inline-block; margin-top:2px;">${config._ruleName}</div>` : '';
-
+      const ruleLabel = config._ruleName ? `<div style="font-size:9px; background:var(--teal); color:white; padding:2px 6px; border-radius:4px; display:inline-block; margin-top:2px; font-weight:700;">${config._ruleName}</div>` : '';
+      const consoL100 = Math.max(10, Number(config.fuelConsumption || config.consumption || 35));
+      const estRangeKm = Math.round(((Number(truck.fuelLiters) || 0) / consoL100) * 100);
       const card = document.createElement('div');
-      card.className = `card-premium ${isSpeeding ? 'speeding' : ''} ${truck.speed >= 1 ? 'moving' : 'stopped'} ${hasExpiringRef ? 'doc-expiring' : ''}`;
+      card.className = `card-premium card-elegant ${isSpeeding ? 'speeding' : ''} ${truck.speed >= 1 ? 'moving' : 'stopped'} ${hasExpiringRef ? 'doc-expiring' : ''}`;
       card.style.cssText = `
         border: 1.5px solid var(--border-strong, var(--border));
-        border-radius: 14px;
+        border-radius: 16px;
         overflow: hidden;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.06);
-        transition: all .2s ease;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.09);
+        transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
         background: var(--bg-surface);
+        position: relative;
       `;
       card.onmouseenter = () => {
-        card.style.transform = 'translateY(-2px)';
-        card.style.boxShadow = `0 4px 12px rgba(0,0,0,0.1)`;
+        card.style.transform = 'translateY(-3px)';
+        card.style.boxShadow = `0 12px 28px rgba(0,0,0,0.18), 0 0 0 1px ${cardAccentColor}55`;
         card.style.borderColor = `${cardAccentColor}`;
       };
       card.onmouseleave = () => {
         card.style.transform = '';
-        card.style.boxShadow = '0 1px 3px rgba(0,0,0,0.06)';
+        card.style.boxShadow = '0 4px 16px rgba(0,0,0,0.09)';
         card.style.borderColor = 'var(--border-strong, var(--border))';
       };
       const lat = truck.coordinates?.lat || 0;
@@ -2615,21 +2617,22 @@ renderDecouchageList() {
         </div>
 
         <!-- ▸ Metrics strip -->
-        <div style="padding:10px 14px; display:flex; gap:6px;">
-          <div style="flex:1; text-align:center; background:var(--bg-elevated); border-radius:8px; padding:8px 4px; border:1.2px solid rgba(255,255,255,0.15);">
-            <div style="font-size:7px; text-transform:uppercase; font-weight:800; color:var(--text-muted); letter-spacing:0.3px;">ODOMÈTRE</div>
-            <div style="font-size:16px; font-weight:900; color:var(--text-primary); font-family:monospace; line-height:1.3;">${truck.odometer.toLocaleString()}</div>
-            <div style="font-size:7px; color:var(--text-muted);">km</div>
+        <div style="padding:10px 14px; display:flex; gap:7px;">
+          <div style="flex:1; text-align:center; background:var(--bg-elevated); border-radius:10px; padding:8px 5px; border:1px solid var(--border,rgba(255,255,255,0.12));">
+            <div style="font-size:7.5px; text-transform:uppercase; font-weight:800; color:var(--text-muted); letter-spacing:0.4px;">ODOMÈTRE</div>
+            <div style="font-size:15.5px; font-weight:900; color:var(--text-primary); font-family:monospace; line-height:1.3;">${truck.odometer.toLocaleString()}</div>
+            <div style="font-size:8px; color:var(--text-muted);">${truck.vidange && !truck.vidange.alert && Number.isFinite(vidangeKmUntil) ? `<span title="Prochaine vidange">🛢️ ${Math.max(0, vidangeKmUntil).toLocaleString()} km</span>` : 'km'}</div>
           </div>
-          <div style="flex:1; text-align:center; background:var(--bg-elevated); border-radius:8px; padding:8px 4px; border:1.2px solid rgba(255,255,255,0.15);">
-            <div style="font-size:7px; text-transform:uppercase; font-weight:800; color:var(--text-muted); letter-spacing:0.3px;">CARBURANT</div>
-            <div style="font-size:16px; font-weight:900; color:${truck.isCriticalFuel ? '#ef4444' : 'var(--text-primary)'}; font-family:monospace; line-height:1.3;">${truck.fuelLiters}<span style="font-size:9px;">L</span></div>
-            <div style="height:3px; background:var(--bg-surface); border-radius:2px; margin-top:2px; overflow:hidden;"><div style="height:100%; width:${truck.fuelPercentage}%; background:${truck.isCriticalFuel ? '#ef4444' : truck.isLowFuel ? '#f59e0b' : '#10b981'}; border-radius:2px;"></div></div>
+          <div style="flex:1; text-align:center; background:var(--bg-elevated); border-radius:10px; padding:8px 5px; border:1px solid var(--border,rgba(255,255,255,0.12));">
+            <div style="font-size:7.5px; text-transform:uppercase; font-weight:800; color:var(--text-muted); letter-spacing:0.4px;">CARBURANT (${truck.fuelPercentage || 0}%)</div>
+            <div style="font-size:15.5px; font-weight:900; color:${truck.isCriticalFuel ? '#ef4444' : 'var(--text-primary)'}; font-family:monospace; line-height:1.3;">${truck.fuelLiters}<span style="font-size:9px;">L</span></div>
+            <div style="height:4px; background:var(--bg-surface); border-radius:3px; margin:3px 4px 2px; overflow:hidden;"><div style="height:100%; width:${truck.fuelPercentage}%; background:${truck.isCriticalFuel ? '#ef4444' : truck.isLowFuel ? '#f59e0b' : '#10b981'}; border-radius:3px;"></div></div>
+            <div style="font-size:8px; color:#38bdf8; font-weight:700;" title="Autonomie estimée (${consoL100}L/100km)">~${estRangeKm.toLocaleString()} km</div>
           </div>
-          <div style="flex:1.2; text-align:center; background:var(--bg-elevated); border-radius:8px; padding:8px 4px; border:1.2px solid rgba(255,255,255,0.15);">
-            <div style="font-size:7px; text-transform:uppercase; font-weight:800; color:var(--text-muted); letter-spacing:0.3px;">POSITION</div>
+          <div style="flex:1.2; text-align:center; background:var(--bg-elevated); border-radius:10px; padding:8px 5px; border:1px solid var(--border,rgba(255,255,255,0.12));">
+            <div style="font-size:7.5px; text-transform:uppercase; font-weight:800; color:var(--text-muted); letter-spacing:0.4px;">POSITION</div>
             <div style="font-size:11px; font-weight:700; color:${truck.location.isCustom ? cardAccentColor : 'var(--text-primary)'}; margin-top:3px; line-height:1.2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${truck.location.city}</div>
-            <div style="font-size:8px; color:var(--text-muted);">${truck.location.wilaya}</div>
+            <div style="font-size:8.5px; color:var(--text-muted); margin-top:2px;">${truck.location.wilaya}</div>
           </div>
         </div>
 
@@ -2656,16 +2659,20 @@ renderDecouchageList() {
         <!-- ▸ Action bar -->
         <div style="display:flex; gap:5px; padding:0 14px 12px;">
           <button class="tc-suivre" data-lat="${truck.coordinates?.lat||0}" data-lng="${truck.coordinates?.lng||0}" data-tid="${truck.id}"
-            style="flex:1; background:${cardAccentGrad}; color:white; font-size:10px; padding:7px; border:none; border-radius:8px; cursor:pointer; font-weight:700; box-shadow:0 2px 8px ${cardAccentColor}30;">
+            style="flex:1.15; background:${cardAccentGrad}; color:white; font-size:10px; padding:7.5px 6px; border:none; border-radius:9px; cursor:pointer; font-weight:700; box-shadow:0 3px 10px ${cardAccentColor}35;">
             <i class="fa-solid fa-map-location-dot"></i> Suivre
           </button>
           <button class="tc-docs" data-tid="${truck.id}"
-            style="flex:1; background:linear-gradient(135deg,#38bdf8,#0284c7); color:white; font-size:10px; padding:7px; border:none; border-radius:8px; cursor:pointer; font-weight:700; box-shadow:0 2px 8px rgba(56,189,248,0.2);">
+            style="flex:0.95; background:linear-gradient(135deg,#38bdf8,#0284c7); color:white; font-size:10px; padding:7.5px 6px; border:none; border-radius:9px; cursor:pointer; font-weight:700; box-shadow:0 3px 10px rgba(56,189,248,0.22);">
             <i class="fa-solid fa-file-contract"></i> Docs
           </button>
           <button class="tc-maint" data-tid="${truck.id}"
-            style="flex:1; background:var(--bg-elevated); color:var(--text-secondary); font-size:10px; padding:7px; border:1px solid var(--border); border-radius:8px; cursor:pointer; font-weight:700;">
+            style="flex:0.95; background:var(--bg-elevated); color:var(--text-secondary); font-size:10px; padding:7.5px 6px; border:1px solid var(--border); border-radius:9px; cursor:pointer; font-weight:700;">
             <i class="fa-solid fa-wrench"></i> Maint.
+          </button>
+          <button class="tc-ai" data-tname="${truck.name}" title="Analyser ${truck.name} avec l'Assistant IA"
+            style="background:linear-gradient(135deg,#7c3aed,#4f46e5); color:#fff; font-size:11px; padding:7.5px 9px; border:none; border-radius:9px; cursor:pointer; font-weight:800; box-shadow:0 3px 10px rgba(124,58,237,0.3);">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
           </button>
         </div>
       `;
@@ -2681,6 +2688,8 @@ renderDecouchageList() {
       if (_tdc) { (function(el){ el.onclick = function(e){ e.stopPropagation(); window.ui.openRefModal(el.dataset.tid); }; })(_tdc); }
       const _tmt = card.querySelector('.tc-maint');
       if (_tmt) { (function(el){ el.onclick = function(e){ e.stopPropagation(); window.ui.openMaintenanceModal(el.dataset.tid); }; })(_tmt); }
+      const _tai = card.querySelector('.tc-ai');
+      if (_tai) { (function(el){ el.onclick = function(e){ e.stopPropagation(); if (window.FleetAIChat) window.FleetAIChat.openWithPrompt('Fais-moi un bilan complet du camion ' + el.dataset.tname + ' (position actuelle, carburant, autonomie, état vidange et chauffeur).'); }; })(_tai); }
 
       _cardFragment.appendChild(card);
     });

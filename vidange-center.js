@@ -66,19 +66,31 @@
   function trucks() {
     var a = appRef();
     var live = (a && typeof a.getAllTrucks === 'function') ? a.getAllTrucks() : [];
-    if (live && live.length > 0) return live;
     var u = uiRef();
     var cache = (u && Array.isArray(u.truckDbCache) && u.truckDbCache.length) ? u.truckDbCache : S.dbTrucks;
-    var seen = {};
-    return (cache || []).filter(function (d) {
-      var id = String((d && d.deviceId) || '');
-      if (!id || id === 'undefined' || id === 'null' || seen[id]) return false;
-      seen[id] = true;
-      return true;
-    }).map(function (d) {
-      var rCfg = resolveTruckRule(d.deviceId);
-      return { id: String(d.deviceId), name: rCfg.alias || d.truckName || String(d.deviceId), odometer: dbOdo(d), vidange: {} };
+    var byId = {};
+    (live || []).forEach(function (t) {
+      var id = String((t && t.id) || '');
+      if (!id || id === 'undefined' || id === 'null') return;
+      byId[id] = Object.assign({}, t, { _gpsOnline: !t.isGpsCut, _gpsAbsent: false });
     });
+    // Also merge DB trucks that are currently absent/missed from live GPS so they NEVER disappear!
+    (cache || []).forEach(function (d) {
+      var id = String((d && d.deviceId) || '');
+      if (!id || id === 'undefined' || id === 'null') return;
+      var manualOdo = Number(d.manualOdometer) || 0;
+      if (byId[id]) {
+        if ((!byId[id].odometer || byId[id].odometer <= 0) && (manualOdo > 0 || dbOdo(d) > 0)) {
+          byId[id].odometer = manualOdo > 0 ? manualOdo : dbOdo(d);
+          byId[id]._odoManual = manualOdo > 0;
+        }
+        return;
+      }
+      var rCfg = resolveTruckRule(id);
+      var odo = manualOdo > 0 ? manualOdo : dbOdo(d);
+      byId[id] = { id: id, name: rCfg.alias || d.truckName || id, odometer: odo, vidange: {}, isGpsCut: true, _gpsOnline: false, _gpsAbsent: true, _odoManual: manualOdo > 0 };
+    });
+    return Object.keys(byId).map(function (k) { return byId[k]; });
   }
   function truckById(id) { return trucks().find(function (t) { return String(t.id) === String(id); }); }
   function truckMeta(devId, name) {
@@ -168,8 +180,10 @@
 
     if (calc) t.vidange = calc;
     var meta = truckMeta(t.id, t.name);
+    var gpsStatus = t._gpsAbsent ? 'absent' : (t.isGpsCut ? 'cut' : 'online');
     return {
       id: String(t.id), name: t.name || String(t.id), odo: odo,
+      gpsStatus: gpsStatus, odoManual: !!t._odoManual,
       imm: meta.immatriculation || '', chassis: meta.chassisNumber || '', driver: meta.driverName || '',
       rule: rule, lastKm: lv.lastKm, lastDate: lv.lastDate, lastLoc: lv.lastLoc,
       vidCount: lv.count, hist: lv.hist,
@@ -273,6 +287,7 @@
       if (S.filter === 'upcoming' && e.tier !== 'upcoming') return false;
       if (S.filter === 'ok' && e.tier !== 'ok') return false;
       if (S.filter === 'nohist' && e.lastKm > 0) return false;
+      if (S.filter === 'gps_missed' && e.gpsStatus === 'online' && e.odo > 0) return false;
 
       if (S.ruleFilter === '__global__' && e.rule.isCustom) return false;
       if (S.ruleFilter !== 'all' && S.ruleFilter !== '__global__' && e.rule.ruleName !== S.ruleFilter) return false;
@@ -343,6 +358,9 @@
             '<div style="font-size:16px;font-weight:800;display:flex;align-items:center;gap:7px;flex-wrap:wrap">' +
               '<span>' + esc(e.name) + '</span>' +
               (e.imm ? '<span class="vc-chip" style="padding:2px 8px;font-size:10px">' + esc(e.imm) + '</span>' : '') +
+              (e.gpsStatus === 'absent' ? '<span class="vc-chip" style="padding:2px 8px;font-size:10px;background:rgba(239,68,68,.16);color:#f87171;border-color:rgba(239,68,68,.4)"><i class="fa-solid fa-satellite-dish"></i> Hors-GPS</span>'
+                : (e.gpsStatus === 'cut' ? '<span class="vc-chip" style="padding:2px 8px;font-size:10px;background:rgba(245,158,11,.16);color:#fbbf24;border-color:rgba(245,158,11,.4)"><i class="fa-solid fa-wifi"></i> Coupure GPS</span>' : '')) +
+              (e.odo <= 0 ? '<span class="vc-chip" style="padding:2px 8px;font-size:10px;background:rgba(239,68,68,.16);color:#f87171">Odo=0</span>' : '') +
             '</div>' +
             '<div style="font-size:10.5px;color:var(--mu);margin-top:3px">' +
               (e.chassis ? '<span style="font-family:monospace">' + esc(e.chassis) + '</span> · ' : '') +
@@ -364,9 +382,10 @@
           '<div class="vc-cell"><small>Dernière Vidange</small><b>' + (e.lastKm ? num(e.lastKm) + ' km' : '<span style="color:#ef4444;font-size:11.5px">Non enregistrée</span>') + '</b><div style="font-size:10px;color:var(--mu);margin-top:2px">' + esc(lastSub) + '</div></div>' +
           '<div class="vc-cell"><small>Écart (Seuil ' + num(e.rule.alertKm) + ' km)</small><b style="color:' + tm.col + '">' + remStr + '</b><div style="font-size:10px;color:var(--mu);margin-top:2px">Alerte dès ' + num(Math.max(0, e.nextKm - e.rule.alertKm)) + ' km</div></div>' +
         '</div>' +
-        '<div style="display:flex;gap:7px;margin-top:2px">' +
+        '<div style="display:flex;gap:7px;margin-top:2px;flex-wrap:wrap">' +
           '<button type="button" class="vc-btn ' + (e.tier === 'ok' ? '' : 'pri ') + 'grow" onclick="VidangeCenter.openCreate(\'' + esc(e.id) + '\')"><i class="fa-solid fa-oil-can"></i> Déclarer Vidange</button>' +
-          '<button type="button" class="vc-btn" onclick="VidangeCenter.openHistory(\'' + esc(e.id) + '\')" title="Historique des vidanges de ce camion"><i class="fa-solid fa-clock-rotate-left"></i> Historique (' + e.vidCount + ')</button>' +
+          '<button type="button" class="vc-btn" onclick="VidangeCenter.openQuickOdo && VidangeCenter.openQuickOdo(\'' + esc(e.id) + '\')" title="Corriger ou saisir manuellement le compteur km"><i class="fa-solid fa-gauge-high"></i> Km</button>' +
+          '<button type="button" class="vc-btn" onclick="VidangeCenter.openHistory(\'' + esc(e.id) + '\')" title="Historique des vidanges de ce camion"><i class="fa-solid fa-clock-rotate-left"></i> (' + e.vidCount + ')</button>' +
         '</div>' +
       '</div>';
     }).join('') + '</div>';
@@ -447,8 +466,10 @@
           '</div>' +
         '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
-          '<button type="button" class="vc-btn pri" onclick="VidangeCenter.openCreate()"><i class="fa-solid fa-plus"></i> Nouvelle Vidange (Historique)</button>' +
-          '<button type="button" class="vc-btn" onclick="if(window.ui&&ui.openVidangeScanModal)ui.openVidangeScanModal()"><i class="fa-solid fa-satellite-dish"></i> Scan GPS</button>' +
+          '<button type="button" class="vc-btn pri" onclick="VidangeCenter.openCreate()"><i class="fa-solid fa-plus"></i> Nouvelle Vidange</button>' +
+          '<button type="button" class="vc-btn ok" onclick="VidangeCenter.openBatchModal && VidangeCenter.openBatchModal()"><i class="fa-solid fa-layer-group"></i> Saisie en Lot</button>' +
+          '<button type="button" class="vc-btn da" onclick="VidangeCenter.openDeepScanModal ? VidangeCenter.openDeepScanModal() : (window.ui&&ui.openVidangeScanModal&&ui.openVidangeScanModal())"><i class="fa-solid fa-satellite-dish"></i> Deep Scan GPS</button>' +
+          '<button type="button" class="vc-btn" onclick="VidangeCenter.exportExcelPro && VidangeCenter.exportExcelPro()"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel Pro</button>' +
           '<button type="button" class="vc-btn" onclick="VidangeCenter.exportCsv()"><i class="fa-solid fa-file-csv"></i> CSV</button>' +
           '<button type="button" class="vc-btn" onclick="VidangeCenter.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
         '</div>' +
@@ -468,6 +489,7 @@
         pill('upcoming', '🟡 Prochaines (' + cUp + ')') +
         pill('ok', '🟢 Conformes (' + cOk + ')') +
         pill('nohist', '❔ Sans historique (' + cNoHist + ')') +
+        pill('gps_missed', '📡 Hors-GPS / Odo=0 (' + all.filter(function (x) { return x.gpsStatus !== 'online' || x.odo <= 0; }).length + ')') +
         '<span style="flex:1"></span>' +
         '<input id="vcSearch" type="text" placeholder="🔍 Camion, IMM, châssis, chauffeur…" value="' + esc(S.search) + '" oninput="VidangeCenter.setSearch(this.value)" style="min-width:210px">' +
         '<select onchange="VidangeCenter.setRuleFilter(this.value)">' +
@@ -700,7 +722,8 @@
     toggleView: function () { S.viewMode = S.viewMode === 'cards' ? 'table' : 'cards'; render(); },
     toggleQueue: function () { S.showQueue = !S.showQueue; render(); },
     openCreate: openCreate, onPickCreateTruck: onPickCreateTruck, updCreatePreview: updCreatePreview, submitCreate: submitCreate,
-    openHistory: openHistory, delHist: delHist, closeDlg: closeDlg, exportCsv: exportCsv
+    openHistory: openHistory, delHist: delHist, closeDlg: closeDlg, exportCsv: exportCsv,
+    syncAll: syncAll, allEntries: allEntries, openModal: openModal, truckById: truckById
   };
 
   function hookUi() {
