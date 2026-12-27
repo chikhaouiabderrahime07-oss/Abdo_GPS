@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const ExcelJS = require('exceljs');
 const { detectRefillsV4, detectDrainsV4 } = require('./refuel-detector');
 const createExtraTools = require('./ai-tools-extra').create;
+const { createOpenTools } = require('./ai-open-tools');
 
 const ALGERIA_CITIES = [
   { n: 'Adrar', lat: 27.8742, lng: -0.2939 }, { n: 'Chlef', lat: 36.1652, lng: 1.3345 },
@@ -68,13 +69,17 @@ function registerRoutes(app, deps) {
   const doFetch = httpFetch || global.fetch;
   const downloadCache = new Map();
 
-  function storeDownload(buffer, filename) {
+  function storeDownload(buffer, filename, contentType) {
     const now = Date.now();
     for (const [k, v] of downloadCache.entries()) {
       if (v.expiresAt <= now) downloadCache.delete(k);
     }
     const id = crypto.randomBytes(12).toString('hex');
-    downloadCache.set(id, { buffer, filename, expiresAt: now + 30 * 60000 });
+    downloadCache.set(id, {
+      buffer, filename,
+      contentType: contentType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      expiresAt: now + 30 * 60000
+    });
     return { id, filename, downloadUrl: `/api/ai/download/${id}` };
   }
 
@@ -157,7 +162,25 @@ function registerRoutes(app, deps) {
       };
       const vStat = calculateVidangeStatus ? calculateVidangeStatus(odo, vCfg, anchor) : { nextKm: 0, kmUntilNext: 0, alert: false };
 
-      let locName = (lat && lng && resolveLocationName) ? resolveLocationName(lat, lng) : '';
+      // Exact Geofence Match against Company Sites/Zones (Main Site 'douroub', Workshops 'maintenance', Clients, Stations)
+      const customLocs = Array.isArray(s.customLocations) ? s.customLocations : [];
+      let matchedSite = null, matchedDistM = Infinity;
+      let nearestSite = null, nearestDistM = Infinity;
+      if (lat && lng) {
+        for (let zi = 0; zi < customLocs.length; zi++) {
+          const z = customLocs[zi];
+          const zLat = parseFloat(z && z.lat), zLng = parseFloat(z && z.lng);
+          if (!z || !z.name || !Number.isFinite(zLat) || !Number.isFinite(zLng) || (zLat === 0 && zLng === 0)) continue;
+          const dM = haversineKm(lat, lng, zLat, zLng) * 1000;
+          if (dM < nearestDistM) { nearestDistM = dM; nearestSite = z; }
+          const rM = Math.max(100, parseFloat(z.radius) || 500);
+          if (dM <= rM && dM < matchedDistM) { matchedDistM = dM; matchedSite = z; }
+        }
+      }
+      const siteName = matchedSite ? String(matchedSite.name) : null;
+      const siteType = matchedSite ? String(matchedSite.type || 'other').toLowerCase() : null;
+
+      let locName = siteName || ((lat && lng && resolveLocationName) ? resolveLocationName(lat, lng) : '');
       if ((!locName || locName === 'En route') && lat && lng) {
         let bestC = null, bestD = Infinity;
         ALGERIA_CITIES.forEach((c) => {
@@ -172,6 +195,13 @@ function registerRoutes(app, deps) {
         deviceId: id, name, lat, lng, speed,
         status: isGpsCut ? 'gps_cut' : (speed >= 1 ? 'moving' : 'stopped'),
         location: locName || 'Position inconnue',
+        siteName,
+        siteType,
+        inMainSite: siteType === 'douroub',
+        inMaintenanceZone: siteType === 'maintenance',
+        inClientZone: siteType === 'client' || siteType === 'final_client',
+        nearestSiteName: nearestSite ? String(nearestSite.name) : null,
+        nearestSiteKm: Number.isFinite(nearestDistM) ? Math.round(nearestDistM / 100) / 10 : null,
         fuelLiters: fuelL, fuelPercent: fuelPct, tankCapacity: cap,
         consumptionL100: conso, securityMargin: margin, autonomyKm: rangeKm,
         isLowFuel: fuelPct > 0 && fuelPct <= 30,
@@ -244,6 +274,11 @@ function registerRoutes(app, deps) {
     Refuel, Maintenance, ZoneEvent, SpeedViolation, RepairOrder, VehicleReference,
     TransportReportEntry, getSettings, resolveLocationName, fetchGpsHistoryWindow,
     parseGpsDateTimeFlexible, doFetch, storeDownload
+  });
+
+  const openTools = createOpenTools({
+    Refuel, Maintenance, ZoneEvent, Driver,
+    normStr, doFetch, storeDownload
   });
 
   function computeTripFuelRows(fleet, truckNames, destination, roundTrip) {
@@ -825,6 +860,65 @@ function registerRoutes(app, deps) {
         }
       },
       {
+        name: 'get_sites_and_zones_live',
+        description: 'Liste TOUS les sites configurés de l\'entreprise (Site Principal / Siège Douroub type="douroub", Ateliers Maintenance type="maintenance", Clients, Stations) avec le NOMBRE EXACT et la liste complète des camions présents à l\'intérieur de chaque site en temps réel ! À utiliser pour toute question sur notre site principal, base, siège, parc, ateliers ou clients.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            zoneType: { type: 'STRING', description: 'all | douroub (site principal / siège / base) | maintenance (ateliers) | client | station' },
+            siteQuery: { type: 'STRING', description: 'Optionnel: filtrer par nom de site (ex: SITE DED BISKRA, Maghreb)' },
+            includeNearbyKm: { type: 'NUMBER', description: 'Optionnel: aussi lister les camions proches dans un rayon de X km' }
+          }
+        }
+      },
+      {
+        name: 'generate_image',
+        description: 'Génère une vraie image IA haute qualité (photo réaliste, illustration, affiche, logo, visuel camion/flotte, schéma créatif) et l\'affiche directement dans le chat avec bouton de téléchargement. Rédige le prompt en anglais détaillé.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            prompt: { type: 'STRING', description: 'Description détaillée en anglais de l\'image à générer' },
+            style: { type: 'STRING', description: 'Optionnel: photorealistic | flat vector | cinematic | poster | clean graphic' },
+            width: { type: 'NUMBER', description: 'Optionnel: largeur px (512-1024, défaut 896)' },
+            height: { type: 'NUMBER', description: 'Optionnel: hauteur px (512-1024, défaut 576)' }
+          },
+          required: ['prompt']
+        }
+      },
+      {
+        name: 'web_search',
+        description: 'Effectue une recherche web / encyclopédique pour répondre à N\'IMPORTE QUELLE question hors-flotte (culture générale, mécanique MAN/HOWO, codes défauts, réglementation, rédaction, science, villes, etc.).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            query: { type: 'STRING' },
+            lang: { type: 'STRING', description: 'fr | en | ar' }
+          },
+          required: ['query']
+        }
+      },
+      {
+        name: 'run_fleet_analytics_query',
+        description: 'Exécute une requête analytique dynamique personnalisée (filtre, groupement, somme, moyenne, classement) sur n\'importe quelle collection flotte (trucks, refuels, maintenance, zone_events, drivers) quand aucun autre outil spécialisé ne couvre exactement la demande.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            dataset: { type: 'STRING', description: 'trucks | refuels | maintenance | zone_events | drivers' },
+            days: { type: 'NUMBER' },
+            filterField: { type: 'STRING' },
+            filterOp: { type: 'STRING', description: 'contains | eq | gt | gte | lt | lte' },
+            filterValue: { type: 'STRING' },
+            groupBy: { type: 'STRING' },
+            metric: { type: 'STRING', description: 'count | sum | avg | min | max' },
+            metricField: { type: 'STRING' },
+            sortBy: { type: 'STRING' },
+            sortDir: { type: 'STRING', description: 'desc | asc' },
+            limit: { type: 'NUMBER' }
+          },
+          required: ['dataset']
+        }
+      },
+      {
         name: 'generate_excel_report',
         description: 'Génère un véritable fichier Excel (.xlsx) téléchargeable directement dans le chat (trip_fuel, fleet_live, vidange_planning, refuel_history, truck_full_dossier, region_visits, documents_expiry, custom_table).',
         parameters: {
@@ -850,16 +944,67 @@ function registerRoutes(app, deps) {
     args = args || {};
     if (name === 'get_fleet_overview') {
       collector.steps.push('📊 Vue globale flotte');
+      const mainSiteTrucks = fleet.filter((t) => t.inMainSite);
+      const maintTrucks = fleet.filter((t) => t.inMaintenanceZone);
+      const clientTrucks = fleet.filter((t) => t.inClientZone);
       return {
         totalTrucks: fleet.length,
         moving: fleet.filter((t) => t.status === 'moving').length,
         stopped: fleet.filter((t) => t.status === 'stopped').length,
         gpsCut: fleet.filter((t) => t.status === 'gps_cut').length,
+        inMainSiteCount: mainSiteTrucks.length,
+        inMainSiteTrucks: mainSiteTrucks.map((t) => t.name),
+        inMaintenanceCount: maintTrucks.length,
+        inMaintenanceTrucks: maintTrucks.map((t) => ({ name: t.name, workshop: t.siteName })),
+        inClientCount: clientTrucks.length,
         lowFuel: fleet.filter((t) => t.isLowFuel).length,
         criticalFuel: fleet.filter((t) => t.isCriticalFuel).length,
         vidangeOverdue: fleet.filter((t) => t.vidangeOverdue).length,
         vidangeAlert: fleet.filter((t) => t.vidangeAlert).length,
         totalFuelInTanksLiters: fleet.reduce((s, t) => s + t.fuelLiters, 0)
+      };
+    }
+
+    if (name === 'get_sites_and_zones_live') {
+      collector.steps.push('🏭 Présence exacte sur sites & zones');
+      const s = (getSettings && getSettings()) || {};
+      const locs = Array.isArray(s.customLocations) ? s.customLocations : [];
+      const zt = normStr(args.zoneType || 'all');
+      const sq = normStr(args.siteQuery || '');
+      const nearKm = Number(args.includeNearbyKm) || 0;
+      const sitesOut = [];
+      const matchedNames = [];
+      locs.forEach((z) => {
+        if (!z || !z.name) return;
+        const tType = normStr(z.type || 'other');
+        if (zt && zt !== 'all') {
+          if (zt === 'client' && tType !== 'client' && tType !== 'final_client') return;
+          else if (zt !== 'client' && tType !== zt) return;
+        }
+        if (sq && !normStr(z.name).includes(sq)) return;
+        const inside = fleet.filter((t) => t.siteName === z.name);
+        inside.forEach((t) => matchedNames.push(t.name));
+        const zLat = parseFloat(z.lat), zLng = parseFloat(z.lng);
+        const nearby = (nearKm > 0 && Number.isFinite(zLat) && Number.isFinite(zLng))
+          ? fleet.filter((t) => t.siteName !== z.name && t.lat && t.lng && haversineKm(t.lat, t.lng, zLat, zLng) <= nearKm)
+              .map((t) => ({ name: t.name, distanceKm: Math.round(haversineKm(t.lat, t.lng, zLat, zLng) * 10) / 10 }))
+          : undefined;
+        sitesOut.push({
+          name: z.name,
+          type: z.type || 'other',
+          isMainSite: tType === 'douroub',
+          radiusMeters: Number(z.radius) || 500,
+          trucksInsideCount: inside.length,
+          trucksInside: inside.map((t) => ({ name: t.name, status: t.status, fuelLiters: t.fuelLiters, fuelPercent: t.fuelPercent, driver: t.driverName, situation: t.situation })),
+          ...(nearby ? { nearbyTrucks: nearby } : {})
+        });
+      });
+      sitesOut.sort((a, b) => (b.isMainSite ? 1 : 0) - (a.isMainSite ? 1 : 0) || b.trucksInsideCount - a.trucksInsideCount);
+      if (matchedNames.length > 0 && matchedNames.length <= 25) collector.matchedTrucks = Array.from(new Set(matchedNames));
+      return {
+        totalSitesMatched: sitesOut.length,
+        totalTrucksInsideMatchedSites: matchedNames.length,
+        sites: sitesOut
       };
     }
 
@@ -871,9 +1016,12 @@ function registerRoutes(app, deps) {
       else if (args.status === 'low_fuel') list = list.filter((t) => t.isLowFuel || t.isCriticalFuel);
       else if (args.status === 'vidange_due') list = list.filter((t) => t.vidangeAlert || t.vidangeOverdue);
       else if (args.status === 'gps_cut') list = list.filter((t) => t.status === 'gps_cut');
+      else if (args.status === 'main_site' || args.status === 'douroub') list = list.filter((t) => t.inMainSite);
+      else if (args.status === 'in_maintenance' || args.status === 'maintenance') list = list.filter((t) => t.inMaintenanceZone);
+      else if (args.status === 'at_client' || args.status === 'client') list = list.filter((t) => t.inClientZone);
       if (args.locationQuery) {
         const lq = normStr(args.locationQuery);
-        list = list.filter((t) => normStr(t.location).includes(lq));
+        list = list.filter((t) => normStr(`${t.location} ${t.siteName || ''}`).includes(lq));
       }
       if (list.length > 0 && list.length <= 15) collector.matchedTrucks = list.map((t) => t.name);
       return {
@@ -1209,6 +1357,25 @@ function registerRoutes(app, deps) {
       return await extraTools.getFleetCostSummary(fleet, args);
     }
 
+    if (name === 'generate_image') {
+      collector.steps.push('🎨 Génération image IA');
+      const img = await openTools.generateImageTool(args);
+      if (img && img.success && img.imageUrl) {
+        collector.images.push(img);
+      }
+      return img;
+    }
+
+    if (name === 'web_search') {
+      collector.steps.push(`🌍 Recherche web : ${String(args.query || '').slice(0, 32)}`);
+      return await openTools.webSearchTool(args);
+    }
+
+    if (name === 'run_fleet_analytics_query') {
+      collector.steps.push(`⚡ Analyse dynamique (${args.dataset || 'trucks'})`);
+      return await openTools.runFleetAnalyticsQuery(fleet, args);
+    }
+
     if (name === 'generate_excel_report') {
       let fileInfo = await extraTools.buildExtraExcel(String(args.type || ''), args, fleet);
       if (!fileInfo) fileInfo = await buildExcelArtifact(args, fleet);
@@ -1293,9 +1460,17 @@ function registerRoutes(app, deps) {
     return `### 🚛 Situation Flotte Live (${list.length} camions · ${moving} en route)\n\n| Camion | Statut | Position | Gasoil | Autonomie |\n|---|---|---|---|---|\n${rows}\n\n> 💡 *Ajoutez votre clé **Gemini API** dans **Paramètres (Superuser)** pour débloquer l'assistant multi-tâches complet !*`;
   }
 
-  // ── UNLIMITED GEMINI API KEY POOL & ROUND-ROBIN FAILOVER ENGINE ──
+  // ── UNLIMITED GEMINI API KEY POOL & 2-TIER SMART→BASIC FAILOVER ENGINE ──
+  // Tier 1 (Smart Default): Full flagship gemini-3-flash-preview across ALL accounts
+  // Tier 2 (Basic Fallback): ONLY when ALL accounts exhaust Tier 1 quota -> shifts UI to Warning Mode!
+  const SMART_MODELS = ['gemini-3-flash-preview'];
+  const BASIC_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
   let rrCursor = 0;
-  const keyCooldowns = new Map(); // key -> { until, strikes, invalid }
+  const smartCooldowns = new Map(); // key -> { until, strikes }
+  const basicCooldowns = new Map(); // key -> { until, strikes }
+  const invalidKeySet = new Set();  // keys returning 401/403
+  let lastActiveTier = 'smart';     // 'smart' | 'basic' | 'local'
+  let lastTierReason = '';
 
   function getActiveKeyPool() {
     const s = (getSettings && getSettings()) || {};
@@ -1351,19 +1526,45 @@ function registerRoutes(app, deps) {
     const today = new Date().toISOString().slice(0, 10);
     if (usageTracker.day !== today) { usageTracker.day = today; usageTracker.requestsToday = 0; usageTracker.timestamps = []; }
     usageTracker.timestamps = usageTracker.timestamps.filter((t) => now - t <= 60000);
-    let healthy = 0, cooldown = 0, invalid = 0;
+    let smartHealthy = 0, basicHealthy = 0, cooldown = 0, invalid = 0;
     const keysDetail = pool.map((k) => {
-      const st = keyCooldowns.get(k.key);
-      let status = 'ready', cooldownSec = 0;
-      if (st && st.invalid) { invalid++; status = 'invalid'; }
-      else if (st && st.until > now) { cooldown++; status = 'cooldown'; cooldownSec = Math.ceil((st.until - now) / 1000); }
-      else { healthy++; }
-      return { label: k.label || 'Compte', status, cooldownSec, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
+      if (invalidKeySet.has(k.key)) {
+        invalid++;
+        return { label: k.label || 'Compte', status: 'invalid', tier: 'none', cooldownSec: 0, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
+      }
+      const scd = smartCooldowns.get(k.key);
+      const bcd = basicCooldowns.get(k.key);
+      const smartReady = !(scd && scd.until > now);
+      const basicReady = !(bcd && bcd.until > now);
+      if (smartReady) smartHealthy++;
+      if (basicReady) basicHealthy++;
+      let status = 'ready', tier = 'smart', cooldownSec = 0;
+      if (!smartReady && basicReady) {
+        status = 'basic_only';
+        tier = 'basic';
+        cooldownSec = Math.ceil((scd.until - now) / 1000);
+      } else if (!smartReady && !basicReady) {
+        cooldown++;
+        status = 'cooldown';
+        tier = 'none';
+        cooldownSec = Math.ceil((Math.min(scd.until, bcd.until) - now) / 1000);
+      }
+      return { label: k.label || 'Compte', status, tier, cooldownSec, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
     });
+    const activeTier = !pool.length ? 'local' : (smartHealthy > 0 ? 'smart' : (basicHealthy > 0 ? 'basic' : 'exhausted'));
+    const quotaDegraded = activeTier === 'basic' || activeTier === 'exhausted' || lastActiveTier === 'basic';
     const dailyCapEst = Math.max(0, pool.length * 1500);
     const rpmCapEst = Math.max(0, pool.length * 15);
     return {
-      totalKeys: pool.length, healthyKeys: healthy, cooldownKeys: cooldown, invalidKeys: invalid,
+      totalKeys: pool.length,
+      healthyKeys: smartHealthy > 0 ? smartHealthy : basicHealthy,
+      smartHealthyKeys: smartHealthy,
+      basicHealthyKeys: basicHealthy,
+      cooldownKeys: cooldown,
+      invalidKeys: invalid,
+      activeTier,
+      quotaDegraded,
+      tierReason: quotaDegraded ? (lastTierReason || 'Quota du modèle intelligent épuisé sur tous les comptes — mode basique actif.') : '',
       requestsToday: usageTracker.requestsToday,
       rpmLast60s: usageTracker.timestamps.length,
       rpmCapEst, dailyCapEst,
@@ -1377,76 +1578,100 @@ function registerRoutes(app, deps) {
   async function callGeminiWithRotation(preferredModel, autoFallback, bodyObj) {
     const pool = getActiveKeyPool();
     if (!pool.length) throw new Error('Aucune clé Gemini configurée.');
-    // Live-benchmarked sub-2s models (420ms–1300ms on user's keys). Never block behind slow/hanging gemini-3.5-flash!
-    const fastChain = ['gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'];
-    const isKnownFast = preferredModel && fastChain.includes(preferredModel);
-    const fallbackChain = autoFallback !== false
-      ? Array.from(new Set(isKnownFast ? [preferredModel, ...fastChain] : fastChain))
-      : [isKnownFast ? preferredModel : 'gemini-3.1-flash-lite'];
 
-    const timeoutMs = 8000;
-    let lastErr = null, rotated = 0;
+    // Build 2-Tier Cascade: Tier 1 = Smart Flagship across ALL accounts -> Tier 2 = Basic Lite ONLY if all Smart quota hits 0!
+    const tierPlan = [
+      { tier: 'smart', models: SMART_MODELS, cdMap: smartCooldowns, timeoutMs: 14000 },
+      { tier: 'basic', models: BASIC_MODELS, cdMap: basicCooldowns, timeoutMs: 9000 }
+    ];
+    if (autoFallback === false && preferredModel) {
+      const isBasic = /lite/i.test(preferredModel);
+      tierPlan.length = 0;
+      tierPlan.push({ tier: isBasic ? 'basic' : 'smart', models: [preferredModel], cdMap: isBasic ? basicCooldowns : smartCooldowns, timeoutMs: 14000 });
+    }
+
+    let lastErr = null, rotated = 0, smartQuotaHitAll = false;
     const now = Date.now();
 
-    for (const mdl of fallbackChain) {
-      const n = pool.length;
-      const startIdx = rrCursor % n;
-      rrCursor = (rrCursor + 1) % Math.max(1, n * 1000);
+    for (const stage of tierPlan) {
+      let stage429s = 0, stageTried = 0;
+      for (const mdl of stage.models) {
+        const n = pool.length;
+        const startIdx = rrCursor % n;
+        rrCursor = (rrCursor + 1) % Math.max(1, n * 1000);
 
-      for (let attempt = 0; attempt < n; attempt++) {
-        const entry = pool[(startIdx + attempt) % n];
-        const cd = keyCooldowns.get(entry.key);
-        if (cd && cd.invalid) continue;
-        if (cd && cd.until > now && attempt < n - 1) continue;
+        for (let attempt = 0; attempt < n; attempt++) {
+          const entry = pool[(startIdx + attempt) % n];
+          if (invalidKeySet.has(entry.key)) continue;
+          const cd = stage.cdMap.get(entry.key);
+          if (cd && cd.until > now) {
+            if (stage.tier === 'smart') stage429s++;
+            continue;
+          }
+          stageTried++;
 
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(entry.key)}`;
-        const t0 = Date.now();
-        let gRes, gJson = {};
-        try {
-          gRes = await doFetch(endpoint, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(bodyObj), signal: AbortSignal.timeout(timeoutMs)
-          });
-          gJson = await gRes.json().catch(() => ({}));
-        } catch (netErr) {
-          lastErr = netErr;
-          // Timeout means this specific model endpoint is slow/overloaded globally — jump to NEXT model immediately instead of wasting 3x timeout across all keys!
-          if (/abort|timeout/i.test(String(netErr && (netErr.name || netErr.message)))) break;
-          rotated++;
-          continue;
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(entry.key)}`;
+          const t0 = Date.now();
+          let gRes, gJson = {};
+          try {
+            gRes = await doFetch(endpoint, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(bodyObj), signal: AbortSignal.timeout(stage.timeoutMs)
+            });
+            gJson = await gRes.json().catch(() => ({}));
+          } catch (netErr) {
+            lastErr = netErr;
+            if (/abort|timeout/i.test(String(netErr && (netErr.name || netErr.message)))) break;
+            rotated++;
+            continue;
+          }
+
+          if (gRes.ok) {
+            const latMs = Date.now() - t0;
+            recordApiHit(latMs);
+            entry.totalCalls = (entry.totalCalls || 0) + 1;
+            entry.lastStatus = 'ready';
+            stage.cdMap.delete(entry.key);
+            lastActiveTier = stage.tier;
+            lastTierReason = stage.tier === 'basic'
+              ? (smartQuotaHitAll ? 'Quota du modèle intelligent épuisé sur tous les comptes — bascule automatique sur le modèle basique.' : 'Modèle intelligent temporairement saturé — bascule automatique sur le modèle basique.')
+              : '';
+            return {
+              gJson, modelUsed: mdl, keyLabel: entry.label || 'Compte Google',
+              rotated, latencyMs: latMs,
+              tier: stage.tier,
+              quotaDegraded: stage.tier === 'basic',
+              tierReason: lastTierReason
+            };
+          }
+
+          const errMsg = (gJson.error && gJson.error.message) || `Gemini HTTP ${gRes.status}`;
+          lastErr = new Error(errMsg);
+
+          if (gRes.status === 429 || /quota|rate|resource_exhausted/i.test(errMsg)) {
+            const strikes = ((cd && cd.strikes) || 0) + 1;
+            stage.cdMap.set(entry.key, { until: Date.now() + (strikes >= 3 ? 5 * 60000 : 75000), strikes });
+            entry.errors429 = (entry.errors429 || 0) + 1;
+            entry.lastStatus = 'cooldown';
+            stage429s++;
+            rotated++;
+            continue;
+          }
+          if (gRes.status === 401 || gRes.status === 403 || /api key not valid/i.test(errMsg)) {
+            invalidKeySet.add(entry.key);
+            entry.lastStatus = 'invalid';
+            rotated++;
+            continue;
+          }
+          if (gRes.status === 404 || gRes.status === 503 || gRes.status === 500) break;
+          throw lastErr;
         }
-
-        if (gRes.ok) {
-          const latMs = Date.now() - t0;
-          recordApiHit(latMs);
-          entry.totalCalls = (entry.totalCalls || 0) + 1;
-          entry.lastStatus = 'ready';
-          keyCooldowns.delete(entry.key);
-          return { gJson, modelUsed: mdl, keyLabel: entry.label || 'Compte Google', rotated, latencyMs: latMs };
-        }
-
-        const errMsg = (gJson.error && gJson.error.message) || `Gemini HTTP ${gRes.status}`;
-        lastErr = new Error(errMsg);
-
-        if (gRes.status === 429 || /quota|rate|resource_exhausted/i.test(errMsg)) {
-          const strikes = ((cd && cd.strikes) || 0) + 1;
-          keyCooldowns.set(entry.key, { until: Date.now() + (strikes >= 3 ? 5 * 60000 : 65000), strikes, invalid: false });
-          entry.errors429 = (entry.errors429 || 0) + 1;
-          entry.lastStatus = 'cooldown';
-          rotated++;
-          continue;
-        }
-        if (gRes.status === 401 || gRes.status === 403 || /api key not valid/i.test(errMsg)) {
-          keyCooldowns.set(entry.key, { until: Date.now() + 3600000, strikes: 9, invalid: true });
-          entry.lastStatus = 'invalid';
-          rotated++;
-          continue;
-        }
-        if (gRes.status === 404 || gRes.status === 503 || gRes.status === 500) break;
-        throw lastErr;
+      }
+      if (stage.tier === 'smart' && (stage429s >= pool.length || stageTried === 0)) {
+        smartQuotaHitAll = true;
       }
     }
-    throw lastErr || new Error('Toutes les clés Gemini du pool sont temporairement occupées. Réessayez dans quelques secondes.');
+    throw lastErr || new Error('Quota épuisé sur tous vos comptes Gemini. Ajoutez un compte API dans Paramètres ou réessayez dans 1 minute.');
   }
 
   function buildSmartFollowUps(message, collector, fleet) {
@@ -1480,7 +1705,10 @@ function registerRoutes(app, deps) {
       success: true,
       ready: stats.totalKeys > 0,
       mode: stats.totalKeys > 0 ? 'gemini' : 'local-fallback',
-      model: (s.geminiModel && ['gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'].includes(s.geminiModel)) ? s.geminiModel : 'gemini-3.1-flash-lite',
+      model: stats.activeTier === 'basic' ? BASIC_MODELS[0] : SMART_MODELS[0],
+      activeTier: stats.activeTier,
+      quotaDegraded: stats.quotaDegraded,
+      tierReason: stats.tierReason,
       autoFallback: s.geminiAutoFallback !== false,
       toolCount: GEMINI_TOOLS[0].functionDeclarations.length,
       pool: stats
@@ -1512,10 +1740,11 @@ function registerRoutes(app, deps) {
   app.get('/api/ai/download/:id', (req, res) => {
     const item = downloadCache.get(String(req.params.id || ''));
     if (!item || item.expiresAt <= Date.now()) {
-      return res.status(404).json({ error: 'Lien Excel expiré. Redemandez le fichier dans le chat.' });
+      return res.status(404).json({ error: 'Lien expiré. Redemandez le fichier dans le chat.' });
     }
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${item.filename}"`);
+    const isInline = String(req.query && req.query.inline) === '1';
+    res.setHeader('Content-Type', item.contentType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${item.filename}"`);
     res.send(item.buffer);
   });
 
@@ -1548,15 +1777,19 @@ function registerRoutes(app, deps) {
   app.post('/api/ai/chat', checkAccess, async (req, res) => {
     try {
       const reqStart = Date.now();
-      const { message, history = [], persona = 'expert', speedMode = 'fast', language = 'auto', context = {}, imageBase64, imageMimeType } = req.body || {};
-      if ((!message || !String(message).trim()) && !imageBase64) return res.status(400).json({ error: 'Message vide.' });
+      const {
+        message, history = [], persona = 'expert', language = 'auto',
+        context = {}, imageBase64, imageMimeType, attachments = [], replyTo = null
+      } = req.body || {};
+      const hasAtt = Array.isArray(attachments) && attachments.length > 0;
+      if ((!message || !String(message).trim()) && !imageBase64 && !hasAtt) return res.status(400).json({ error: 'Message vide.' });
 
       const s = (getSettings && getSettings()) || {};
       const pool = getActiveKeyPool();
-      const model = String(s.geminiModel || 'gemini-3.5-flash').trim();
+      const model = String(s.geminiModel || 'gemini-3-flash-preview').trim();
       const autoFallback = s.geminiAutoFallback !== false;
       const fleet = await buildFleetDataset();
-      const collector = { downloads: [], matchedTrucks: [], uiCommands: [], actions: [], steps: [] };
+      const collector = { downloads: [], images: [], matchedTrucks: [], uiCommands: [], actions: [], steps: [] };
 
       if (!pool.length) {
         const reply = await runLocalFallback(String(message), fleet, collector);
@@ -1580,17 +1813,39 @@ function registerRoutes(app, deps) {
         concise: 'Tu réponds de façon ultra-concise en chiffres et points clés.'
       };
 
+      // Build exact real-time company sites & fleet executive snapshot so AI NEVER gets main site / workshop / fleet counts wrong!
+      const customLocs = Array.isArray(s.customLocations) ? s.customLocations : [];
+      const mainSiteZones = customLocs.filter((z) => z && String(z.type || '').toLowerCase() === 'douroub');
+      const workshopZones = customLocs.filter((z) => z && String(z.type || '').toLowerCase() === 'maintenance');
+      const clientZones = customLocs.filter((z) => z && ['client', 'final_client'].includes(String(z.type || '').toLowerCase()));
+      const fmtZoneLine = (z) => {
+        const inside = fleet.filter((t) => t.siteName === z.name);
+        return `${z.name} (${inside.length} camion${inside.length > 1 ? 's' : ''}${inside.length ? ': ' + inside.map((t) => t.name).join(', ') : ''})`;
+      };
+      const mainSitesTxt = mainSiteZones.length ? mainSiteZones.map(fmtZoneLine).join(' ; ') : 'Aucun site principal configuré';
+      const workshopsTxt = workshopZones.length ? workshopZones.map(fmtZoneLine).join(' ; ') : 'Aucun atelier configuré';
+      const occupiedClients = clientZones.map((z) => ({ z, n: fleet.filter((t) => t.siteName === z.name).length })).filter((x) => x.n > 0);
+      const clientsTxt = occupiedClients.length ? occupiedClients.map((x) => fmtZoneLine(x.z)).join(' ; ') : 'Aucun camion actuellement chez un client';
+      const liveBrief =
+        `\n=== DONNÉES LIVE EXACTES DE L'ENTREPRISE (TEMPS RÉEL, NE JAMAIS CONTREDIRE) ===\n` +
+        `- Flotte active totale : ${fleet.length} camions (En route: ${fleet.filter((t) => t.status === 'moving').length}, Arrêtés: ${fleet.filter((t) => t.status === 'stopped').length}, Hors-GPS: ${fleet.filter((t) => t.status === 'gps_cut').length}, Fuel critique: ${fleet.filter((t) => t.isCriticalFuel).length}, Fuel bas: ${fleet.filter((t) => t.isLowFuel).length}, Vidanges en retard: ${fleet.filter((t) => t.vidangeOverdue).length})\n` +
+        `- SITE PRINCIPAL / SIÈGE / BASE DOUROUB (type=douroub) : ${mainSitesTxt}\n` +
+        `- ATELIERS MAINTENANCE (type=maintenance) : ${workshopsTxt}\n` +
+        `- SITES CLIENTS OCCUPÉS : ${clientsTxt}\n` +
+        `- Glossaire interne : "main site / notre site / siège / base / parc / المقر / البارك / Douroub" = les sites de type douroub ci-dessus. "atelier / garage / maintenance / الورشة" = les ateliers ci-dessus.\n` +
+        `================================================================================\n`;
+
       const sysInstruction =
-        `Tu es **Douroub AI**, le Copilote Agentique Multi-Tâches de **Douroub FleetOS** (Douroub El Djazair, Algérie).\n` +
+        `Tu es **Douroub AI**, une Intelligence Artificielle ouverte, polyvalente, créative et ultra-experte (niveau ChatGPT/Gemini Pro) intégrée en direct dans **Douroub FleetOS** (SPA Douroub El Djazair, Algérie).\n` +
         `${personaMap[persona] || personaMap.expert}\n` +
-        `Capacités & Règles :\n` +
-        `1. Réponds dans la langue de l'utilisateur (Français, Arabe/Darija ou Anglais).\n` +
-        `2. Si l'utilisateur demande PLUSIEURS tâches dans un seul message (ex: tracer l'historique d'un camion sur la carte + calculer le gasoil vers Biskra + vérifier les vidanges + générer un Excel), exécute TOUS les outils nécessaires dans la même requête !\n` +
-        `3. Si l'utilisateur demande l'historique/parcours d'un camion, appelle \`get_truck_history_and_draw_map\` avec \`drawOnMap: true\` — l'interface basculera automatiquement sur la Carte et tracera le parcours animé isolé avec arrêts et pleins !\n` +
-        `4. Si l'utilisateur demande de voir, localiser, afficher ou isoler un ou plusieurs camions sur la carte, appelle TOUJOURS \`navigate_app\` avec \`target: "map"\` et \`truckNames: [...]\` (l'interface isolera UNIQUEMENT ces camions et masquera les autres).\n` +
-        `5. Si l'utilisateur demande de tracer un trajet vers une destination, passe \`drawOnMap: true\` ET les \`truckNames\` précis à \`calculate_trip_fuel\` (ne trace jamais toute la flotte si un ou plusieurs camions précis sont demandés ou sélectionnés sur la carte).\n` +
-        `6. Si l'utilisateur demande un Excel / téléchargement, appelle TOUJOURS \`generate_excel_report\`.\n` +
-        `7. Ne devine JAMAIS une donnée flotte : appelle tes outils.\n` +
+        `${liveBrief}` +
+        `Capacités Illimitées & Règles :\n` +
+        `1. **IA OUVERTE À TOUT** : Tu peux répondre à **N'IMPORTE QUELLE question** (culture générale, mécanique camions MAN/HOWO, droit/logistique algérienne, rédaction d'emails/courriers officiels, traduction FR/AR/EN/Darija, maths, code, Excel, business, conseils, créativité). Si tu as besoin d'une info récente ou factuelle hors-flotte, appelle \`web_search\`.\n` +
+        `2. **GÉNÉRATION D'IMAGES** : Si l'utilisateur demande de créer, dessiner ou générer une image/photo/affiche/logo/visuel, appelle \`generate_image\` avec un prompt anglais riche.\n` +
+        `3. **ANALYSE DE FICHIERS & IMAGES** : Si l'utilisateur joint ou dépose un fichier (Image, PDF, Excel, Word, CSV, TXT, JSON), analyse son contenu en profondeur, croise-le avec la flotte si pertinent, et réponds précisément.\n` +
+        `4. **EXÉCUTION AUTONOME FLOTTE** : Pour toute question flotte/GPS/gasoil/vidanges/sites/ateliers, utilise le bloc DONNÉES LIVE ci-dessus ou appelle tes outils (et \`run_fleet_analytics_query\` pour toute analyse personnalisée ad-hoc).\n` +
+        `5. **ACTIONS CARTE & EXPORTS** : Historique GPS -> \`get_truck_history_and_draw_map(drawOnMap:true)\` ; Localiser/isoler sur carte -> \`navigate_app(target:"map", truckNames:[...])\` ; Trajet gasoil -> \`calculate_trip_fuel(drawOnMap:true, truckNames:[...])\` ; Fichier Excel -> \`generate_excel_report\`.\n` +
+        `6. Réponds dans la langue de l'utilisateur (Français, Arabe/Darija ou Anglais). Ne refuse jamais une demande légitime et n'invente jamais de chiffres flotte.\n` +
         `Contexte actuel : Onglet="${context.activeTab || 'dashboard'}", Sélection carte=${JSON.stringify(context.selectedMapTrucks || [])}.`;
 
       const langDirective = language === 'ar'
@@ -1600,32 +1855,51 @@ function registerRoutes(app, deps) {
       const fullSysInstruction = langDirective ? (langDirective + '\n' + sysInstruction) : sysInstruction;
 
       const contents = [];
-      (Array.isArray(history) ? history.slice(-12) : []).forEach((h) => {
+      (Array.isArray(history) ? history.slice(-14) : []).forEach((h) => {
         if (h && h.text) contents.push({ role: h.role === 'model' ? 'model' : 'user', parts: [{ text: String(h.text).slice(0, 3500) }] });
       });
-      const userParts = [{ text: String(message || 'Analyse cette image (reçu Naftal, compteur km ou document véhicule) et propose les actions utiles.') }];
+      const replyPrefix = (replyTo && replyTo.text)
+        ? `[En réponse directe au message précédent (${replyTo.role === 'model' ? 'Douroub AI' : 'Utilisateur'}) : "${String(replyTo.text).slice(0, 600)}"]\n\n`
+        : '';
+      const userParts = [{ text: replyPrefix + String(message || 'Analyse ces fichiers/images en détail et propose les actions ou réponses utiles.') }];
+
       if (imageBase64 && typeof imageBase64 === 'string') {
         const cleanB64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
         userParts.push({ inlineData: { mimeType: String(imageMimeType || 'image/jpeg'), data: cleanB64 } });
       }
+      if (hasAtt) {
+        for (const att of attachments.slice(0, 4)) {
+          const parsed = await openTools.parseAttachmentForGemini(att);
+          if (!parsed) continue;
+          collector.steps.push(`📎 Lecture ${parsed.label}`);
+          if (parsed.kind === 'inline' && parsed.inlineData) userParts.push({ inlineData: parsed.inlineData });
+          else if (parsed.kind === 'text' && parsed.text) userParts.push({ text: parsed.text });
+        }
+      }
       contents.push({ role: 'user', parts: userParts });
 
       let finalReply = '';
-      let lastModelUsed = model;
+      let lastModelUsed = SMART_MODELS[0];
       let lastKeyLabel = '';
+      let lastTier = 'smart';
+      let lastDegraded = false;
+      let lastReason = '';
       let totalRotated = 0;
 
       for (let round = 0; round < 5; round++) {
-        if (round > 0 && (Date.now() - reqStart) > 25000) break;
+        if (round > 0 && (Date.now() - reqStart) > 28000) break;
         const rot = await callGeminiWithRotation(model, autoFallback, {
           systemInstruction: { parts: [{ text: fullSysInstruction }] },
           contents,
           tools: GEMINI_TOOLS,
-          generationConfig: { temperature: 0.35, maxOutputTokens: 2600 }
+          generationConfig: { temperature: 0.25, maxOutputTokens: 2800 }
         });
         const gJson = rot.gJson;
         lastModelUsed = rot.modelUsed;
         lastKeyLabel = rot.keyLabel;
+        lastTier = rot.tier || 'smart';
+        lastDegraded = !!rot.quotaDegraded;
+        lastReason = rot.tierReason || '';
         totalRotated += rot.rotated || 0;
 
         const cand = gJson.candidates && gJson.candidates[0];
@@ -1655,12 +1929,16 @@ function registerRoutes(app, deps) {
         success: true,
         mode: 'gemini',
         model: lastModelUsed,
+        tier: lastTier,
+        quotaDegraded: lastDegraded,
+        tierReason: lastReason,
         keyLabel: lastKeyLabel,
         rotatedCount: totalRotated,
         latencyMs: Date.now() - reqStart,
         pool: getPoolStats(),
         reply: finalReply || 'Tâches exécutées.',
         downloads: collector.downloads,
+        images: collector.images,
         uiCommands: collector.uiCommands,
         actions,
         steps: collector.steps,

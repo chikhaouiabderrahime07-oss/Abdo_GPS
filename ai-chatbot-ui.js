@@ -42,19 +42,20 @@
   ];
 
   var QUICK_PROMPTS = [
-    { ic: '☀️', lbl: 'Briefing du Jour', q: 'Fais-moi le briefing complet du matin sur toute la flotte : disponibilité, carburant critique, vidanges urgentes, documents expirés et recommandations.' },
+    { ic: '☀️', lbl: 'Briefing du Jour', q: 'Fais-moi le briefing complet du matin sur toute la flotte : disponibilité, site principal, ateliers, carburant critique et vidanges urgentes.' },
+    { ic: '🏭', lbl: 'Camions au Site Principal', q: 'Combien de camions sont actuellement sur notre site principal et dans nos ateliers ? Liste-les.' },
+    { ic: '🎨', lbl: 'Générer une Image', q: 'Génère une image professionnelle et réaliste d\'un camion poids lourd MAN moderne sur une route en Algérie au coucher du soleil.' },
     { ic: '🎯', lbl: 'Meilleur Camion → Biskra', q: 'Quel est le meilleur camion disponible à envoyer en mission vers Biskra maintenant ? Classe le top 5 avec carburant, distance et état vidange.' },
     { ic: '⚖️', lbl: 'Comparer T001 vs T002', q: 'Compare côte à côte T001 et T002 (kilométrage, gasoil, pleins 30j, maintenance, vidange et recommandation).' },
     { ic: '💰', lbl: 'Bilan Coûts 30j', q: 'Donne-moi le bilan complet des coûts flotte sur les 30 derniers jours (gasoil, atelier/maintenance, top consommateurs) + tableau.' },
     { ic: '📁', lbl: 'Dossier 360° T001', q: 'Donne-moi le dossier complet du camion T001 : tout l\'historique vidanges, sa consommation totale gasoil par station et génère l\'Excel complet.' },
-    { ic: '📍', lbl: 'Accès Région Biskra (30j)', q: 'Fais-moi un rapport complet : combien de fois le camion T001 a accédé à la région de Biskra sur les 30 derniers jours ? Avec Excel.' },
-    { ic: '⛽', lbl: 'Pleins Station Batna', q: 'Combien de fois les camions ont fait le plein dans la région/station de Batna sur les 90 derniers jours ? Classe par camion.' },
-    { ic: '🗺️', lbl: 'Historique T001 sur Carte', q: 'Trace l\'historique GPS complet de T001 des 2 derniers jours sur la carte avec arrêts et pleins.' },
-    { ic: '⚡', lbl: 'T001 & T002 → Biskra + Excel', q: 'Calcule le gasoil nécessaire (distance route exacte) pour T001 et T002 vers Biskra, trace sur la carte et génère l\'Excel.' },
-    { ic: '📄', lbl: 'Docs Expirés & Vidanges', q: 'Vérifie tous les documents véhicules expirés/bientôt expirés et les vidanges en retard, puis génère un PDF récapitulatif.' }
+    { ic: '🗺️', lbl: 'Historique T001 sur Carte', q: 'Trace l\'historique GPS complet de T001 des 2 derniers jours sur la carte avec arrêts et pleins.' }
   ];
 
   var SLASH_CMDS = [
+    { cmd: '/image', desc: 'Générer une image IA haute qualité dans le chat', tpl: 'Génère une image de : ' },
+    { cmd: '/web', desc: 'Recherche web / question ouverte sur n\'importe quel sujet', tpl: 'Recherche sur le web : ' },
+    { cmd: '/sites', desc: 'Camions présents sur notre site principal & ateliers', tpl: 'Combien de camions sont sur notre site principal et dans les ateliers en ce moment ?' },
     { cmd: '/briefing', desc: 'Briefing matinal complet de toute la flotte', tpl: 'Fais-moi le briefing complet du matin sur toute la flotte avec les priorités du jour.' },
     { cmd: '/meilleur', desc: 'Recommander le meilleur camion pour une mission', tpl: 'Quel est le meilleur camion disponible pour une mission vers Biskra maintenant ?' },
     { cmd: '/comparer', desc: 'Comparer 2 à 5 camions côte à côte', tpl: 'Compare côte à côte T001 et T002 (carburant, pleins 30j, vidange, maintenance).' },
@@ -90,8 +91,10 @@
     listening: false,
     loading: false,
     persona: 'expert',
-    pendingImage: null,
-    status: { ready: false, mode: 'local-fallback', model: 'gemini-3.5-flash', toolCount: 26, pool: {} },
+    pendingFiles: [],    // [{ name, mimeType, dataBase64, isImage, previewUrl }]
+    replyTo: null,       // { idx, role, text }
+    dragOver: false,
+    status: { ready: false, mode: 'local-fallback', model: 'gemini-3-flash-preview', toolCount: 31, pool: {} },
     sessions: [],
     favs: [],
     activeSessionId: ''
@@ -117,12 +120,23 @@
     return 'midnight';
   }
 
+  function isQuotaDegraded() {
+    var p = (S.status && S.status.pool) || {};
+    return !!(S.status.quotaDegraded || p.quotaDegraded || p.activeTier === 'basic' || p.activeTier === 'exhausted');
+  }
+
   function applyThemeAttrs() {
     var eff = resolveEffectiveTheme();
+    var deg = isQuotaDegraded();
     ['faiDrawer', 'faiDockPill', 'faiPulse'].forEach(function (id) {
       var el = $(id);
-      if (el) el.setAttribute('data-ai-theme', eff);
+      if (!el) return;
+      el.setAttribute('data-ai-theme', eff);
+      if (deg) el.setAttribute('data-ai-degraded', '1');
+      else el.removeAttribute('data-ai-degraded');
     });
+    var dot = $('faiBadgeDot');
+    if (dot) dot.style.background = deg ? '#f59e0b' : (S.status.ready ? '#34d399' : '#fbbf24');
   }
 
   function welcomeMsg() {
@@ -345,6 +359,9 @@
       /* Ocean Pro */
       '#faiDrawer[data-ai-theme="ocean"],#faiDockPill[data-ai-theme="ocean"],#faiPulse[data-ai-theme="ocean"]{--fai-bg:#06131f;--fai-surf:#0a1d2e;--fai-surf2:#0d253b;--fai-msg:#112e47;--fai-txt:#f0f9ff;--fai-txt2:#bae6fd;--fai-muted:#7dd3fc;--fai-brd:rgba(6,182,212,.45);--fai-brd2:rgba(186,230,253,.12);--fai-head:linear-gradient(135deg,#0c4a6e,#0369a1 55%,#0891b2);--fai-accent:linear-gradient(135deg,#0284c7,#06b6d4);--fai-accent-solid:#06b6d4;--fai-user-bg:linear-gradient(135deg,#0284c7,#0891b2);--fai-h:#38bdf8;--fai-tbl-th:#0c4a6e;--fai-tbl-th-txt:#bae6fd;--fai-inp-bg:#06131f;--fai-chip-bg:rgba(6,182,212,.1);--fai-pill-bg:rgba(10,29,46,.95);--fai-head-sub:#bae6fd;--fai-pop-bg:#112e47}',
 
+      /* Quota Degraded (Basic Model Fallback) Distinct Warning Color Override */
+      '#faiDrawer[data-ai-degraded="1"],#faiDockPill[data-ai-degraded="1"],#faiPulse[data-ai-degraded="1"]{--fai-head:linear-gradient(135deg,#9a3412,#c2410c 55%,#d97706)!important;--fai-brd:rgba(245,158,11,.85)!important;--fai-accent:linear-gradient(135deg,#d97706,#ea580c)!important;--fai-accent-solid:#f59e0b!important;--fai-head-sub:#fef3c7!important}',
+      '.fai-deg-banner{padding:8px 11px;background:linear-gradient(90deg,rgba(217,119,6,.22),rgba(234,88,12,.18));border-bottom:1px solid rgba(245,158,11,.55);color:var(--fai-txt);font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:8px}',
       '#faiDockPill{position:fixed;right:16px;bottom:14px;z-index:99800;display:flex;align-items:center;gap:4px;background:var(--fai-pill-bg);backdrop-filter:blur(10px);border:1px solid var(--fai-brd);border-radius:999px;padding:4px 6px 4px 12px;box-shadow:0 8px 26px rgba(0,0,0,.35)}',
       '#faiFabBtn{background:none;border:none;color:var(--fai-txt);font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;padding:4px 4px;font-family:inherit}',
       '#faiHideFabBtn{width:24px;height:24px;border-radius:50%;border:none;background:var(--fai-chip-bg);color:var(--fai-muted);font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}',
@@ -411,7 +428,15 @@
       '.fai-msg.rtl .fai-steps,.fai-msg.rtl .fai-act-row,.fai-msg.rtl .fai-follow-row{direction:rtl}',
       '.fai-msg.rtl .fai-mtools{direction:ltr;justify-content:flex-start}',
       '.fai-msg.rtl code{direction:ltr;unicode-bidi:isolate;display:inline-block}',
-      '#faiInput.rtl{direction:rtl;text-align:right}'
+      '#faiInput.rtl{direction:rtl;text-align:right}',
+      '#faiDrawer.drag-over{box-shadow:0 0 0 3px #38bdf8,0 24px 70px rgba(0,0,0,.6)!important}',
+      '.fai-drop-ov{position:absolute;inset:0;z-index:60;background:rgba(15,23,42,.86);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#38bdf8;font-weight:900;font-size:14px;border:2.5px dashed #38bdf8;border-radius:16px;pointer-events:none}',
+      '.fai-reply-bar{padding:6px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--fai-txt2)}',
+      '.fai-reply-quote{padding:4px 8px;margin-bottom:6px;border-left:3px solid rgba(255,255,255,.55);background:rgba(0,0,0,.18);border-radius:6px;font-size:10.5px;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.fai-files-bar{padding:6px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd);display:flex;gap:6px;flex-wrap:wrap;align-items:center}',
+      '.fai-fchip-att{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:8px;background:var(--fai-chip-bg);border:1px solid var(--fai-brd2);font-size:10.5px;color:var(--fai-txt);max-width:190px}',
+      '.fai-gen-img-w{margin-top:8px;border-radius:12px;overflow:hidden;border:1px solid var(--fai-brd);background:#000}',
+      '.fai-gen-img-w img{width:100%;max-height:290px;object-fit:cover;display:block;cursor:pointer}'
     ].join('\n');
     document.head.appendChild(st);
   }
@@ -434,12 +459,33 @@
       var p = document.createElement('div'); p.id = 'faiPulse'; document.body.appendChild(p);
     }
     if (!$('faiDrawer')) {
-      var d = document.createElement('div'); d.id = 'faiDrawer'; document.body.appendChild(d);
+      var d = document.createElement('div');
+      d.id = 'faiDrawer';
+      d.ondragover = function (e) { e.preventDefault(); if (!S.dragOver) { S.dragOver = true; d.classList.add('drag-over'); var ov = $('faiDropOv'); if (ov) ov.style.display = 'flex'; } };
+      d.ondragleave = function (e) { if (e.target === d) { S.dragOver = false; d.classList.remove('drag-over'); var ov = $('faiDropOv'); if (ov) ov.style.display = 'none'; } };
+      d.ondrop = function (e) {
+        e.preventDefault();
+        S.dragOver = false; d.classList.remove('drag-over');
+        var ov = $('faiDropOv'); if (ov) ov.style.display = 'none';
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+      };
+      d.onpaste = function (e) {
+        var items = e.clipboardData && e.clipboardData.items;
+        if (!items) return;
+        var files = [];
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].kind === 'file') { var f = items[i].getAsFile(); if (f) files.push(f); }
+        }
+        if (files.length) { e.preventDefault(); addFiles(files); }
+      };
+      document.body.appendChild(d);
     }
     if (!$('faiImgInput')) {
       var fi = document.createElement('input');
-      fi.id = 'faiImgInput'; fi.type = 'file'; fi.accept = 'image/*'; fi.style.display = 'none';
-      fi.onchange = handleImagePick;
+      fi.id = 'faiImgInput'; fi.type = 'file'; fi.multiple = true;
+      fi.accept = 'image/*,.pdf,.xlsx,.xls,.csv,.docx,.txt,.md,.json,.xml,.log';
+      fi.style.display = 'none';
+      fi.onchange = function (ev) { if (ev.target && ev.target.files) addFiles(ev.target.files); ev.target.value = ''; };
       document.body.appendChild(fi);
     }
     applyThemeAttrs();
@@ -459,10 +505,12 @@
     var keysHtml = keys.length
       ? keys.map(function (k) {
           var badge = k.status === 'ready'
-            ? '<span style="color:#10b981;font-weight:800">🟢 Prêt</span>'
-            : (k.status === 'cooldown'
-              ? '<span style="color:#f59e0b;font-weight:800">⏳ Pause ' + (k.cooldownSec || 60) + 's</span>'
-              : '<span style="color:#ef4444;font-weight:800">🔴 Invalide</span>');
+            ? '<span style="color:#10b981;font-weight:800">🧠 Smart Prêt</span>'
+            : (k.status === 'basic_only'
+              ? '<span style="color:#f59e0b;font-weight:800">⚠️ Basique (' + (k.cooldownSec || 60) + 's)</span>'
+              : (k.status === 'cooldown'
+                ? '<span style="color:#ef4444;font-weight:800">⏳ Pause ' + (k.cooldownSec || 60) + 's</span>'
+                : '<span style="color:#ef4444;font-weight:800">🔴 Invalide</span>'));
           return '<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-top:1px dashed var(--fai-brd2)">' +
             '<span>🔑 ' + esc(k.label) + '</span>' +
             '<span style="display:flex;gap:8px;align-items:center"><span style="color:var(--fai-muted)">' + (k.calls || 0) + ' appels</span>' + badge + '</span></div>';
@@ -528,10 +576,22 @@
 
     var sess = currentSession();
     var pool = (S.status && S.status.pool) || {};
+    var degraded = isQuotaDegraded();
     var remStr = pool.remainingEst != null ? (' · ' + pool.remainingEst.toLocaleString('fr-FR') + ' rest.') : '';
     var latStr = pool.lastLatencyMs ? (' · ⚡' + (pool.lastLatencyMs / 1000).toFixed(1) + 's') : '';
-    var poolTxt = pool.totalKeys ? ('🔑 ' + (pool.healthyKeys || 0) + '/' + pool.totalKeys + remStr + latStr) : 'Mode Local';
-    var statusTxt = S.status.ready ? ('🟢 ' + poolTxt) : '🟡 Mode Local';
+    var smartN = pool.smartHealthyKeys != null ? pool.smartHealthyKeys : (pool.healthyKeys || 0);
+    var statusTxt = !S.status.ready
+      ? '🟡 Mode Local'
+      : (degraded
+        ? ('⚠️ Mode Basique (Quota Smart épuisé)' + latStr)
+        : ('🧠 Smart · 🔑 ' + smartN + '/' + (pool.totalKeys || 0) + remStr + latStr));
+
+    var degradedBanner = degraded
+      ? '<div class="fai-deg-banner">' +
+          '<div><b>⚠️ Quota limité — Modèle Basique actif</b><div style="font-size:10px;opacity:.9">' + esc(S.status.tierReason || pool.tierReason || 'Le quota du modèle intelligent est à 0 sur tous vos comptes. Ajoutez un compte API ou patientez.') + '</div></div>' +
+          '<button type="button" class="fai-mtbtn" style="background:#d97706;color:#fff;border-color:#f59e0b;white-space:nowrap" onclick="FleetAIChat.openSettings()"><i class="fa-solid fa-plus"></i> Compte</button>' +
+        '</div>'
+      : '';
 
     d.innerHTML =
       '<div class="fai-head">' +
@@ -549,6 +609,7 @@
           '<button class="fai-hbtn" title="Fermer" onclick="FleetAIChat.close()"><i class="fa-solid fa-xmark"></i></button>' +
         '</div>' +
       '</div>' +
+      degradedBanner +
       (S.quotaOpen ? renderQuotaPopover(pool) : '') +
       (S.themeMenuOpen ? renderThemePopover() : '') +
       '<div class="fai-subbar">' +
@@ -600,38 +661,63 @@
           var followHtml = (isLast && m.role === 'model' && m.followUps && m.followUps.length)
             ? '<div class="fai-follow-row">' + m.followUps.map(function (f, fi) { return '<button type="button" class="fai-fchip" onclick="FleetAIChat.runFollowUp(' + idx + ',' + fi + ')">' + esc(f.lbl) + '</button>'; }).join('') + '</div>' : '';
 
+          var genImgsHtml = (m.images || []).map(function (im) {
+            var fullSrc = baseUrl() + esc(im.imageUrl || im.downloadUrl);
+            var dlSrc = baseUrl() + esc(im.downloadUrl || im.imageUrl);
+            return '<div class="fai-gen-img-w">' +
+              '<img src="' + fullSrc + '" alt="' + esc(im.prompt || 'Image IA') + '" onclick="window.open(\'' + fullSrc + '\',\'_blank\')">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 9px;background:rgba(15,23,42,.92);color:#e2e8f0;font-size:10.5px">' +
+                '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🎨 ' + esc(im.filename || 'Image_AI.jpg') + '</span>' +
+                '<a href="' + dlSrc + '" download="' + esc(im.filename || 'Image_AI.jpg') + '" style="color:#38bdf8;font-weight:800;text-decoration:none;white-space:nowrap;margin-left:8px"><i class="fa-solid fa-download"></i> Télécharger</a>' +
+              '</div></div>';
+          }).join('');
+          var attChipsHtml = (m.attLabels && m.attLabels.length)
+            ? '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:5px">' + m.attLabels.map(function (l) { return '<span style="font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.16)">📎 ' + esc(l) + '</span>'; }).join('') + '</div>' : '';
+          var quoteHtml = (m.replyQuote && m.replyQuote.text)
+            ? '<div class="fai-reply-quote">↩️ ' + esc(m.replyQuote.text.slice(0, 95)) + '</div>' : '';
+
           var rtl = isRtlText(m.text);
           var dirAttr = rtl ? ' dir="rtl"' : ' dir="auto"';
           var rtlCls = rtl ? ' rtl' : '';
 
           if (m.role === 'user') {
             var isFav = S.favs.some(function (f) { return f.q === m.text; });
-            return '<div class="fai-msg user' + rtlCls + '"' + dirAttr + '>' + imgHtml + '<span>' + esc(m.text) + '</span>' +
+            return '<div class="fai-msg user' + rtlCls + '"' + dirAttr + '>' + quoteHtml + imgHtml + attChipsHtml + '<span>' + esc(m.text) + '</span>' +
+              '<button type="button" class="fai-u-star" title="Répondre à ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')">↩</button>' +
               '<button type="button" class="fai-u-star" title="' + (isFav ? 'Déjà dans vos favoris' : 'Épingler dans les favoris') + '" onclick="FleetAIChat.pinMsg(' + idx + ')">' + (isFav ? '★' : '☆') + '</button></div>';
           }
 
           var hasTable = !!extractMarkdownTable(m.text);
           var toolsBar = '<div class="fai-mtools">' +
+            (m.tier === 'basic' ? '<span style="color:#f59e0b;font-weight:800">⚠️ Modèle basique</span>' : (m.modelUsed ? '<span style="color:#10b981;font-weight:700">🧠 Smart</span>' : '')) +
             (m.latencyMs ? '<span>⚡ ' + (m.latencyMs / 1000).toFixed(1) + 's</span>' : '') +
             (m.keyLabel ? '<span>🔑 ' + esc(m.keyLabel) + '</span>' : '') +
+            '<button type="button" class="fai-mtbtn" title="Répondre / Suivi ciblé sur ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')"><i class="fa-solid fa-reply"></i> Répondre</button>' +
+            (isLast && idx > 0 ? '<button type="button" class="fai-mtbtn" title="Régénérer la réponse" onclick="FleetAIChat.regenerateLast()"><i class="fa-solid fa-arrows-rotate"></i></button>' : '') +
             (hasTable ? '<button type="button" class="fai-mtbtn" title="Exporter le tableau en Excel (.xlsx)" onclick="FleetAIChat.exportTableExcel(' + idx + ')"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel</button>' : '') +
             '<button type="button" class="fai-mtbtn" title="Partager sur WhatsApp" onclick="FleetAIChat.shareWhatsApp(' + idx + ')"><i class="fa-brands fa-whatsapp" style="color:#22c55e"></i></button>' +
             '<button type="button" class="fai-mtbtn" title="Copier" onclick="FleetAIChat.copyMsg(' + idx + ')"><i class="fa-regular fa-copy"></i></button>' +
             '<button type="button" class="fai-mtbtn" title="Écouter" onclick="FleetAIChat.speakMsg(' + idx + ')"><i class="fa-solid fa-volume-high"></i></button>' +
           '</div>';
-          return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + stepsHtml + imgHtml + renderMarkdown(m.text) + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
+          return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + stepsHtml + imgHtml + renderMarkdown(m.text) + genImgsHtml + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
         }).join('') +
-        (S.loading ? '<div class="fai-msg model" style="display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--fai-accent-solid)"><span><i class="fa-solid fa-sparkles fa-spin"></i> Analyse en cours…</span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div>' : '') +
+        (S.loading ? '<div class="fai-msg model" style="display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--fai-accent-solid)"><span><i class="fa-solid fa-sparkles fa-spin"></i> Réflexion &amp; exécution en cours…</span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div>' : '') +
       '</div>' +
+      '<div id="faiDropOv" class="fai-drop-ov" style="display:none"><i class="fa-solid fa-cloud-arrow-up" style="font-size:34px"></i><span>Déposez vos fichiers ici (Image, PDF, Excel, Word, CSV…)</span></div>' +
       '<div id="faiSlashMenu"></div>' +
-      (S.pendingImage ? '<div style="padding:5px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd);display:flex;align-items:center;gap:8px;font-size:11px"><img src="' + S.pendingImage.dataUrl + '" style="width:28px;height:28px;object-fit:cover;border-radius:5px"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📷 ' + esc(S.pendingImage.name) + '</span><button type="button" onclick="FleetAIChat.clearImg()" style="background:none;border:none;color:#ef4444;cursor:pointer">✕</button></div>' : '') +
+      (S.replyTo ? '<div class="fai-reply-bar"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>↩️ En réponse à ' + (S.replyTo.role === 'model' ? 'Douroub AI' : 'vous') + ' :</b> ' + esc(S.replyTo.text.slice(0, 80)) + '</span><button type="button" onclick="FleetAIChat.clearReplyTo()" style="background:none;border:none;color:#ef4444;cursor:pointer;font-weight:900">✕</button></div>' : '') +
+      (S.pendingFiles.length ? '<div class="fai-files-bar">' + S.pendingFiles.map(function (pf, fi) {
+        return '<span class="fai-fchip-att">' + (pf.isImage ? '<img src="' + pf.previewUrl + '" style="width:20px;height:20px;object-fit:cover;border-radius:4px">' : '<span>📎</span>') +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(pf.name) + '</span>' +
+          '<button type="button" onclick="FleetAIChat.removeFile(' + fi + ')" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:0">✕</button></span>';
+      }).join('') + '</div>' : '') +
       '<div class="fai-prompts">' +
         QUICK_PROMPTS.map(function (qp, i) { return '<button type="button" class="fai-qchip" onclick="FleetAIChat.sendQuick(' + i + ')">' + qp.ic + ' ' + esc(qp.lbl) + '</button>'; }).join('') +
       '</div>' +
       '<div class="fai-foot">' +
-        '<button type="button" class="fai-icon-btn" title="Joindre photo (reçu Naftal, compteur, doc)" onclick="document.getElementById(\'faiImgInput\').click()"><i class="fa-solid fa-camera"></i></button>' +
+        '<button type="button" class="fai-icon-btn" title="Joindre ou déposer fichiers (Image, PDF, Excel, Word, CSV…)" onclick="document.getElementById(\'faiImgInput\').click()"><i class="fa-solid fa-paperclip"></i></button>' +
         '<button type="button" id="faiMicBtn" class="fai-icon-btn" style="' + (S.listening ? 'background:#ef4444;color:#fff;border-color:#ef4444' : '') + '" title="Parler à l\'IA (auto-envoi &amp; réponse vocale)" onclick="FleetAIChat.toggleVoice()"><i class="fa-solid fa-microphone"></i></button>' +
-        '<input id="faiInput" type="text" dir="' + (S.language === 'ar' ? 'rtl' : 'auto') + '" class="' + (S.language === 'ar' ? 'rtl' : '') + '" placeholder="' + (S.language === 'ar' ? 'اكتب سؤالك أو @شاحنة أو /أمر…' : 'Tapez @camion, /commande ou demandez…') + '" oninput="FleetAIChat.onInput(this.value)" onkeydown="if(event.key===\'Enter\')FleetAIChat.send()">' +
+        '<input id="faiInput" type="text" dir="' + (S.language === 'ar' ? 'rtl' : 'auto') + '" class="' + (S.language === 'ar' ? 'rtl' : '') + '" placeholder="' + (S.language === 'ar' ? 'اسأل أي شيء، أرفق ملف أو صورة، @شاحنة أو /image…' : 'Demandez tout, déposez fichier/image, @camion ou /image…') + '" oninput="FleetAIChat.onInput(this.value)" onkeydown="if(event.key===\'Enter\')FleetAIChat.send()">' +
         '<button type="button" class="fai-icon-btn fai-send" onclick="FleetAIChat.send()"' + (S.loading ? ' disabled' : '') + '><i class="fa-solid fa-paper-plane"></i></button>' +
       '</div>';
 
@@ -639,16 +725,19 @@
     if (box) box.scrollTop = box.scrollHeight;
   }
 
-  function handleImagePick(ev) {
-    var f = ev.target && ev.target.files && ev.target.files[0];
-    if (!f) return;
-    var rd = new FileReader();
-    rd.onload = function () {
-      S.pendingImage = { dataUrl: rd.result, mimeType: f.type || 'image/jpeg', name: f.name };
-      renderAll();
-    };
-    rd.readAsDataURL(f);
-    ev.target.value = '';
+  function addFiles(fileList) {
+    var arr = Array.prototype.slice.call(fileList || []).slice(0, 4 - S.pendingFiles.length);
+    if (!arr.length) { toast('Maximum 4 fichiers par message.', 'warning'); return; }
+    arr.forEach(function (f) {
+      if (f.size > 15 * 1024 * 1024) { toast('Fichier trop lourd (> 15 Mo) : ' + f.name, 'warning'); return; }
+      var rd = new FileReader();
+      rd.onload = function () {
+        var isImg = (f.type || '').indexOf('image/') === 0 || /\.(png|jpe?g|webp|gif)$/i.test(f.name);
+        S.pendingFiles.push({ name: f.name, mimeType: f.type || 'application/octet-stream', dataBase64: rd.result, isImage: isImg, previewUrl: isImg ? rd.result : '' });
+        renderAll();
+      };
+      rd.readAsDataURL(f);
+    });
   }
 
   async function refreshStatus() {
@@ -676,17 +765,28 @@
     if (S.loading) return;
     var inp = $('faiInput');
     var txt = (customText !== undefined ? customText : (inp ? inp.value : '')).trim();
-    var img = S.pendingImage;
-    if (!txt && !img) return;
+    var files = S.pendingFiles.slice();
+    var rep = S.replyTo ? { role: S.replyTo.role, text: S.replyTo.text } : null;
+    if (!txt && !files.length) return;
     if (inp) inp.value = '';
-    S.pendingImage = null;
+    S.pendingFiles = [];
+    S.replyTo = null;
     S.themeMenuOpen = false;
     S.quotaOpen = false;
 
     var sess = currentSession();
     if (sess.messages.length <= 1 && txt) sess.title = txt.slice(0, 30) + (txt.length > 30 ? '…' : '');
-    var hist = sess.messages.slice(-10).map(function (m) { return { role: m.role, text: m.text }; });
-    sess.messages.push({ role: 'user', text: txt || '📷 Image envoyée', imgPreview: img ? img.dataUrl : undefined, ts: Date.now() });
+    var hist = sess.messages.slice(-12).map(function (m) { return { role: m.role, text: m.text }; });
+    var firstImg = files.find(function (f) { return f.isImage; });
+    var attLabels = files.filter(function (f) { return !f.isImage; }).map(function (f) { return f.name; });
+    sess.messages.push({
+      role: 'user',
+      text: txt || ('📎 ' + files.map(function (f) { return f.name; }).join(', ')),
+      imgPreview: firstImg ? firstImg.previewUrl : undefined,
+      attLabels: attLabels,
+      replyQuote: rep,
+      ts: Date.now()
+    });
     sess.updatedAt = Date.now();
     S.loading = true;
     saveSessions();
@@ -694,7 +794,7 @@
 
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     S._abortCtrl = ctrl;
-    var reqTimer = ctrl ? setTimeout(function () { ctrl.abort(); }, 35000) : null;
+    var reqTimer = ctrl ? setTimeout(function () { ctrl.abort(); }, 45000) : null;
     try {
       var activeTabEl = document.querySelector('.tab-content.active');
       var r = await fetch(baseUrl() + '/api/ai/chat', {
@@ -703,9 +803,8 @@
         signal: ctrl ? ctrl.signal : undefined,
         body: JSON.stringify({
           message: txt, history: hist, persona: S.persona,
-          speedMode: 'fast', language: S.language,
-          imageBase64: img ? img.dataUrl : undefined,
-          imageMimeType: img ? img.mimeType : undefined,
+          language: S.language, replyTo: rep,
+          attachments: files.map(function (f) { return { name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64 }; }),
           context: {
             activeTab: activeTabEl ? activeTabEl.id : 'dashboard',
             selectedMapTrucks: (window.MapPlus && window.MapPlus.getSelectedNames) ? window.MapPlus.getSelectedNames() : []
@@ -717,12 +816,15 @@
       var j = await r.json().catch(function () { return {}; });
       if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
       if (j.pool) S.status.pool = j.pool;
+      if (j.tier) S.status.activeTier = j.tier;
+      S.status.quotaDegraded = !!j.quotaDegraded;
+      S.status.tierReason = j.tierReason || '';
       var replyMsg = {
         role: 'model', text: j.reply || 'Tâches exécutées.',
-        downloads: j.downloads || [], actions: j.actions || [],
+        downloads: j.downloads || [], images: j.images || [], actions: j.actions || [],
         uiCommands: j.uiCommands || [], steps: j.steps || [],
         followUps: j.followUps || [], keyLabel: j.keyLabel || '',
-        modelUsed: j.model || '', latencyMs: j.latencyMs || 0, ts: Date.now()
+        modelUsed: j.model || '', tier: j.tier || 'smart', latencyMs: j.latencyMs || 0, ts: Date.now()
       };
       sess.messages.push(replyMsg);
       S.loading = false;
@@ -967,7 +1069,26 @@
     onInput: onInput,
     pickTruck: pickTruck,
     pickSlash: function (idx) { var c = SLASH_CMDS[idx]; if ($('faiSlashMenu')) $('faiSlashMenu').style.display = 'none'; if (c && $('faiInput')) { $('faiInput').value = c.tpl; $('faiInput').focus(); } },
-    clearImg: function () { S.pendingImage = null; renderAll(); },
+    clearImg: function () { S.pendingFiles = []; renderAll(); },
+    removeFile: function (i) { S.pendingFiles.splice(i, 1); renderAll(); },
+    setReplyTo: function (idx) {
+      var m = currentSession().messages[idx];
+      if (!m || !m.text) return;
+      S.replyTo = { idx: idx, role: m.role, text: m.text };
+      renderAll();
+      setTimeout(function () { var inp = $('faiInput'); if (inp) inp.focus(); }, 40);
+    },
+    clearReplyTo: function () { S.replyTo = null; renderAll(); },
+    regenerateLast: function () {
+      var sess = currentSession();
+      if (S.loading || sess.messages.length < 2) return;
+      if (sess.messages[sess.messages.length - 1].role === 'model') sess.messages.pop();
+      var lastUser = sess.messages[sess.messages.length - 1];
+      if (!lastUser || lastUser.role !== 'user') return;
+      var q = lastUser.text;
+      sess.messages.pop();
+      send(q);
+    },
     runFollowUp: function (mi, fi) { var m = currentSession().messages[mi]; var f = m && m.followUps && m.followUps[fi]; if (f && f.q) send(f.q); },
     copyMsg: function (idx) { var m = currentSession().messages[idx]; if (m && m.text && navigator.clipboard) navigator.clipboard.writeText(m.text).then(function () { toast('📋 Copié !', 'info'); }); },
     speakMsg: function (idx) { var m = currentSession().messages[idx]; if (m && m.text) speakText(m.text); },

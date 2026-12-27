@@ -1,5 +1,5 @@
 ﻿<!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -814,8 +814,8 @@
 <script>
 (function(){
   try{
-    var t=(JSON.parse(localStorage.getItem('fleetSettings')||localStorage.getItem('settings')||'{}')).themeMode;
-    if(t==='dark'){document.documentElement.setAttribute('data-theme','dark');document.getElementById('splashScreen').style.background='#0f172a';}
+    document.documentElement.setAttribute('data-theme','light');
+    localStorage.setItem('fleetTheme','light');
     setTimeout(function(){var b=document.getElementById('splashBar');if(b)b.style.cssText+='width:85%;transition:width 1.2s ease';},50);
   }catch(e){}
   window.addEventListener('load',function(){
@@ -929,19 +929,19 @@
 </head>
 <body>
 <div id="toastContainer"></div>
-<div id="loginOverlay" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg-deep, #060910); z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white;">
-    <div style="background: var(--bg-elevated); padding: 40px; border-radius: 16px; text-align: center; box-shadow: var(--shadow-xl); border: 1px solid var(--border-light); width: 300px; animation: slideDown 0.5s ease;">
-        <div style="font-size: 50px; color: #38bdf8; margin-bottom: 20px;">
+<div id="loginOverlay" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg-deep, #f1f5f9); z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--text-primary, #0f172a);">
+    <div style="background: var(--bg-elevated, #ffffff); padding: 40px; border-radius: 16px; text-align: center; box-shadow: var(--shadow-xl); border: 1px solid var(--border-light, #e2e8f0); width: 320px; animation: slideDown 0.5s ease;">
+        <div style="font-size: 50px; color: #0284c7; margin-bottom: 20px;">
             <i class="fa-solid fa-shield-halved"></i>
         </div>
-        <h2 style="margin: 0 0 10px 0; font-family: var(--font-sans);">Accès Restreint</h2>
-        <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">Système Sécurisé Douroub El Djazair</p>
+        <h2 style="margin: 0 0 10px 0; font-family: var(--font-sans); color: var(--text-primary, #0f172a);">Accès Restreint</h2>
+        <p style="color: var(--text-muted, #64748b); font-size: 13px; margin-bottom: 20px;">Système Sécurisé Douroub El Djazair</p>
         
         <input type="password" id="accessCodeInput" placeholder="Code d'accès..." 
-               style="padding: 12px; width: 100%; border-radius: 8px; border: 1px solid var(--border-light); background: var(--bg-deep); color: white; font-size: 18px; text-align: center; margin-bottom: 15px; box-sizing: border-box; outline: none;">
+               style="padding: 12px; width: 100%; border-radius: 8px; border: 1px solid var(--border-strong, #cbd5e1); background: var(--bg-deep, #f8fafc); color: var(--text-primary, #0f172a); font-size: 18px; text-align: center; margin-bottom: 15px; box-sizing: border-box; outline: none;">
         
         <button onclick="attemptLogin()" id="btnLogin"
-                style="display: block; width: 100%; padding: 12px; background: #38bdf8; color: var(--text-primary); font-weight: bold; border: none; border-radius: 8px; cursor: pointer; font-size: 16px; transition: all 0.2s;">
+                style="display: block; width: 100%; padding: 12px; background: linear-gradient(135deg, #0284c7, #1d4ed8); color: #ffffff; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; font-size: 16px; transition: all 0.2s;">
             <i class="fa-solid fa-unlock"></i> Déverrouiller
         </button>
         <p id="loginError" style="color: #ef4444; margin-top: 15px; display: none; font-size: 13px; font-weight: bold;">⛔ Code Invalide</p>
@@ -952,33 +952,34 @@
     // 1. CHECK LOCAL STORAGE ON LOAD
     const storedCode = localStorage.getItem('fleetAccessCode');
 
-    // THEME INITIALIZATION (Default: Dark theme)
-    const savedTheme = localStorage.getItem('fleetTheme') || 'dark';
-    if (savedTheme === 'light') {
-        document.documentElement.setAttribute('data-theme', 'light');
-    } else {
-        document.documentElement.removeAttribute('data-theme');
-    }
+    // THEME INITIALIZATION (Forced White/Light theme at every start)
+    document.documentElement.setAttribute('data-theme', 'light');
+    localStorage.setItem('fleetTheme', 'light');
     
     function toggleTheme() {
         const root = document.documentElement;
         const current = root.getAttribute('data-theme');
         const icon = document.getElementById('themeIcon');
+        const lbl = document.getElementById('themeToggleLabel');
         if (current === 'light') {
             root.removeAttribute('data-theme');
             localStorage.setItem('fleetTheme', 'dark');
             if (icon) { icon.className = 'theme-icon fa-solid fa-sun'; }
+            if (lbl) { lbl.textContent = 'Clair'; }
         } else {
             root.setAttribute('data-theme', 'light');
             localStorage.setItem('fleetTheme', 'light');
             if (icon) { icon.className = 'theme-icon fa-solid fa-moon'; }
+            if (lbl) { lbl.textContent = 'Sombre'; }
         }
     }
     // Update icon on load
     setTimeout(() => {
         const ti = document.getElementById('themeIcon');
+        const lbl = document.getElementById('themeToggleLabel');
         const isDark = !document.documentElement.getAttribute('data-theme') || document.documentElement.getAttribute('data-theme') === 'dark';
         if (ti) ti.className = isDark ? 'theme-icon fa-solid fa-sun' : 'theme-icon fa-solid fa-moon';
+        if (lbl) lbl.textContent = isDark ? 'Clair' : 'Sombre';
     }, 50);
     
     // 2. ATTEMPT LOGIN FUNCTION
@@ -3352,7 +3353,8 @@ window.addEventListener('unhandledrejection', function(e) {
   <script src="gasoil-reports-plus.js?v=1"></script>
   <script src="fuel-center.js?v=1"></script>
   <script src="algeria-map-plus.js?v=3"></script>
-  <script src="ai-chatbot-ui.js?v=8"></script>
+  <script src="ai-chatbot-ui.js?v=10"></script>
+  <script src="notif-onboard-ui.js?v=1"></script>
 
   <script>
     function switchTab(tab) { if(ui) ui.switchTab(tab); }
@@ -4643,12 +4645,7 @@ function skipOnboardPrefs() {
   document.getElementById('notifOnboardModal').style.display = 'none';
 }
 
-// Show onboarding modal on first visit (or until confirmed / ticked)
-setTimeout(function() {
-  if (!localStorage.getItem('fleet_notif_onboarded_v2')) {
-    showNotifOnboard();
-  }
-}, 1500);
+// Auto-show is handled by notif-onboard-ui.js (waits for login gate & renders the upgraded Email + Toggle Wizard)
 
     // Push a notification (used by other scripts)
     window.pushNotification = function(type, data) {

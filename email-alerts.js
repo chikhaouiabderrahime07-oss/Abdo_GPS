@@ -735,6 +735,75 @@ function create(deps) {
       } catch (e) { res.status(500).json({ error: e.message }); }
     });
 
+    // Self-service subscribe endpoint for the first-startup notification modal (non-destructive: only adds/updates the caller's own email)
+    app.post('/api/email-alerts/subscribe', checkAccess, async (req, res) => {
+      try {
+        const body = req.body || {};
+        const email = String(body.email || '').trim().toLowerCase();
+        if (!EMAIL_RX.test(email)) {
+          return res.status(400).json({ error: 'Adresse email invalide.' });
+        }
+        const label = String(body.label || '').trim().slice(0, 80);
+        const evRaw = (body.events && typeof body.events === 'object') ? body.events : {};
+        const nextEvents = {
+          zone_maint_enter: evRaw.zone_maint_enter !== false,
+          zone_maint_exit: evRaw.zone_maint_exit !== false,
+          maint_auto_logged: evRaw.maint_auto_logged === true,
+          speed: evRaw.speed === true,
+          vidange_due: evRaw.vidange_due === true,
+          zone_other_enter: evRaw.zone_other_enter === true,
+          zone_other_exit: evRaw.zone_other_exit === true
+        };
+
+        const s = getSettings();
+        const current = normalizeConfig(s.emailAlerts);
+        const existingIdx = current.recipients.findIndex((r) => r.email === email);
+        const record = {
+          email,
+          label: label || (existingIdx >= 0 ? current.recipients[existingIdx].label : ''),
+          enabled: true,
+          events: nextEvents,
+          customZoneNames: existingIdx >= 0 ? (current.recipients[existingIdx].customZoneNames || []) : []
+        };
+        if (existingIdx >= 0) current.recipients[existingIdx] = record;
+        else current.recipients.push(record);
+        current.paused = false;
+        current.enabled = true;
+        s.emailAlerts = current;
+        if (saveSettings) await saveSettings();
+
+        let testSent = false;
+        let testError = '';
+        if (body.sendWelcome && isDeliveryReady()) {
+          const activeLabels = [
+            nextEvents.zone_maint_enter ? 'Entrée atelier GPS' : null,
+            nextEvents.zone_maint_exit ? 'Sortie atelier GPS' : null,
+            nextEvents.vidange_due ? 'Vidanges dues / en retard' : null,
+            nextEvents.speed ? 'Excès de vitesse' : null,
+            nextEvents.maint_auto_logged ? 'Maintenance auto-enregistrée' : null,
+            (nextEvents.zone_other_enter || nextEvents.zone_other_exit) ? 'Entrée / sortie zones surveillées' : null
+          ].filter(Boolean);
+          const welcomeHtml = `<div style="font-family:'Segoe UI',Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
+            <div style="background:linear-gradient(135deg,#0284c7,#1e3a8a);color:#ffffff;padding:20px 24px;">
+              <div style="font-size:11px;letter-spacing:1.2px;color:#bae6fd;font-weight:800;">DOUROUB FLEETOS · ALERTES EMAIL</div>
+              <div style="font-size:19px;font-weight:800;margin-top:4px;">✅ Inscription aux alertes confirmée</div>
+            </div>
+            <div style="padding:22px 24px;color:#0f172a;font-size:14px;line-height:1.6;">
+              <p style="margin:0 0 12px;">Bonjour${label ? ' <b>' + esc(label) + '</b>' : ''},</p>
+              <p style="margin:0 0 12px;">Votre adresse <b>${esc(email)}</b> est maintenant activée pour recevoir les alertes temps réel de la flotte Douroub El Djazair :</p>
+              <ul style="margin:0 0 14px;padding-left:18px;color:#334155;">${activeLabels.length ? activeLabels.map((l) => '<li>' + esc(l) + '</li>').join('') : '<li>Alertes générales</li>'}</ul>
+              <div style="font-size:12px;color:#64748b;margin-top:16px;padding-top:12px;border-top:1px solid #f1f5f9;">Activé le ${fmtDT(Date.now())}</div>
+            </div>
+          </div>`;
+          const resMail = await deliver([email], '✅ Alertes Email Douroub FleetOS activées', welcomeHtml, 'Votre email est inscrit aux alertes Douroub FleetOS.');
+          testSent = !!(resMail && resMail.ok);
+          if (!testSent) testError = (resMail && resMail.error) || '';
+        }
+
+        res.json({ success: true, email, label: record.label, events: nextEvents, testSent, testError, deliveryReady: isDeliveryReady() });
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
     app.post('/api/email-alerts/test', checkAccess, async (req, res) => {
       try {
         const body = req.body || {};
