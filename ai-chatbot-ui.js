@@ -537,7 +537,7 @@
       '<div class="fai-head">' +
         '<div style="display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer" title="Voir quotas &amp; limites API" onclick="FleetAIChat.toggleQuota()">' +
           '<span style="width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.16);display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0"><i class="fa-solid fa-robot"></i></span>' +
-          '<div style="min-width:0"><div style="font-size:13px;font-weight:900;white-space:nowrap">Douroub AI <span style="font-size:9.5px;opacity:.85;font-weight:700">' + (S.speedMode === 'fast' ? '⚡' : '🧠') + '</span></div>' +
+          '<div style="min-width:0"><div style="font-size:13px;font-weight:900;white-space:nowrap">Douroub AI</div>' +
           '<div style="font-size:10px;color:var(--fai-head-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + statusTxt + '</div></div>' +
         '</div>' +
         '<div style="display:flex;gap:4px">' +
@@ -557,7 +557,6 @@
         '</select>' +
         '<button type="button" class="fai-pbtn" onclick="FleetAIChat.newSession()" title="Nouveau chat">+</button>' +
         '<button type="button" class="fai-pbtn' + (S.favsOpen ? ' on' : '') + '" onclick="FleetAIChat.toggleFavs()" title="Prompts favoris épinglés">⭐' + S.favs.length + '</button>' +
-        '<button type="button" class="fai-pbtn' + (S.speedMode === 'fast' ? ' on' : '') + '" onclick="FleetAIChat.toggleSpeed()" title="Basculer Rapide (⚡ 1-2s) / Profond (🧠 analyse poussée)">' + (S.speedMode === 'fast' ? '⚡Rapide' : '🧠Profond') + '</button>' +
         '<select onchange="FleetAIChat.setLanguage(this.value)" title="Langue des réponses" style="padding:3px 4px;border-radius:7px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:10px;outline:none">' +
           LANGS.map(function (l) { return '<option value="' + l.id + '"' + (S.language === l.id ? ' selected' : '') + '>' + l.label + '</option>'; }).join('') +
         '</select>' +
@@ -622,7 +621,7 @@
           '</div>';
           return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + stepsHtml + imgHtml + renderMarkdown(m.text) + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
         }).join('') +
-        (S.loading ? '<div class="fai-msg model" style="color:var(--fai-accent-solid)"><i class="fa-solid fa-sparkles fa-spin"></i> ' + (S.speedMode === 'fast' ? 'Réponse rapide en cours…' : 'Analyse approfondie GPS &amp; flotte…') + '</div>' : '') +
+        (S.loading ? '<div class="fai-msg model" style="display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--fai-accent-solid)"><span><i class="fa-solid fa-sparkles fa-spin"></i> Analyse en cours…</span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div>' : '') +
       '</div>' +
       '<div id="faiSlashMenu"></div>' +
       (S.pendingImage ? '<div style="padding:5px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd);display:flex;align-items:center;gap:8px;font-size:11px"><img src="' + S.pendingImage.dataUrl + '" style="width:28px;height:28px;object-fit:cover;border-radius:5px"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📷 ' + esc(S.pendingImage.name) + '</span><button type="button" onclick="FleetAIChat.clearImg()" style="background:none;border:none;color:#ef4444;cursor:pointer">✕</button></div>' : '') +
@@ -693,14 +692,18 @@
     saveSessions();
     renderAll();
 
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    S._abortCtrl = ctrl;
+    var reqTimer = ctrl ? setTimeout(function () { ctrl.abort(); }, 35000) : null;
     try {
       var activeTabEl = document.querySelector('.tab-content.active');
       var r = await fetch(baseUrl() + '/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-access-code': accessCode() },
+        signal: ctrl ? ctrl.signal : undefined,
         body: JSON.stringify({
           message: txt, history: hist, persona: S.persona,
-          speedMode: S.speedMode, language: S.language,
+          speedMode: 'fast', language: S.language,
           imageBase64: img ? img.dataUrl : undefined,
           imageMimeType: img ? img.mimeType : undefined,
           context: {
@@ -709,6 +712,8 @@
           }
         })
       });
+      if (reqTimer) clearTimeout(reqTimer);
+      S._abortCtrl = null;
       var j = await r.json().catch(function () { return {}; });
       if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
       if (j.pool) S.status.pool = j.pool;
@@ -730,7 +735,10 @@
       }
       return;
     } catch (e) {
-      sess.messages.push({ role: 'model', text: '❌ **Erreur IA :** ' + e.message, downloads: [], actions: [], uiCommands: [], steps: [], followUps: [], ts: Date.now() });
+      if (reqTimer) clearTimeout(reqTimer);
+      S._abortCtrl = null;
+      var errTxt = (e && e.name === 'AbortError') ? 'Requête annulée ou délai dépassé (35s). Réessayez.' : e.message;
+      sess.messages.push({ role: 'model', text: '❌ **Erreur IA :** ' + errTxt, downloads: [], actions: [], uiCommands: [], steps: [], followUps: [], ts: Date.now() });
     }
     S.loading = false;
     saveSessions();
@@ -931,7 +939,7 @@
     toggleThemeMenu: function () { S.themeMenuOpen = !S.themeMenuOpen; if (S.themeMenuOpen) S.quotaOpen = false; renderAll(); },
     setTheme: function (th) { S.theme = th || 'auto'; localStorage.setItem(THEME_KEY, S.theme); S.themeMenuOpen = false; renderAll(); toast('🎨 Thème AI : ' + th, 'info'); },
     toggleQuota: function () { S.quotaOpen = !S.quotaOpen; if (S.quotaOpen) { S.themeMenuOpen = false; refreshStatus(); } renderAll(); },
-    toggleSpeed: function () { S.speedMode = S.speedMode === 'fast' ? 'deep' : 'fast'; localStorage.setItem(SPEED_KEY, S.speedMode); renderAll(); toast(S.speedMode === 'fast' ? '⚡ Mode Rapide activé (1-2s)' : '🧠 Mode Profond activé (analyse détaillée)', 'info'); },
+    cancelSend: function () { if (S._abortCtrl) { try { S._abortCtrl.abort(); } catch (_) {} S._abortCtrl = null; } S.loading = false; renderAll(); },
     setLanguage: function (lg) { S.language = lg || 'auto'; localStorage.setItem(LANG_KEY, S.language); renderAll(); },
     toggleFavs: function () { S.favsOpen = !S.favsOpen; renderAll(); },
     runFav: function (i) { if (S.favs[i]) { S.favsOpen = false; send(S.favs[i].q); } },

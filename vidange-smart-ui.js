@@ -8,8 +8,10 @@
 
   var DS = {
     lastScan: null,
-    tab: 'visits',   // visits | missed | audit
-    search: ''
+    tab: 'visits',   // open | visits | missed | audit
+    search: '',
+    activeJobId: null,
+    pollTimer: null
   };
 
   function $(id) { return document.getElementById(id); }
@@ -34,7 +36,7 @@
     return j;
   }
 
-  function closeWide() { var e = $('vcWideOv'); if (e) e.remove(); }
+  function closeWide() { stopDeepScanPoll(); var e = $('vcWideOv'); if (e) e.remove(); }
   function openWide(html, maxW) {
     closeWide();
     var ov = document.createElement('div');
@@ -251,27 +253,86 @@
     );
   }
 
+  function stopDeepScanPoll() {
+    if (DS.pollTimer) { clearTimeout(DS.pollTimer); DS.pollTimer = null; }
+  }
+
+  async function cancelDeepScan() {
+    stopDeepScanPoll();
+    if (DS.activeJobId) {
+      try { await api('/api/vidange/deep-scan/cancel/' + encodeURIComponent(DS.activeJobId), 'POST', {}); } catch (_) {}
+      DS.activeJobId = null;
+    }
+    var btn = $('vcDsRunBtn');
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-radar"></i> Relancer le Scan'; }
+    toast('Scan arrêté — affichage des résultats partiels si disponibles.', 'info');
+  }
+
   async function runDeepScan() {
+    stopDeepScanPoll();
     var btn = $('vcDsRunBtn'), out = $('vcDsOut');
-    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Scan complet en cours…'; }
-    if (out) out.innerHTML = '<div style="padding:32px;text-align:center;color:#38bdf8"><i class="fa-solid fa-satellite-dish fa-spin" style="font-size:28px;display:block;margin-bottom:10px"></i>Analyse des traces GPS brutes (par tranches 7j), calcul du km exact de chaque jour et vérification des sessions ouvertes…</div>';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Scan en cours…'; }
+    var renderProg = function (p, elapsed) {
+      if (!out) return;
+      var pct = (p && p.pct) || 0;
+      out.innerHTML =
+        '<div style="padding:24px;border-radius:14px;background:var(--surf);border:1px solid var(--bd)">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">' +
+            '<div style="font-weight:800;color:#38bdf8;font-size:14px"><i class="fa-solid fa-satellite-dish fa-spin"></i> Scan GPS Historique en direct… ' + pct + '%</div>' +
+            '<button type="button" class="vc-btn" style="color:#ef4444;border-color:rgba(239,68,68,.4)" onclick="VidangeSmart.cancelDeepScan()"><i class="fa-solid fa-stop"></i> Arrêter</button>' +
+          '</div>' +
+          '<div style="height:10px;border-radius:999px;background:rgba(148,163,184,.2);overflow:hidden;margin-bottom:10px">' +
+            '<div style="height:100%;width:' + Math.max(3, pct) + '%;background:linear-gradient(90deg,#1e3a8a,#38bdf8,#10b981);transition:width .35s"></div>' +
+          '</div>' +
+          '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--mu)">' +
+            '<span>🚛 Camions : <b style="color:var(--tx)">' + ((p && p.done) || 0) + ' / ' + ((p && p.total) || '…') + '</b>' + (p && p.currentTruck ? ' (' + esc(p.currentTruck) + ')' : '') + '</span>' +
+            '<span>📡 Points GPS : <b style="color:var(--tx)">' + num((p && p.totalPointsAnalyzed) || 0) + '</b></span>' +
+            '<span>🏭 Passages : <b style="color:#10b981">' + ((p && p.visitsFound) || 0) + '</b> · 🔓 Ouvertes : <b style="color:#f59e0b">' + ((p && p.openFound) || 0) + '</b></span>' +
+            '<span>⏱ ' + (elapsed || 0) + 's</span>' +
+          '</div>' +
+        '</div>';
+    };
+    renderProg({ done: 0, total: 0, pct: 2, currentTruck: 'Initialisation…' }, 0);
+
+    var payload = {
+      from: $('vcDsFrom') ? $('vcDsFrom').value : '',
+      to: $('vcDsTo') ? $('vcDsTo').value : '',
+      graceRadiusMeters: Number($('vcDsGrace') && $('vcDsGrace').value) || 350,
+      minStayMinutes: Number($('vcDsStay') && $('vcDsStay').value) || 20,
+      deepGpsScan: $('vcDsDeep') ? $('vcDsDeep').checked : true,
+      autoCreate: $('vcDsAuto') ? $('vcDsAuto').checked : false
+    };
+
     try {
-      var data = await api('/api/vidange/deep-scan', 'POST', {
-        from: $('vcDsFrom') ? $('vcDsFrom').value : '',
-        to: $('vcDsTo') ? $('vcDsTo').value : '',
-        graceRadiusMeters: Number($('vcDsGrace') && $('vcDsGrace').value) || 350,
-        minStayMinutes: Number($('vcDsStay') && $('vcDsStay').value) || 20,
-        deepGpsScan: $('vcDsDeep') ? $('vcDsDeep').checked : true,
-        autoCreate: $('vcDsAuto') ? $('vcDsAuto').checked : false
-      });
-      DS.lastScan = data;
-      if (data.openSessionsToValidate && data.openSessionsToValidate.length) DS.tab = 'open';
-      else if (data.results && data.results.length) DS.tab = 'visits';
-      else DS.tab = 'missed';
-      renderDeepScanResults();
+      var started = await api('/api/vidange/deep-scan/start', 'POST', payload);
+      DS.activeJobId = started.jobId;
+      var poll = async function () {
+        if (!DS.activeJobId) return;
+        try {
+          var st = await api('/api/vidange/deep-scan/status/' + encodeURIComponent(DS.activeJobId), 'GET');
+          if (st.status === 'running') {
+            renderProg(st.progress, st.elapsedSec);
+            DS.pollTimer = setTimeout(poll, 1100);
+            return;
+          }
+          DS.activeJobId = null;
+          if (st.status === 'error') throw new Error(st.error || 'Erreur Deep Scan');
+          var data = st.data || {};
+          DS.lastScan = data;
+          if (data.openSessionsToValidate && data.openSessionsToValidate.length) DS.tab = 'open';
+          else if (data.results && data.results.length) DS.tab = 'visits';
+          else DS.tab = 'missed';
+          renderDeepScanResults();
+          if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-radar"></i> Relancer le Scan'; }
+        } catch (err) {
+          DS.activeJobId = null;
+          if (out) out.innerHTML = '<div style="padding:18px;color:#ef4444;font-weight:700">❌ Erreur Deep Scan : ' + esc(err.message) + '</div>';
+          if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-radar"></i> Relancer le Scan'; }
+        }
+      };
+      DS.pollTimer = setTimeout(poll, 700);
     } catch (e) {
       if (out) out.innerHTML = '<div style="padding:18px;color:#ef4444;font-weight:700">❌ Erreur Deep Scan : ' + esc(e.message) + '</div>';
-    } finally {
       if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-radar"></i> Relancer le Scan'; }
     }
   }
@@ -514,6 +575,7 @@
     openQuickOdo: openQuickOdo,
     saveQuickOdo: saveQuickOdo,
     exportExcelPro: exportExcelPro,
+    cancelDeepScan: cancelDeepScan,
     closeWide: closeWide
   };
 

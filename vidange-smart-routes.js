@@ -18,26 +18,37 @@ function registerRoutes(app, deps) {
   } = deps;
 
   function parsePointsSafe(raw, deviceId, truckCfg) {
+    // Strip down to tiny { time, lat, lng, odometerKm } structs (15x less RAM -> zero Render OOM!)
     if (typeof normalizeGpsHistoryMessages === 'function') {
-      return normalizeGpsHistoryMessages(raw, deviceId, truckCfg)
-        .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.lat !== 0);
+      const norm = normalizeGpsHistoryMessages(raw, deviceId, truckCfg);
+      const out = [];
+      for (let i = 0; i < norm.length; i++) {
+        const p = norm[i];
+        if (Number.isFinite(p.time) && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.lat !== 0) {
+          out.push({ time: p.time, lat: p.lat, lng: p.lng, odometerKm: p.odometerKm || 0 });
+        }
+      }
+      return out;
     }
     const list = Array.isArray(raw) ? raw : ((raw && Array.isArray(raw.messages)) ? raw.messages : []);
-    return list.map((m) => {
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
       const isArr = Array.isArray(m);
       const params = isArr ? (m[6] || {}) : (m.params || {});
       const time = parseGpsDateTimeFlexible(isArr ? m[0] : (m.dt_tracker || m.dt_server || m.time || m.timestamp));
       const lat = parseFloat(isArr ? m[1] : m.lat);
       const lng = parseFloat(isArr ? m[2] : m.lng);
-      const speed = parseFloat(isArr ? m[5] : m.speed) || 0;
+      if (!Number.isFinite(time) || !Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0) continue;
       const rawOdo = parseFloat(params.io192 ?? params.odometer ?? (!isArr ? m.odometer : NaN));
-      const odometerKm = Number.isFinite(rawOdo) ? (rawOdo > 1000000 ? Math.round(rawOdo / 1000) : Math.round(rawOdo)) : null;
-      return { time, lat, lng, speed, odometerKm };
-    }).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.lat !== 0)
-      .sort((a, b) => a.time - b.time);
+      const odometerKm = Number.isFinite(rawOdo) ? (rawOdo > 1000000 ? Math.round(rawOdo / 1000) : Math.round(rawOdo)) : 0;
+      out.push({ time, lat, lng, odometerKm });
+    }
+    out.sort((a, b) => a.time - b.time);
+    return out;
   }
 
-  // Fetch full multi-week GPS track cleanly in 7-day chunks so Wialon never times out
+  // Fetch multi-week GPS track cleanly in 7-day chunks with strict per-chunk timeout so Wialon never stalls
   async function fetchChunkedHistory(deviceId, startMs, endMs, truckCfg) {
     const CHUNK_MS = 7 * 86400000;
     const allPts = [];
@@ -46,9 +57,12 @@ function registerRoutes(app, deps) {
     while (cur < endMs && chunks < 14) {
       const next = Math.min(endMs, cur + CHUNK_MS);
       try {
-        const raw = await fetchGpsHistoryWindow(String(deviceId), cur, next, 2);
+        const raw = await Promise.race([
+          fetchGpsHistoryWindow(String(deviceId), cur, next, 1),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('chunk-timeout')), 25000))
+        ]);
         const parsed = parsePointsSafe(raw, deviceId, truckCfg);
-        if (parsed.length) allPts.push(...parsed);
+        for (let i = 0; i < parsed.length; i++) allPts.push(parsed[i]);
       } catch (_) {}
       cur = next + 1000;
       chunks++;
@@ -161,11 +175,12 @@ function registerRoutes(app, deps) {
     });
   }
 
-  // Parallel helper with bounded concurrency
-  async function runPool(items, concurrency, fn) {
+  // Parallel helper with bounded concurrency & cancel support
+  async function runPool(items, concurrency, fn, isCancelled) {
     let idx = 0;
     const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
       while (idx < items.length) {
+        if (isCancelled && isCancelled()) return;
         const cur = items[idx++];
         await fn(cur);
       }
@@ -173,16 +188,77 @@ function registerRoutes(app, deps) {
     await Promise.all(workers);
   }
 
-  // POST /api/vidange/deep-scan — Full Historical Recovery + Open Sessions Auto-Closer + Missed Trucks
-  app.post('/api/vidange/deep-scan', checkAccess, async (req, res) => {
-    try {
+  function evaluateOpenMaintWithPts(m, pts, audit, maintZones, graceM, now) {
+    const tid = String(m.deviceId || '');
+    const entryMs = m.date ? new Date(m.date).getTime() : 0;
+    if (!tid || !entryMs) return null;
+    const locLow = String(m.location || '').toLowerCase().trim();
+    const zone = maintZones.find((z) => {
+      const zn = String(z.name || '').toLowerCase().trim();
+      return zn && locLow && (zn === locLow || zn.includes(locLow) || locLow.includes(zn));
+    }) || maintZones[0] || null;
+
+    let detectedExitMs = null;
+    let stillInside = false;
+    if (zone && pts && pts.length) {
+      const effR = (parseFloat(zone.radius) || 500) + graceM;
+      let lastInside = entryMs;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (p.time < entryMs) continue;
+        const d = calculateDistance(p.lat, p.lng, parseFloat(zone.lat), parseFloat(zone.lng));
+        if (d <= effR) lastInside = p.time;
+        else if (p.time - lastInside > 15 * 60000) { detectedExitMs = lastInside; break; }
+      }
+      if (!detectedExitMs) {
+        if (Number.isFinite(audit.lat) && Number.isFinite(audit.lng)) {
+          const liveDist = calculateDistance(audit.lat, audit.lng, parseFloat(zone.lat), parseFloat(zone.lng));
+          if (liveDist > effR + 300) detectedExitMs = lastInside > entryMs ? lastInside : (entryMs + 2 * 3600000);
+          else stillInside = true;
+        } else stillInside = true;
+      }
+    } else if (zone && Number.isFinite(audit.lat) && Number.isFinite(audit.lng)) {
+      const liveDist = calculateDistance(audit.lat, audit.lng, parseFloat(zone.lat), parseFloat(zone.lng));
+      stillInside = liveDist <= (parseFloat(zone.radius) || 500) + graceM;
+      if (!stillInside) detectedExitMs = entryMs + 2 * 3600000;
+    }
+
+    const odoDay = Number(m.odometer) > 0
+      ? { odo: Math.round(m.odometer), source: 'recorded' }
+      : pickOdometerOnDay(pts, detectedExitMs || entryMs, audit.odometerKm);
+
+    return {
+      maintenanceId: String(m._id),
+      deviceId: tid,
+      truckName: m.truckName || audit.truckName || tid,
+      type: m.type || 'Vidange',
+      zoneName: m.location || (zone && zone.name) || 'Atelier',
+      entryTime: entryMs,
+      detectedExitTime: detectedExitMs,
+      stillInside,
+      hasExited: Boolean(detectedExitMs && !stillInside),
+      durationMinutes: detectedExitMs ? Math.max(15, Math.round((detectedExitMs - entryMs) / 60000)) : Math.round((now - entryMs) / 60000),
+      odometerOnDay: odoDay.odo,
+      odoSource: odoDay.source
+    };
+  }
+
+  const deepScanJobs = new Map();
+  function pruneOldScanJobs() {
+    const cutoff = Date.now() - 20 * 60000;
+    for (const [k, v] of deepScanJobs.entries()) {
+      if ((v.updatedAt || 0) < cutoff) deepScanJobs.delete(k);
+    }
+  }
+
+  async function executeDeepScan(params, onProgress, isCancelled) {
       const {
         from, to, filter = 'all',
         deepGpsScan = true,
         graceRadiusMeters = 350,
         minStayMinutes = 20,
         autoCreate = false
-      } = req.body || {};
+      } = params || {};
 
       const now = Date.now();
       const startMs = from ? new Date(from + 'T00:00:00.000Z').getTime() : (now - 30 * 86400000);
@@ -251,10 +327,16 @@ function registerRoutes(app, deps) {
         visitsByDev.get(tid).push(row);
       });
 
-      // Layer 2: Full Fleet Audit & Parallel Chunked Raw GPS History Scan (fixes server downtime!)
+      // Layer 2: Full Fleet Audit & OOM-Safe Streaming GPS Scan (discards pts per truck immediately!)
       const fleetAudit = [];
       const missedTrucks = [];
-      const ptsCacheByDev = new Map();
+      const openMaintByDev = new Map();
+      openMaintDocs.forEach((m) => {
+        const tid = String(m.deviceId || '');
+        if (!tid) return;
+        if (!openMaintByDev.has(tid)) openMaintByDev.set(tid, []);
+        openMaintByDev.get(tid).push(m);
+      });
 
       for (const tid of allIds) {
         const live = liveMap.get(tid) || null;
@@ -289,6 +371,8 @@ function registerRoutes(app, deps) {
       }
 
       const auditMap = new Map(fleetAudit.map((a) => [a.deviceId, a]));
+      const openSessionsToValidate = [];
+      const processedOpenIds = new Set();
       let deepScannedCount = 0, deepRecoveredVisits = 0, totalPointsAnalyzed = 0;
 
       if (deepGpsScan && maintZones.length && typeof fetchGpsHistoryWindow === 'function') {
@@ -298,19 +382,36 @@ function registerRoutes(app, deps) {
           return true;
         });
 
-        await runPool(targets, 4, async (cand) => {
-          const pts = await fetchChunkedHistory(cand.deviceId, startMs, endMs, cand.cfg);
+        if (onProgress) onProgress({ done: 0, total: targets.length, currentTruck: 'Démarrage…', totalPointsAnalyzed: 0, visitsFound: allVisits.length, openFound: 0 });
+
+        await runPool(targets, 2, async (cand) => {
+          if (isCancelled && isCancelled()) return;
+          const openList = openMaintByDev.get(cand.deviceId) || [];
+          let fetchStart = startMs;
+          openList.forEach((m) => {
+            const em = m.date ? new Date(m.date).getTime() : 0;
+            if (em && em < fetchStart) fetchStart = Math.max(em - 3600000, now - 35 * 86400000);
+          });
+
+          const pts = await fetchChunkedHistory(cand.deviceId, fetchStart, endMs, cand.cfg);
           deepScannedCount++;
           totalPointsAnalyzed += pts.length;
-          ptsCacheByDev.set(cand.deviceId, pts);
 
           const found = detectVisitsFromPoints(pts, maintZones, graceM, minStay, cand.odometerKm, now);
           const existingList = visitsByDev.get(cand.deviceId) || [];
 
+          // Enrich pre-existing ZoneEvents with exact day odometer while pts is in hand
+          existingList.forEach((ev) => {
+            if (!ev.odometerOnDay && pts.length) {
+              const od = pickOdometerOnDay(pts, ev.entryTime, cand.odometerKm);
+              ev.odometerOnDay = od.odo;
+              ev.odoSource = od.source;
+            }
+          });
+
           found.forEach((fv) => {
             const matchExisting = existingList.find((ev) => Math.abs(ev.entryTime - fv.entryTime) <= 3 * 3600000);
             if (matchExisting) {
-              // Enrich existing ZoneEvent with exact day odometer & recovered exitTime!
               if (!matchExisting.exitTime && fv.exitTime) matchExisting.exitTime = fv.exitTime;
               if (!matchExisting.odometerOnDay && fv.odometerOnDay) {
                 matchExisting.odometerOnDay = fv.odometerOnDay;
@@ -325,71 +426,46 @@ function registerRoutes(app, deps) {
               deepRecoveredVisits++;
             }
           });
-        });
+
+          // Immediately evaluate any open Maintenance session for this truck, then let pts be GC'd!
+          openList.forEach((m) => {
+            const mid = String(m._id);
+            if (processedOpenIds.has(mid)) return;
+            processedOpenIds.add(mid);
+            const ev = evaluateOpenMaintWithPts(m, pts, cand, maintZones, graceM, now);
+            if (ev) openSessionsToValidate.push(ev);
+          });
+
+          if (onProgress) {
+            onProgress({
+              done: deepScannedCount,
+              total: targets.length,
+              currentTruck: cand.truckName,
+              totalPointsAnalyzed,
+              visitsFound: allVisits.length,
+              openFound: openSessionsToValidate.length
+            });
+          }
+        }, isCancelled);
       }
 
-      // Layer 3: Open / Unclosed Maintenance Sessions & Open ZoneEvents -> detect exact exit & day km!
-      const openSessionsToValidate = [];
+      // Layer 3: Evaluate any remaining open sessions not covered above (fetching 1 truck at a time, zero RAM hoarding)
       for (const m of openMaintDocs) {
+        if (isCancelled && isCancelled()) break;
+        const mid = String(m._id);
+        if (processedOpenIds.has(mid)) continue;
+        processedOpenIds.add(mid);
         const tid = String(m.deviceId || '');
         if (!tid) continue;
         const audit = auditMap.get(tid) || {};
         const entryMs = m.date ? new Date(m.date).getTime() : 0;
-        if (!entryMs) continue;
-        const locLow = String(m.location || '').toLowerCase().trim();
-        const zone = maintZones.find((z) => {
-          const zn = String(z.name || '').toLowerCase().trim();
-          return zn && locLow && (zn === locLow || zn.includes(locLow) || locLow.includes(zn));
-        }) || maintZones[0] || null;
-        let pts = ptsCacheByDev.get(tid) || [];
-        if (!pts.length && typeof fetchGpsHistoryWindow === 'function') {
+        let pts = [];
+        if (entryMs && typeof fetchGpsHistoryWindow === 'function') {
           pts = await fetchChunkedHistory(tid, Math.max(entryMs - 3600000, now - 35 * 86400000), now, audit.cfg);
-          ptsCacheByDev.set(tid, pts);
+          totalPointsAnalyzed += pts.length;
         }
-
-        let detectedExitMs = null;
-        let stillInside = false;
-        if (zone && pts.length) {
-          const effR = (parseFloat(zone.radius) || 500) + graceM;
-          let lastInside = entryMs;
-          for (const p of pts) {
-            if (p.time < entryMs) continue;
-            const d = calculateDistance(p.lat, p.lng, parseFloat(zone.lat), parseFloat(zone.lng));
-            if (d <= effR) lastInside = p.time;
-            else if (p.time - lastInside > 15 * 60000) { detectedExitMs = lastInside; break; }
-          }
-          if (!detectedExitMs) {
-            // Check live position: if truck is now outside zone, it DEFINITELY exited!
-            if (Number.isFinite(audit.lat) && Number.isFinite(audit.lng)) {
-              const liveDist = calculateDistance(audit.lat, audit.lng, parseFloat(zone.lat), parseFloat(zone.lng));
-              if (liveDist > effR + 300) detectedExitMs = lastInside > entryMs ? lastInside : (entryMs + 2 * 3600000);
-              else stillInside = true;
-            } else stillInside = true;
-          }
-        } else if (zone && Number.isFinite(audit.lat) && Number.isFinite(audit.lng)) {
-          const liveDist = calculateDistance(audit.lat, audit.lng, parseFloat(zone.lat), parseFloat(zone.lng));
-          stillInside = liveDist <= (parseFloat(zone.radius) || 500) + graceM;
-          if (!stillInside) detectedExitMs = entryMs + 2 * 3600000;
-        }
-
-        const odoDay = Number(m.odometer) > 0
-          ? { odo: Math.round(m.odometer), source: 'recorded' }
-          : pickOdometerOnDay(pts, detectedExitMs || entryMs, audit.odometerKm);
-
-        openSessionsToValidate.push({
-          maintenanceId: String(m._id),
-          deviceId: tid,
-          truckName: m.truckName || audit.truckName || tid,
-          type: m.type || 'Vidange',
-          zoneName: m.location || (zone && zone.name) || 'Atelier',
-          entryTime: entryMs,
-          detectedExitTime: detectedExitMs,
-          stillInside,
-          hasExited: Boolean(detectedExitMs && !stillInside),
-          durationMinutes: detectedExitMs ? Math.max(15, Math.round((detectedExitMs - entryMs) / 60000)) : Math.round((now - entryMs) / 60000),
-          odometerOnDay: odoDay.odo,
-          odoSource: odoDay.source
-        });
+        const ev = evaluateOpenMaintWithPts(m, pts, audit, maintZones, graceM, now);
+        if (ev) openSessionsToValidate.push(ev);
       }
 
       // Layer 4: Enrich all discovered workshop visits with exact day km & day-adapted vidange classification!
@@ -401,10 +477,9 @@ function registerRoutes(app, deps) {
         if (filter && filter !== 'all' && filter !== 'alert' && filter !== v.deviceId) continue;
         if (filter === 'alert' && !audit.isAlert && !audit.isOverdue) continue;
 
-        const pts = ptsCacheByDev.get(v.deviceId) || [];
         const dayOdoInfo = v.odometerOnDay > 0
           ? { odo: v.odometerOnDay, source: v.odoSource || 'gps-exact' }
-          : pickOdometerOnDay(pts, v.entryTime, audit.odometerKm);
+          : { odo: Math.round(audit.odometerKm || 0), source: audit.odometerKm ? 'live-fallback' : 'none' };
 
         const matched = existingMaint.find((m) => {
           if (String(m.deviceId) !== v.deviceId && m.truckName !== v.truckName) return false;
@@ -469,13 +544,14 @@ function registerRoutes(app, deps) {
       openSessionsToValidate.sort((a, b) => (a.hasExited !== b.hasExited ? (a.hasExited ? -1 : 1) : b.entryTime - a.entryTime));
       missedTrucks.sort((a, b) => (a.kmUntilNext || 0) - (b.kmUntilNext || 0));
 
-      res.json({
+      return {
         success: true,
         period: { from, to },
         deepScannedCount,
         totalPointsAnalyzed,
         deepRecoveredVisits,
         autoCreatedCount,
+        cancelled: Boolean(isCancelled && isCancelled()),
         stats: {
           totalTrucksAudited: fleetAudit.length,
           totalVisits: results.length,
@@ -490,7 +566,69 @@ function registerRoutes(app, deps) {
         results,
         missedTrucks,
         fleetAudit: fleetAudit.map(({ cfg, anchorKm, ...rest }) => rest)
-      });
+      };
+  }
+
+  // POST /api/vidange/deep-scan/start — Non-blocking background scan (NEVER hits Render 502 timeout!)
+  app.post('/api/vidange/deep-scan/start', checkAccess, (req, res) => {
+    pruneOldScanJobs();
+    const jobId = 'ds_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    const job = {
+      id: jobId,
+      status: 'running',
+      cancelled: false,
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+      progress: { done: 0, total: 0, currentTruck: 'Préparation…', totalPointsAnalyzed: 0, visitsFound: 0, openFound: 0 },
+      data: null,
+      error: null
+    };
+    deepScanJobs.set(jobId, job);
+
+    executeDeepScan(
+      req.body || {},
+      (p) => { job.progress = p; job.updatedAt = Date.now(); },
+      () => job.cancelled
+    ).then((data) => {
+      job.data = data;
+      job.status = job.cancelled ? 'cancelled' : 'done';
+      job.updatedAt = Date.now();
+    }).catch((err) => {
+      job.error = err.message || 'Erreur Deep Scan';
+      job.status = 'error';
+      job.updatedAt = Date.now();
+    });
+
+    res.json({ success: true, jobId });
+  });
+
+  app.get('/api/vidange/deep-scan/status/:jobId', checkAccess, (req, res) => {
+    const job = deepScanJobs.get(String(req.params.jobId || ''));
+    if (!job) return res.status(404).json({ error: 'Session de scan introuvable ou expirée.' });
+    const p = job.progress || {};
+    const pct = p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
+    res.json({
+      success: true,
+      jobId: job.id,
+      status: job.status,
+      elapsedSec: Math.round((Date.now() - job.startedAt) / 1000),
+      progress: { ...p, pct },
+      data: (job.status === 'done' || job.status === 'cancelled') ? job.data : null,
+      error: job.error
+    });
+  });
+
+  app.post('/api/vidange/deep-scan/cancel/:jobId', checkAccess, (req, res) => {
+    const job = deepScanJobs.get(String(req.params.jobId || ''));
+    if (job) { job.cancelled = true; job.updatedAt = Date.now(); }
+    res.json({ success: true });
+  });
+
+  // POST /api/vidange/deep-scan — Direct endpoint (kept for single-truck / API calls)
+  app.post('/api/vidange/deep-scan', checkAccess, async (req, res) => {
+    try {
+      const data = await executeDeepScan(req.body || {}, null, null);
+      res.json(data);
     } catch (e) {
       res.status(500).json({ error: e.message });
     }

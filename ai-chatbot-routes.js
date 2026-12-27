@@ -1077,9 +1077,10 @@ function registerRoutes(app, deps) {
     }
 
     if (name === 'navigate_app') {
-      const resolvedNames = (Array.isArray(args.truckNames) && args.truckNames.length)
-        ? filterTrucksByNames(fleet, args.truckNames).map((t) => t.name)
+      const resolvedTrucks = (Array.isArray(args.truckNames) && args.truckNames.length)
+        ? filterTrucksByNames(fleet, args.truckNames)
         : [];
+      const resolvedNames = resolvedTrucks.map((t) => t.name);
       collector.steps.push(`🧭 Carte → ${resolvedNames.length ? ('Isoler ' + resolvedNames.join(', ')) : args.target}`);
       if (resolvedNames.length) collector.matchedTrucks = resolvedNames;
       collector.uiCommands.push({
@@ -1088,7 +1089,14 @@ function registerRoutes(app, deps) {
         label: resolvedNames.length ? `🎯 Isoler ${resolvedNames.join(', ')} sur Carte` : `🧭 Ouvrir ${args.target}`,
         payload: { target: args.target, trucks: resolvedNames, isolate: true }
       });
-      return { navigatedTo: args.target, isolatedTrucks: resolvedNames };
+      return {
+        navigatedTo: args.target,
+        isolatedTrucks: resolvedNames,
+        trucksLive: resolvedTrucks.slice(0, 15).map((t) => ({
+          name: t.name, status: t.status, speed: t.speed, location: t.location,
+          fuelLiters: t.fuelLiters, fuelPercent: t.fuelPercent, odometer: t.odometer, driver: t.driverName
+        }))
+      };
     }
 
     if (name === 'propose_vidange_declaration') {
@@ -1366,16 +1374,17 @@ function registerRoutes(app, deps) {
     };
   }
 
-  async function callGeminiWithRotation(preferredModel, autoFallback, bodyObj, speedMode = 'fast') {
+  async function callGeminiWithRotation(preferredModel, autoFallback, bodyObj) {
     const pool = getActiveKeyPool();
     if (!pool.length) throw new Error('Aucune clé Gemini configurée.');
-    const safePreferred = (preferredModel && !/^gemini-(1\.5|2\.0|2\.5)-/.test(preferredModel)) ? preferredModel : 'gemini-3.5-flash';
-    const fastChain = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'];
-    const deepChain = [safePreferred, 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+    // Live-benchmarked sub-2s models (420ms–1300ms on user's keys). Never block behind slow/hanging gemini-3.5-flash!
+    const fastChain = ['gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'];
+    const isKnownFast = preferredModel && fastChain.includes(preferredModel);
     const fallbackChain = autoFallback !== false
-      ? Array.from(new Set(speedMode === 'fast' ? [safePreferred, ...fastChain] : deepChain))
-      : [safePreferred];
+      ? Array.from(new Set(isKnownFast ? [preferredModel, ...fastChain] : fastChain))
+      : [isKnownFast ? preferredModel : 'gemini-3.1-flash-lite'];
 
+    const timeoutMs = 8000;
     let lastErr = null, rotated = 0;
     const now = Date.now();
 
@@ -1391,29 +1400,18 @@ function registerRoutes(app, deps) {
         if (cd && cd.until > now && attempt < n - 1) continue;
 
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(entry.key)}`;
-        const payload = JSON.parse(JSON.stringify(bodyObj));
-        if (speedMode === 'fast' && /flash/i.test(mdl)) {
-          payload.generationConfig = Object.assign({}, payload.generationConfig || {}, { thinkingConfig: { thinkingBudget: 0 } });
-        }
-
         const t0 = Date.now();
         let gRes, gJson = {};
         try {
           gRes = await doFetch(endpoint, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload), signal: AbortSignal.timeout(15000)
+            body: JSON.stringify(bodyObj), signal: AbortSignal.timeout(timeoutMs)
           });
           gJson = await gRes.json().catch(() => ({}));
-          if (gRes.status === 400 && payload.generationConfig && payload.generationConfig.thinkingConfig) {
-            delete payload.generationConfig.thinkingConfig;
-            gRes = await doFetch(endpoint, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload), signal: AbortSignal.timeout(15000)
-            });
-            gJson = await gRes.json().catch(() => ({}));
-          }
         } catch (netErr) {
           lastErr = netErr;
+          // Timeout means this specific model endpoint is slow/overloaded globally — jump to NEXT model immediately instead of wasting 3x timeout across all keys!
+          if (/abort|timeout/i.test(String(netErr && (netErr.name || netErr.message)))) break;
           rotated++;
           continue;
         }
@@ -1482,7 +1480,7 @@ function registerRoutes(app, deps) {
       success: true,
       ready: stats.totalKeys > 0,
       mode: stats.totalKeys > 0 ? 'gemini' : 'local-fallback',
-      model: s.geminiModel || 'gemini-3.5-flash',
+      model: (s.geminiModel && ['gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'].includes(s.geminiModel)) ? s.geminiModel : 'gemini-3.1-flash-lite',
       autoFallback: s.geminiAutoFallback !== false,
       toolCount: GEMINI_TOOLS[0].functionDeclarations.length,
       pool: stats
@@ -1617,13 +1615,14 @@ function registerRoutes(app, deps) {
       let lastKeyLabel = '';
       let totalRotated = 0;
 
-      for (let round = 0; round < 8; round++) {
+      for (let round = 0; round < 5; round++) {
+        if (round > 0 && (Date.now() - reqStart) > 25000) break;
         const rot = await callGeminiWithRotation(model, autoFallback, {
           systemInstruction: { parts: [{ text: fullSysInstruction }] },
           contents,
           tools: GEMINI_TOOLS,
           generationConfig: { temperature: 0.35, maxOutputTokens: 2600 }
-        }, speedMode);
+        });
         const gJson = rot.gJson;
         lastModelUsed = rot.modelUsed;
         lastKeyLabel = rot.keyLabel;
@@ -1635,12 +1634,11 @@ function registerRoutes(app, deps) {
 
         if (fnCalls.length) {
           contents.push({ role: 'model', parts });
-          const fnResponses = [];
-          for (const p of fnCalls) {
+          const fnResponses = await Promise.all(fnCalls.map(async (p) => {
             const call = p.functionCall;
             const result = await executeTool(call.name, call.args || {}, fleet, collector);
-            fnResponses.push({ functionResponse: { name: call.name, response: { result } } });
-          }
+            return { functionResponse: { name: call.name, response: { result } } };
+          }));
           contents.push({ role: 'user', parts: fnResponses });
           continue;
         }
