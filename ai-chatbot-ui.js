@@ -16,6 +16,7 @@
   var SPEED_KEY = 'douroub_ai_speed';
   var LANG_KEY = 'douroub_ai_lang';
   var FAVS_KEY = 'douroub_ai_favs_v1';
+  var SOUND_KEY = 'douroub_ai_sound';
 
   var THEMES = [
     { id: 'auto', label: '🔄 Auto (App)', swatch: 'linear-gradient(135deg,#0f172a 50%,#f8fafc 50%)' },
@@ -86,10 +87,18 @@
     themeMenuOpen: false,
     quotaOpen: false,
     favsOpen: false,
+    historyOpen: false,
+    historySearch: '',
+    editingMsgIdx: null,
     autoExec: true,
     voiceReply: false,
+    replySound: localStorage.getItem(SOUND_KEY) !== '0',
+    unreadCount: 0,
     listening: false,
     loading: false,
+    _elapsedSec: 0,
+    _elapsedTimer: null,
+    _skipDraftRestore: false,
     persona: 'expert',
     pendingFiles: [],    // [{ name, mimeType, dataBase64, isImage, previewUrl }]
     replyTo: null,       // { idx, role, text }
@@ -128,7 +137,7 @@
   function applyThemeAttrs() {
     var eff = resolveEffectiveTheme();
     var deg = isQuotaDegraded();
-    ['faiDrawer', 'faiDockPill', 'faiPulse'].forEach(function (id) {
+    ['faiDrawer', 'faiDockPill', 'faiPulse', 'faiReplyToast'].forEach(function (id) {
       var el = $(id);
       if (!el) return;
       el.setAttribute('data-ai-theme', eff);
@@ -142,7 +151,8 @@
   function welcomeMsg() {
     return {
       role: 'model',
-      text: 'Salut ! 👋 Je suis **Douroub AI** (26 outils · Mode ⚡ Rapide · Vocal · Vision · 6 Thèmes).\n\nAstuces rapides :\n- Tapez **`@`** pour choisir un camion en direct (ex: `@T001`) ou **`/`** pour les commandes.\n- ☀️ *« Briefing du matin »* · 🎯 *« Meilleur camion pour Biskra »* · ⚖️ *« Compare T001 et T002 »*\n- 📁 *« Tout l\'historique vidanges + consommation gasoil de T001 + Excel »*\n- 📷 *Joignez un reçu Naftal ou compteur km !*',
+      isWelcome: true,
+      text: 'Salut ! 👋 Je suis **Douroub AI** (31 outils · Mode Smart · Vocal · Fichiers/Vision · Images IA · Recherche Web · 6 Thèmes).\n\nAstuces rapides :\n- Tapez **`@`** pour choisir un camion en direct (ex: `@T001`) ou **`/`** pour les commandes.\n- ☀️ *« Briefing du matin »* · 🏭 *« Combien de camions sur notre site principal ? »*\n- 📁 *« Tout l\'historique vidanges + consommation gasoil de T001 + Excel »*\n- 📎 *Déposez PDF, Excel, Word, CSV ou photo !*',
       downloads: [], actions: [], uiCommands: [], steps: [], followUps: [], ts: Date.now()
     };
   }
@@ -165,7 +175,7 @@
     var id = 's_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     var sess = { id: id, title: title || 'Discussion', messages: [welcomeMsg()], updatedAt: Date.now() };
     S.sessions.unshift(sess);
-    if (S.sessions.length > 12) S.sessions.length = 12;
+    if (S.sessions.length > 20) S.sessions.length = 20;
     S.activeSessionId = id;
     saveSessions();
     return sess;
@@ -175,12 +185,24 @@
     return S.sessions.find(function (s) { return s.id === S.activeSessionId; }) || S.sessions[0] || createSession('Copilote Flotte');
   }
 
+  function isWelcomeLike(m, idx) {
+    return !!(m && (m.isWelcome || (idx === 0 && m.role === 'model' && /^Salut\s*!.*Douroub AI/i.test(String(m.text || '')))));
+  }
+
   function loadSessions() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length) { S.sessions = parsed; S.activeSessionId = parsed[0].id; return; }
+        if (Array.isArray(parsed) && parsed.length) {
+          S.sessions = parsed.map(function (s) {
+            var msgs = Array.isArray(s.messages) && s.messages.length ? s.messages : [welcomeMsg()];
+            msgs.forEach(function (m, idx) { if (isWelcomeLike(m, idx)) m.isWelcome = true; });
+            return { id: s.id || ('s_' + Date.now()), title: s.title || 'Discussion', updatedAt: s.updatedAt || Date.now(), messages: msgs };
+          });
+          S.activeSessionId = S.sessions[0].id;
+          return;
+        }
       }
     } catch (_) {}
     createSession('Copilote Flotte');
@@ -188,10 +210,10 @@
 
   function saveSessions() {
     try {
-      var light = S.sessions.slice(0, 10).map(function (s) {
+      var light = S.sessions.slice(0, 20).map(function (s) {
         return {
           id: s.id, title: s.title, updatedAt: s.updatedAt,
-          messages: s.messages.slice(-22).map(function (m) {
+          messages: (s.messages || []).slice(-40).map(function (m) {
             return Object.assign({}, m, {
               imgPreview: undefined,
               uiCommands: (m.uiCommands || []).map(function (c) {
@@ -349,18 +371,18 @@
     st.id = 'faiCss';
     st.textContent = [
       /* Default / Midnight Theme */
-      '#faiDrawer,#faiDockPill,#faiPulse{--fai-bg:#0b1120;--fai-surf:#0f172a;--fai-surf2:#111827;--fai-msg:#151f33;--fai-txt:#f8fafc;--fai-txt2:#cbd5e1;--fai-muted:#94a3b8;--fai-brd:rgba(139,92,246,.42);--fai-brd2:rgba(255,255,255,.1);--fai-head:linear-gradient(135deg,#1e1b4b,#312e81 55%,#4c1d95);--fai-accent:linear-gradient(135deg,#6366f1,#a855f7);--fai-accent-solid:#a855f7;--fai-user-bg:linear-gradient(135deg,#0284c7,#4f46e5);--fai-h:#38bdf8;--fai-tbl-th:#1e293b;--fai-tbl-th-txt:#93c5fd;--fai-inp-bg:#0b1120;--fai-chip-bg:rgba(255,255,255,.05);--fai-pill-bg:rgba(15,23,42,.92);--fai-head-sub:#c4b5fd;--fai-pop-bg:#151f33}',
+      '#faiDrawer,#faiDockPill,#faiPulse,#faiReplyToast{--fai-bg:#0b1120;--fai-surf:#0f172a;--fai-surf2:#111827;--fai-msg:#151f33;--fai-ai-bg:linear-gradient(145deg,#192341 0%,#1f1d45 100%);--fai-ai-brd:#8b5cf6;--fai-ai-tag:#c4b5fd;--fai-txt:#f8fafc;--fai-txt2:#cbd5e1;--fai-muted:#94a3b8;--fai-brd:rgba(139,92,246,.42);--fai-brd2:rgba(255,255,255,.1);--fai-head:linear-gradient(135deg,#1e1b4b,#312e81 55%,#4c1d95);--fai-accent:linear-gradient(135deg,#6366f1,#a855f7);--fai-accent-solid:#a855f7;--fai-user-bg:linear-gradient(135deg,#0284c7,#4f46e5);--fai-h:#38bdf8;--fai-tbl-th:#1e293b;--fai-tbl-th-txt:#93c5fd;--fai-inp-bg:#0b1120;--fai-chip-bg:rgba(255,255,255,.06);--fai-pill-bg:rgba(15,23,42,.92);--fai-head-sub:#c4b5fd;--fai-pop-bg:#151f33}',
       /* Daylight Clean */
-      '#faiDrawer[data-ai-theme="daylight"],#faiDockPill[data-ai-theme="daylight"],#faiPulse[data-ai-theme="daylight"]{--fai-bg:#f8fafc;--fai-surf:#ffffff;--fai-surf2:#f1f5f9;--fai-msg:#ffffff;--fai-txt:#0f172a;--fai-txt2:#334155;--fai-muted:#64748b;--fai-brd:rgba(59,130,246,.35);--fai-brd2:rgba(15,23,42,.12);--fai-head:linear-gradient(135deg,#1d4ed8,#2563eb 55%,#4f46e5);--fai-accent:linear-gradient(135deg,#2563eb,#4f46e5);--fai-accent-solid:#2563eb;--fai-user-bg:linear-gradient(135deg,#2563eb,#4f46e5);--fai-h:#1d4ed8;--fai-tbl-th:#e2e8f0;--fai-tbl-th-txt:#1e3a8a;--fai-inp-bg:#ffffff;--fai-chip-bg:#e2e8f0;--fai-pill-bg:rgba(255,255,255,.95);--fai-head-sub:#dbeafe;--fai-pop-bg:#ffffff}',
+      '#faiDrawer[data-ai-theme="daylight"],#faiDockPill[data-ai-theme="daylight"],#faiPulse[data-ai-theme="daylight"],#faiReplyToast[data-ai-theme="daylight"]{--fai-bg:#f8fafc;--fai-surf:#ffffff;--fai-surf2:#f1f5f9;--fai-msg:#eef4ff;--fai-ai-bg:linear-gradient(145deg,#eef2ff 0%,#e0f2fe 100%);--fai-ai-brd:#2563eb;--fai-ai-tag:#1d4ed8;--fai-txt:#0f172a;--fai-txt2:#334155;--fai-muted:#64748b;--fai-brd:rgba(59,130,246,.35);--fai-brd2:rgba(15,23,42,.12);--fai-head:linear-gradient(135deg,#1d4ed8,#2563eb 55%,#4f46e5);--fai-accent:linear-gradient(135deg,#2563eb,#4f46e5);--fai-accent-solid:#2563eb;--fai-user-bg:linear-gradient(135deg,#0f172a,#334155);--fai-h:#1d4ed8;--fai-tbl-th:#dbeafe;--fai-tbl-th-txt:#1e3a8a;--fai-inp-bg:#ffffff;--fai-chip-bg:rgba(15,23,42,.06);--fai-pill-bg:rgba(255,255,255,.96);--fai-head-sub:#dbeafe;--fai-pop-bg:#ffffff}',
       /* Emerald Fleet */
-      '#faiDrawer[data-ai-theme="emerald"],#faiDockPill[data-ai-theme="emerald"],#faiPulse[data-ai-theme="emerald"]{--fai-bg:#041512;--fai-surf:#06201b;--fai-surf2:#072a23;--fai-msg:#0a322a;--fai-txt:#ecfdf5;--fai-txt2:#a7f3d0;--fai-muted:#6ee7b7;--fai-brd:rgba(16,185,129,.45);--fai-brd2:rgba(167,243,208,.12);--fai-head:linear-gradient(135deg,#064e3b,#047857 55%,#0d9488);--fai-accent:linear-gradient(135deg,#059669,#14b8a6);--fai-accent-solid:#10b981;--fai-user-bg:linear-gradient(135deg,#059669,#0d9488);--fai-h:#34d399;--fai-tbl-th:#064e3b;--fai-tbl-th-txt:#a7f3d0;--fai-inp-bg:#041512;--fai-chip-bg:rgba(16,185,129,.1);--fai-pill-bg:rgba(6,32,27,.94);--fai-head-sub:#a7f3d0;--fai-pop-bg:#0a322a}',
+      '#faiDrawer[data-ai-theme="emerald"],#faiDockPill[data-ai-theme="emerald"],#faiPulse[data-ai-theme="emerald"],#faiReplyToast[data-ai-theme="emerald"]{--fai-bg:#041512;--fai-surf:#06201b;--fai-surf2:#072a23;--fai-msg:#0a322a;--fai-ai-bg:linear-gradient(145deg,#073b31 0%,#0b4a42 100%);--fai-ai-brd:#10b981;--fai-ai-tag:#6ee7b7;--fai-txt:#ecfdf5;--fai-txt2:#a7f3d0;--fai-muted:#6ee7b7;--fai-brd:rgba(16,185,129,.45);--fai-brd2:rgba(167,243,208,.12);--fai-head:linear-gradient(135deg,#064e3b,#047857 55%,#0d9488);--fai-accent:linear-gradient(135deg,#059669,#14b8a6);--fai-accent-solid:#10b981;--fai-user-bg:linear-gradient(135deg,#0f766e,#0d9488);--fai-h:#34d399;--fai-tbl-th:#064e3b;--fai-tbl-th-txt:#a7f3d0;--fai-inp-bg:#041512;--fai-chip-bg:rgba(16,185,129,.12);--fai-pill-bg:rgba(6,32,27,.94);--fai-head-sub:#a7f3d0;--fai-pop-bg:#0a322a}',
       /* Sunset Amber */
-      '#faiDrawer[data-ai-theme="sunset"],#faiDockPill[data-ai-theme="sunset"],#faiPulse[data-ai-theme="sunset"]{--fai-bg:#140e0a;--fai-surf:#1c1410;--fai-surf2:#241913;--fai-msg:#2a1d16;--fai-txt:#fffbeb;--fai-txt2:#fde68a;--fai-muted:#d6b48a;--fai-brd:rgba(245,158,11,.45);--fai-brd2:rgba(253,230,138,.12);--fai-head:linear-gradient(135deg,#7c2d12,#b45309 55%,#d97706);--fai-accent:linear-gradient(135deg,#ea580c,#f59e0b);--fai-accent-solid:#f59e0b;--fai-user-bg:linear-gradient(135deg,#c2410c,#d97706);--fai-h:#fbbf24;--fai-tbl-th:#431407;--fai-tbl-th-txt:#fde68a;--fai-inp-bg:#140e0a;--fai-chip-bg:rgba(245,158,11,.1);--fai-pill-bg:rgba(28,20,16,.95);--fai-head-sub:#fef3c7;--fai-pop-bg:#2a1d16}',
+      '#faiDrawer[data-ai-theme="sunset"],#faiDockPill[data-ai-theme="sunset"],#faiPulse[data-ai-theme="sunset"],#faiReplyToast[data-ai-theme="sunset"]{--fai-bg:#140e0a;--fai-surf:#1c1410;--fai-surf2:#241913;--fai-msg:#2a1d16;--fai-ai-bg:linear-gradient(145deg,#3a2010 0%,#2f1d14 100%);--fai-ai-brd:#f59e0b;--fai-ai-tag:#fcd34d;--fai-txt:#fffbeb;--fai-txt2:#fde68a;--fai-muted:#d6b48a;--fai-brd:rgba(245,158,11,.45);--fai-brd2:rgba(253,230,138,.12);--fai-head:linear-gradient(135deg,#7c2d12,#b45309 55%,#d97706);--fai-accent:linear-gradient(135deg,#ea580c,#f59e0b);--fai-accent-solid:#f59e0b;--fai-user-bg:linear-gradient(135deg,#9a3412,#c2410c);--fai-h:#fbbf24;--fai-tbl-th:#431407;--fai-tbl-th-txt:#fde68a;--fai-inp-bg:#140e0a;--fai-chip-bg:rgba(245,158,11,.12);--fai-pill-bg:rgba(28,20,16,.95);--fai-head-sub:#fef3c7;--fai-pop-bg:#2a1d16}',
       /* Ocean Pro */
-      '#faiDrawer[data-ai-theme="ocean"],#faiDockPill[data-ai-theme="ocean"],#faiPulse[data-ai-theme="ocean"]{--fai-bg:#06131f;--fai-surf:#0a1d2e;--fai-surf2:#0d253b;--fai-msg:#112e47;--fai-txt:#f0f9ff;--fai-txt2:#bae6fd;--fai-muted:#7dd3fc;--fai-brd:rgba(6,182,212,.45);--fai-brd2:rgba(186,230,253,.12);--fai-head:linear-gradient(135deg,#0c4a6e,#0369a1 55%,#0891b2);--fai-accent:linear-gradient(135deg,#0284c7,#06b6d4);--fai-accent-solid:#06b6d4;--fai-user-bg:linear-gradient(135deg,#0284c7,#0891b2);--fai-h:#38bdf8;--fai-tbl-th:#0c4a6e;--fai-tbl-th-txt:#bae6fd;--fai-inp-bg:#06131f;--fai-chip-bg:rgba(6,182,212,.1);--fai-pill-bg:rgba(10,29,46,.95);--fai-head-sub:#bae6fd;--fai-pop-bg:#112e47}',
+      '#faiDrawer[data-ai-theme="ocean"],#faiDockPill[data-ai-theme="ocean"],#faiPulse[data-ai-theme="ocean"],#faiReplyToast[data-ai-theme="ocean"]{--fai-bg:#06131f;--fai-surf:#0a1d2e;--fai-surf2:#0d253b;--fai-msg:#112e47;--fai-ai-bg:linear-gradient(145deg,#0d3659 0%,#0f2942 100%);--fai-ai-brd:#06b6d4;--fai-ai-tag:#67e8f9;--fai-txt:#f0f9ff;--fai-txt2:#bae6fd;--fai-muted:#7dd3fc;--fai-brd:rgba(6,182,212,.45);--fai-brd2:rgba(186,230,253,.12);--fai-head:linear-gradient(135deg,#0c4a6e,#0369a1 55%,#0891b2);--fai-accent:linear-gradient(135deg,#0284c7,#06b6d4);--fai-accent-solid:#06b6d4;--fai-user-bg:linear-gradient(135deg,#0369a1,#0284c7);--fai-h:#38bdf8;--fai-tbl-th:#0c4a6e;--fai-tbl-th-txt:#bae6fd;--fai-inp-bg:#06131f;--fai-chip-bg:rgba(6,182,212,.12);--fai-pill-bg:rgba(10,29,46,.95);--fai-head-sub:#bae6fd;--fai-pop-bg:#112e47}',
 
       /* Quota Degraded (Basic Model Fallback) Distinct Warning Color Override */
-      '#faiDrawer[data-ai-degraded="1"],#faiDockPill[data-ai-degraded="1"],#faiPulse[data-ai-degraded="1"]{--fai-head:linear-gradient(135deg,#9a3412,#c2410c 55%,#d97706)!important;--fai-brd:rgba(245,158,11,.85)!important;--fai-accent:linear-gradient(135deg,#d97706,#ea580c)!important;--fai-accent-solid:#f59e0b!important;--fai-head-sub:#fef3c7!important}',
+      '#faiDrawer[data-ai-degraded="1"],#faiDockPill[data-ai-degraded="1"],#faiPulse[data-ai-degraded="1"],#faiReplyToast[data-ai-degraded="1"]{--fai-head:linear-gradient(135deg,#9a3412,#c2410c 55%,#d97706)!important;--fai-brd:rgba(245,158,11,.85)!important;--fai-ai-bg:linear-gradient(145deg,rgba(217,119,6,.22),rgba(180,83,9,.12))!important;--fai-ai-brd:#f59e0b!important;--fai-ai-tag:#fbbf24!important;--fai-accent:linear-gradient(135deg,#d97706,#ea580c)!important;--fai-accent-solid:#f59e0b!important;--fai-head-sub:#fef3c7!important}',
       '.fai-deg-banner{padding:8px 11px;background:linear-gradient(90deg,rgba(217,119,6,.22),rgba(234,88,12,.18));border-bottom:1px solid rgba(245,158,11,.55);color:var(--fai-txt);font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:8px}',
       '#faiDockPill{position:fixed;right:16px;bottom:14px;z-index:99800;display:flex;align-items:center;gap:4px;background:var(--fai-pill-bg);backdrop-filter:blur(10px);border:1px solid var(--fai-brd);border-radius:999px;padding:4px 6px 4px 12px;box-shadow:0 8px 26px rgba(0,0,0,.35)}',
       '#faiFabBtn{background:none;border:none;color:var(--fai-txt);font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;padding:4px 4px;font-family:inherit}',
@@ -385,9 +407,26 @@
       '.fai-favbar{display:flex;gap:5px;padding:6px 10px;flex-wrap:wrap;background:var(--fai-surf2);border-bottom:1px solid var(--fai-brd2)}',
       '.fai-favchip{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;border:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.12);color:var(--fai-txt);font-size:10px;font-weight:700}',
       '#faiMsgs{flex:1;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;background:var(--fai-bg)}',
-      '.fai-msg{max-width:94%;padding:10px 12px;border-radius:14px;font-size:12px;line-height:1.5;word-break:break-word}',
-      '.fai-msg.user{align-self:flex-end;background:var(--fai-user-bg);color:#fff;border-bottom-right-radius:4px}',
-      '.fai-msg.model{align-self:flex-start;background:var(--fai-msg);border:1px solid var(--fai-brd2);color:var(--fai-txt);border-bottom-left-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.08)}',
+      '.fai-msg{max-width:94%;padding:10px 12px;border-radius:14px;font-size:12px;line-height:1.5;word-break:break-word;animation:faiBubbleIn .22s ease-out}',
+      '.fai-msg.user{align-self:flex-end;background:var(--fai-user-bg);color:#fff;border-bottom-right-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.18)}',
+      '.fai-msg.model{align-self:flex-start;background:var(--fai-ai-bg);border:1px solid var(--fai-brd2);border-left:3.5px solid var(--fai-ai-brd);color:var(--fai-txt);border-bottom-left-radius:4px;box-shadow:0 4px 16px rgba(0,0,0,.14)}',
+      '.fai-msg.rtl.model{border-left:1px solid var(--fai-brd2);border-right:3.5px solid var(--fai-ai-brd)}',
+      '.fai-ai-tag{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10px;font-weight:800;color:var(--fai-ai-tag);margin-bottom:5px;letter-spacing:.2px}',
+      '.fai-u-tools{display:inline-flex;align-items:center;gap:5px;margin-left:7px;vertical-align:middle;opacity:.85}',
+      '.fai-msg.rtl .fai-u-tools{margin-left:0;margin-right:7px}',
+      '.fai-edit-bar{padding:6px 10px;background:rgba(245,158,11,.15);border-top:1px solid rgba(245,158,11,.45);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--fai-txt)}',
+      '.fai-hist-search{width:100%;padding:6px 9px;border-radius:8px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:11px;outline:none;margin-top:6px;box-sizing:border-box}',
+      '.fai-hist-search:focus{border-color:var(--fai-accent-solid)}',
+      '.fai-hist-list{max-height:190px;overflow-y:auto;margin-top:6px;display:flex;flex-direction:column;gap:4px}',
+      '.fai-hist-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:9px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);cursor:pointer}',
+      '.fai-hist-item.active{border-color:var(--fai-accent-solid);box-shadow:inset 3px 0 0 var(--fai-accent-solid)}',
+      '.fai-hist-item:hover{border-color:var(--fai-brd)}',
+      '@keyframes faiBubbleIn{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}',
+      '@keyframes faiPulseGlow{0%,100%{box-shadow:0 0 0 0 rgba(16,185,129,.78),0 8px 26px rgba(0,0,0,.35);transform:scale(1)}50%{box-shadow:0 0 0 9px rgba(16,185,129,0),0 10px 30px rgba(16,185,129,.45);transform:scale(1.06)}}',
+      '#headerAiBtn{position:relative}',
+      '.fai-blink{animation:faiPulseGlow 1.15s ease-in-out infinite!important;border-color:#10b981!important}',
+      '.fai-unread-badge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:10px;font-weight:900;display:inline-flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 8px rgba(239,68,68,.55);line-height:1}',
+      '#faiReplyToast{position:fixed;right:16px;bottom:64px;z-index:99825;width:300px;max-width:calc(100vw - 24px);background:var(--fai-pop-bg);color:var(--fai-txt);border:1.5px solid var(--fai-ai-brd);border-radius:14px;padding:10px 12px;box-shadow:0 14px 38px rgba(0,0,0,.42);cursor:pointer;display:none;animation:faiBubbleIn .25s ease-out}',
       '.fai-steps{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:7px;padding-bottom:6px;border-bottom:1px dashed var(--fai-brd2)}',
       '.fai-step{font-size:9.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.35);color:#10b981}',
       '.fai-h2,.fai-h3{font-weight:900;color:var(--fai-h);margin:4px 0 5px;font-size:13px}',
@@ -563,9 +602,138 @@
     '</div>';
   }
 
+  function formatRelTime(ts) {
+    if (!ts) return '';
+    var d = new Date(ts), now = new Date();
+    var hh = String(d.getHours()).padStart(2, '0'), mm = String(d.getMinutes()).padStart(2, '0');
+    if (d.toDateString() === now.toDateString()) return "Aujourd'hui " + hh + ':' + mm;
+    var y = new Date(now.getTime() - 86400000);
+    if (d.toDateString() === y.toDateString()) return 'Hier ' + hh + ':' + mm;
+    return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + hh + ':' + mm;
+  }
+
+  function playReplySound() {
+    if (!S.replySound) return;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!S._audioCtx) S._audioCtx = new AC();
+      var ctx = S._audioCtx;
+      if (ctx.state === 'suspended') ctx.resume().catch(function () {});
+      var now = ctx.currentTime;
+      [[587.33, 0, 0.14], [880, 0.12, 0.22]].forEach(function (n) {
+        var osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = 'sine'; osc.frequency.setValueAtTime(n[0], now + n[1]);
+        gain.gain.setValueAtTime(0.001, now + n[1]);
+        gain.gain.exponentialRampToValueAtTime(0.11, now + n[1] + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + n[1] + n[2]);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(now + n[1]); osc.stop(now + n[1] + n[2] + 0.02);
+      });
+    } catch (_) {}
+  }
+
+  function updateUnreadIndicators() {
+    var cnt = S.unreadCount || 0;
+    ['faiDockPill', 'headerAiBtn'].forEach(function (id) {
+      var el = $(id); if (!el) return;
+      el.classList.toggle('fai-blink', cnt > 0);
+      var b = el.querySelector('.fai-unread-badge');
+      if (cnt > 0) {
+        if (!b) { b = document.createElement('span'); b.className = 'fai-unread-badge'; el.appendChild(b); }
+        b.textContent = cnt > 9 ? '9+' : String(cnt);
+      } else if (b) { b.remove(); }
+    });
+  }
+
+  function dismissReplyToast() {
+    var t = $('faiReplyToast'); if (t) t.style.display = 'none';
+  }
+
+  function showReplyToast(previewText) {
+    ensureDom();
+    var t = $('faiReplyToast');
+    if (!t) { t = document.createElement('div'); t.id = 'faiReplyToast'; document.body.appendChild(t); }
+    t.style.bottom = S.fabHidden ? '18px' : '64px';
+    var clean = String(previewText || '').replace(/[#*`|>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 125);
+    t.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">' +
+        '<b style="font-size:11.5px;color:var(--fai-ai-tag)">🤖 Douroub AI a répondu !</b>' +
+        '<button type="button" onclick="event.stopPropagation();FleetAIChat.dismissReplyToast()" style="background:none;border:none;color:var(--fai-muted);cursor:pointer;font-size:12px">✕</button>' +
+      '</div>' +
+      '<div dir="auto" style="font-size:11px;color:var(--fai-txt);line-height:1.4">' + esc(clean) + (clean.length >= 125 ? '…' : '') + '</div>' +
+      '<div style="margin-top:5px;font-size:10px;font-weight:800;color:var(--fai-h)">Cliquer pour ouvrir la réponse →</div>';
+    t.onclick = function () { if (window.FleetAIChat && FleetAIChat.openFromToast) FleetAIChat.openFromToast(); };
+    t.style.display = 'block';
+    applyThemeAttrs();
+  }
+
+  function clearUnread() {
+    S.unreadCount = 0; updateUnreadIndicators(); dismissReplyToast();
+  }
+
+  function buildStatusText() {
+    var pool = (S.status && S.status.pool) || {};
+    var degraded = isQuotaDegraded();
+    var remStr = pool.remainingEst != null ? (' · ' + pool.remainingEst.toLocaleString('fr-FR') + ' rest.') : '';
+    var latStr = pool.lastLatencyMs ? (' · ⚡' + (pool.lastLatencyMs / 1000).toFixed(1) + 's') : '';
+    var smartN = pool.smartHealthyKeys != null ? pool.smartHealthyKeys : (pool.healthyKeys || 0);
+    if (!S.status.ready) return '🟡 Mode Local';
+    return degraded ? ('⚠️ Mode Basique (Quota Smart épuisé)' + latStr) : ('🧠 Smart · 🔑 ' + smartN + '/' + (pool.totalKeys || 0) + remStr + latStr);
+  }
+
+  function updateStatusUi() {
+    applyThemeAttrs();
+    var st = $('faiStatusTxt');
+    if (st) st.textContent = buildStatusText();
+    var qm = $('faiQuotaMount');
+    if (qm && S.quotaOpen) qm.innerHTML = renderQuotaPopover((S.status && S.status.pool) || {});
+  }
+
+  function renderHistoryListHtml() {
+    var q = String(S.historySearch || '').trim().toLowerCase();
+    var items = S.sessions.filter(function (s) {
+      if (!q) return true;
+      if (String(s.title || '').toLowerCase().indexOf(q) >= 0) return true;
+      return (s.messages || []).some(function (m) { return !m.isWelcome && String(m.text || '').toLowerCase().indexOf(q) >= 0; });
+    });
+    if (!items.length) return '<div style="padding:10px;text-align:center;color:var(--fai-muted);font-size:11px">Aucune conversation trouvée.</div>';
+    return items.map(function (s) {
+      var active = s.id === S.activeSessionId;
+      var cnt = (s.messages || []).filter(function (m) { return !m.isWelcome; }).length;
+      return '<div class="fai-hist-item' + (active ? ' active' : '') + '" onclick="FleetAIChat.switchSession(\'' + esc(s.id) + '\')">' +
+        '<div style="min-width:0;flex:1">' +
+          '<div style="font-weight:800;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (active ? '🟢 ' : '💬 ') + esc(s.title || 'Discussion') + '</div>' +
+          '<div style="font-size:9.5px;color:var(--fai-muted)">' + cnt + ' msg · ' + esc(formatRelTime(s.updatedAt)) + '</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:3px;flex-shrink:0">' +
+          '<button type="button" class="fai-mtbtn" title="Renommer" onclick="event.stopPropagation();FleetAIChat.renameSession(\'' + esc(s.id) + '\')"><i class="fa-solid fa-pen"></i></button>' +
+          '<button type="button" class="fai-mtbtn" style="color:#ef4444" title="Supprimer cette discussion" onclick="event.stopPropagation();FleetAIChat.deleteSession(\'' + esc(s.id) + '\')"><i class="fa-solid fa-trash"></i></button>' +
+        '</div></div>';
+    }).join('');
+  }
+
+  function renderHistoryPopover() {
+    return '<div class="fai-popover">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-weight:800">' +
+        '<span>🕘 Historique (' + S.sessions.length + ')</span>' +
+        '<div style="display:flex;gap:4px">' +
+          '<button type="button" class="fai-mtbtn" onclick="FleetAIChat.newSession()"><i class="fa-solid fa-plus"></i> Nouveau</button>' +
+          '<button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.clearAllSessions()"><i class="fa-solid fa-broom"></i> Tout effacer</button>' +
+        '</div>' +
+      '</div>' +
+      '<input id="faiHistSearch" class="fai-hist-search" type="text" value="' + esc(S.historySearch) + '" placeholder="Rechercher dans l\'historique (titre ou message)…" oninput="FleetAIChat.setHistorySearch(this.value)">' +
+      '<div id="faiHistList" class="fai-hist-list">' + renderHistoryListHtml() + '</div>' +
+    '</div>';
+  }
+
   function renderAll() {
     ensureDom();
     applyThemeAttrs();
+    var prevInp = $('faiInput');
+    var savedDraft = (!S._skipDraftRestore && prevInp) ? prevInp.value : '';
+    var savedFocus = (!S._skipDraftRestore && prevInp && document.activeElement === prevInp);
+    S._skipDraftRestore = false;
     var pill = $('faiDockPill');
     if (pill) pill.style.display = S.fabHidden ? 'none' : 'flex';
     var d = $('faiDrawer');
@@ -577,14 +745,7 @@
     var sess = currentSession();
     var pool = (S.status && S.status.pool) || {};
     var degraded = isQuotaDegraded();
-    var remStr = pool.remainingEst != null ? (' · ' + pool.remainingEst.toLocaleString('fr-FR') + ' rest.') : '';
-    var latStr = pool.lastLatencyMs ? (' · ⚡' + (pool.lastLatencyMs / 1000).toFixed(1) + 's') : '';
-    var smartN = pool.smartHealthyKeys != null ? pool.smartHealthyKeys : (pool.healthyKeys || 0);
-    var statusTxt = !S.status.ready
-      ? '🟡 Mode Local'
-      : (degraded
-        ? ('⚠️ Mode Basique (Quota Smart épuisé)' + latStr)
-        : ('🧠 Smart · 🔑 ' + smartN + '/' + (pool.totalKeys || 0) + remStr + latStr));
+    var statusTxt = buildStatusText();
 
     var degradedBanner = degraded
       ? '<div class="fai-deg-banner">' +
@@ -598,7 +759,7 @@
         '<div style="display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer" title="Voir quotas &amp; limites API" onclick="FleetAIChat.toggleQuota()">' +
           '<span style="width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.16);display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0"><i class="fa-solid fa-robot"></i></span>' +
           '<div style="min-width:0"><div style="font-size:13px;font-weight:900;white-space:nowrap">Douroub AI</div>' +
-          '<div style="font-size:10px;color:var(--fai-head-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + statusTxt + '</div></div>' +
+          '<div id="faiStatusTxt" style="font-size:10px;color:var(--fai-head-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + statusTxt + '</div></div>' +
         '</div>' +
         '<div style="display:flex;gap:4px">' +
           '<button class="fai-hbtn' + (S.quotaOpen ? ' on' : '') + '" title="Quotas &amp; Limites API" onclick="FleetAIChat.toggleQuota()"><i class="fa-solid fa-gauge-high"></i></button>' +
@@ -610,13 +771,18 @@
         '</div>' +
       '</div>' +
       degradedBanner +
-      (S.quotaOpen ? renderQuotaPopover(pool) : '') +
+      '<div id="faiQuotaMount">' + (S.quotaOpen ? renderQuotaPopover(pool) : '') + '</div>' +
       (S.themeMenuOpen ? renderThemePopover() : '') +
+      (S.historyOpen ? renderHistoryPopover() : '') +
       '<div class="fai-subbar">' +
+        '<button type="button" class="fai-pbtn' + (S.historyOpen ? ' on' : '') + '" onclick="FleetAIChat.toggleHistory()" title="Historique complet &amp; gestion des discussions">🕘</button>' +
         '<select onchange="FleetAIChat.switchSession(this.value)" style="flex:1;min-width:0;padding:4px 7px;border-radius:7px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:10.5px;outline:none">' +
           S.sessions.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sess.id ? ' selected' : '') + '>💬 ' + esc(s.title) + '</option>'; }).join('') +
         '</select>' +
         '<button type="button" class="fai-pbtn" onclick="FleetAIChat.newSession()" title="Nouveau chat">+</button>' +
+        '<button type="button" class="fai-pbtn" onclick="FleetAIChat.renameSession(\'' + esc(sess.id) + '\')" title="Renommer cette discussion">✏️</button>' +
+        '<button type="button" class="fai-pbtn" style="color:#ef4444" onclick="FleetAIChat.deleteSession(\'' + esc(sess.id) + '\')" title="Supprimer cette discussion">🗑️</button>' +
+        '<button type="button" class="fai-pbtn' + (S.replySound ? ' on' : '') + '" onclick="FleetAIChat.toggleReplySound()" title="Son de notification quand l\'IA répond">' + (S.replySound ? '🔔' : '🔕') + '</button>' +
         '<button type="button" class="fai-pbtn' + (S.favsOpen ? ' on' : '') + '" onclick="FleetAIChat.toggleFavs()" title="Prompts favoris épinglés">⭐' + S.favs.length + '</button>' +
         '<select onchange="FleetAIChat.setLanguage(this.value)" title="Langue des réponses" style="padding:3px 4px;border-radius:7px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:10px;outline:none">' +
           LANGS.map(function (l) { return '<option value="' + l.id + '"' + (S.language === l.id ? ' selected' : '') + '>' + l.label + '</option>'; }).join('') +
@@ -683,28 +849,36 @@
           if (m.role === 'user') {
             var isFav = S.favs.some(function (f) { return f.q === m.text; });
             return '<div class="fai-msg user' + rtlCls + '"' + dirAttr + '>' + quoteHtml + imgHtml + attChipsHtml + '<span>' + esc(m.text) + '</span>' +
-              '<button type="button" class="fai-u-star" title="Répondre à ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')">↩</button>' +
-              '<button type="button" class="fai-u-star" title="' + (isFav ? 'Déjà dans vos favoris' : 'Épingler dans les favoris') + '" onclick="FleetAIChat.pinMsg(' + idx + ')">' + (isFav ? '★' : '☆') + '</button></div>';
+              '<span class="fai-u-tools">' +
+                '<button type="button" class="fai-u-star" style="margin:0" title="Modifier et relancer" onclick="FleetAIChat.editMsg(' + idx + ')">✏️</button>' +
+                '<button type="button" class="fai-u-star" style="margin:0" title="Répondre à ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')">↩</button>' +
+                '<button type="button" class="fai-u-star" style="margin:0" title="' + (isFav ? 'Déjà dans vos favoris' : 'Épingler dans les favoris') + '" onclick="FleetAIChat.pinMsg(' + idx + ')">' + (isFav ? '★' : '☆') + '</button>' +
+                '<button type="button" class="fai-u-star" style="margin:0" title="Supprimer ce message" onclick="FleetAIChat.deleteMsg(' + idx + ')">×</button>' +
+              '</span></div>';
           }
 
           var hasTable = !!extractMarkdownTable(m.text);
+          var aiTagHtml = '<div class="fai-ai-tag"><span>🤖 Douroub AI' + (m.isWelcome ? ' · Bienvenue' : '') + '</span>' +
+            (m.ts ? '<span style="font-weight:600;opacity:.72">' + esc(formatRelTime(m.ts)) + '</span>' : '') + '</div>';
           var toolsBar = '<div class="fai-mtools">' +
             (m.tier === 'basic' ? '<span style="color:#f59e0b;font-weight:800">⚠️ Modèle basique</span>' : (m.modelUsed ? '<span style="color:#10b981;font-weight:700">🧠 Smart</span>' : '')) +
             (m.latencyMs ? '<span>⚡ ' + (m.latencyMs / 1000).toFixed(1) + 's</span>' : '') +
             (m.keyLabel ? '<span>🔑 ' + esc(m.keyLabel) + '</span>' : '') +
             '<button type="button" class="fai-mtbtn" title="Répondre / Suivi ciblé sur ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')"><i class="fa-solid fa-reply"></i> Répondre</button>' +
-            (isLast && idx > 0 ? '<button type="button" class="fai-mtbtn" title="Régénérer la réponse" onclick="FleetAIChat.regenerateLast()"><i class="fa-solid fa-arrows-rotate"></i></button>' : '') +
+            (isLast && idx > 0 && !m.isWelcome ? '<button type="button" class="fai-mtbtn" title="Régénérer la réponse" onclick="FleetAIChat.regenerateLast()"><i class="fa-solid fa-arrows-rotate"></i></button>' : '') +
             (hasTable ? '<button type="button" class="fai-mtbtn" title="Exporter le tableau en Excel (.xlsx)" onclick="FleetAIChat.exportTableExcel(' + idx + ')"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel</button>' : '') +
             '<button type="button" class="fai-mtbtn" title="Partager sur WhatsApp" onclick="FleetAIChat.shareWhatsApp(' + idx + ')"><i class="fa-brands fa-whatsapp" style="color:#22c55e"></i></button>' +
             '<button type="button" class="fai-mtbtn" title="Copier" onclick="FleetAIChat.copyMsg(' + idx + ')"><i class="fa-regular fa-copy"></i></button>' +
             '<button type="button" class="fai-mtbtn" title="Écouter" onclick="FleetAIChat.speakMsg(' + idx + ')"><i class="fa-solid fa-volume-high"></i></button>' +
+            (!m.isWelcome ? '<button type="button" class="fai-mtbtn" style="color:#ef4444" title="Supprimer cette réponse" onclick="FleetAIChat.deleteMsg(' + idx + ')"><i class="fa-regular fa-trash-can"></i></button>' : '') +
           '</div>';
-          return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + stepsHtml + imgHtml + renderMarkdown(m.text) + genImgsHtml + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
+          return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + aiTagHtml + stepsHtml + imgHtml + renderMarkdown(m.text) + genImgsHtml + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
         }).join('') +
-        (S.loading ? '<div class="fai-msg model" style="display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--fai-accent-solid)"><span><i class="fa-solid fa-sparkles fa-spin"></i> Réflexion &amp; exécution en cours…</span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div>' : '') +
+        (S.loading ? '<div class="fai-msg model" style="display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--fai-ai-tag)"><span><i class="fa-solid fa-sparkles fa-spin"></i> Réflexion &amp; exécution en cours… <b id="faiElapsed">' + (S._elapsedSec || 0) + 's</b></span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div>' : '') +
       '</div>' +
       '<div id="faiDropOv" class="fai-drop-ov" style="display:none"><i class="fa-solid fa-cloud-arrow-up" style="font-size:34px"></i><span>Déposez vos fichiers ici (Image, PDF, Excel, Word, CSV…)</span></div>' +
       '<div id="faiSlashMenu"></div>' +
+      (S.editingMsgIdx !== null ? '<div class="fai-edit-bar"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>✏️ Modification du message</b> — modifiez puis envoyez pour relancer</span><button type="button" onclick="FleetAIChat.cancelEdit()" style="background:none;border:none;color:#ef4444;cursor:pointer;font-weight:900">✕</button></div>' : '') +
       (S.replyTo ? '<div class="fai-reply-bar"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>↩️ En réponse à ' + (S.replyTo.role === 'model' ? 'Douroub AI' : 'vous') + ' :</b> ' + esc(S.replyTo.text.slice(0, 80)) + '</span><button type="button" onclick="FleetAIChat.clearReplyTo()" style="background:none;border:none;color:#ef4444;cursor:pointer;font-weight:900">✕</button></div>' : '') +
       (S.pendingFiles.length ? '<div class="fai-files-bar">' + S.pendingFiles.map(function (pf, fi) {
         return '<span class="fai-fchip-att">' + (pf.isImage ? '<img src="' + pf.previewUrl + '" style="width:20px;height:20px;object-fit:cover;border-radius:4px">' : '<span>📎</span>') +
@@ -723,6 +897,9 @@
 
     var box = $('faiMsgs');
     if (box) box.scrollTop = box.scrollHeight;
+    var nextInp = $('faiInput');
+    if (nextInp && savedDraft) { nextInp.value = savedDraft; if (savedFocus) nextInp.focus(); }
+    else if (nextInp && savedFocus) nextInp.focus();
   }
 
   function addFiles(fileList) {
@@ -745,9 +922,7 @@
       var r = await fetch(baseUrl() + '/api/ai/status', { headers: { 'x-access-code': accessCode() } });
       if (r.ok) S.status = await r.json();
     } catch (_) {}
-    var dot = $('faiBadgeDot');
-    if (dot) dot.style.background = S.status.ready ? '#34d399' : '#fbbf24';
-    if (S.open) renderAll();
+    updateStatusUi();
   }
 
   function speakText(text) {
@@ -769,14 +944,23 @@
     var rep = S.replyTo ? { role: S.replyTo.role, text: S.replyTo.text } : null;
     if (!txt && !files.length) return;
     if (inp) inp.value = '';
+    S._skipDraftRestore = true;
     S.pendingFiles = [];
     S.replyTo = null;
     S.themeMenuOpen = false;
     S.quotaOpen = false;
+    S.historyOpen = false;
 
     var sess = currentSession();
-    if (sess.messages.length <= 1 && txt) sess.title = txt.slice(0, 30) + (txt.length > 30 ? '…' : '');
-    var hist = sess.messages.slice(-12).map(function (m) { return { role: m.role, text: m.text }; });
+    if (S.editingMsgIdx !== null && S.editingMsgIdx >= 0 && S.editingMsgIdx < sess.messages.length) {
+      sess.messages.splice(S.editingMsgIdx);
+    }
+    S.editingMsgIdx = null;
+    var hasUserBefore = sess.messages.some(function (m) { return m.role === 'user'; });
+    if (!hasUserBefore && txt) sess.title = txt.slice(0, 30) + (txt.length > 30 ? '…' : '');
+    var hist = sess.messages.filter(function (m, idx) {
+      return !isWelcomeLike(m, idx) && !/^❌\s*\*\*Erreur IA/i.test(String(m.text || ''));
+    }).slice(-12).map(function (m) { return { role: m.role, text: m.text }; });
     var firstImg = files.find(function (f) { return f.isImage; });
     var attLabels = files.filter(function (f) { return !f.isImage; }).map(function (f) { return f.name; });
     sess.messages.push({
@@ -789,12 +973,20 @@
     });
     sess.updatedAt = Date.now();
     S.loading = true;
+    S._elapsedSec = 0;
+    if (S._elapsedTimer) clearInterval(S._elapsedTimer);
+    S._elapsedTimer = setInterval(function () {
+      S._elapsedSec = (S._elapsedSec || 0) + 1;
+      var el = $('faiElapsed'); if (el) el.textContent = S._elapsedSec + 's';
+    }, 1000);
     saveSessions();
     renderAll();
 
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     S._abortCtrl = ctrl;
     var reqTimer = ctrl ? setTimeout(function () { ctrl.abort(); }, 45000) : null;
+    var succeeded = false;
+    var replyMsg = null;
     try {
       var activeTabEl = document.querySelector('.tab-content.active');
       var r = await fetch(baseUrl() + '/api/ai/chat', {
@@ -819,7 +1011,7 @@
       if (j.tier) S.status.activeTier = j.tier;
       S.status.quotaDegraded = !!j.quotaDegraded;
       S.status.tierReason = j.tierReason || '';
-      var replyMsg = {
+      replyMsg = {
         role: 'model', text: j.reply || 'Tâches exécutées.',
         downloads: j.downloads || [], images: j.images || [], actions: j.actions || [],
         uiCommands: j.uiCommands || [], steps: j.steps || [],
@@ -827,24 +1019,39 @@
         modelUsed: j.model || '', tier: j.tier || 'smart', latencyMs: j.latencyMs || 0, ts: Date.now()
       };
       sess.messages.push(replyMsg);
+      sess.updatedAt = Date.now();
+      succeeded = true;
+    } catch (e) {
+      var errTxt = (e && e.name === 'AbortError') ? 'Requête annulée ou délai dépassé (45s). Réessayez.' : e.message;
+      sess.messages.push({ role: 'model', text: '❌ **Erreur IA :** ' + errTxt, downloads: [], actions: [], uiCommands: [], steps: [], followUps: [], ts: Date.now() });
+    } finally {
+      if (reqTimer) clearTimeout(reqTimer);
+      if (S._elapsedTimer) { clearInterval(S._elapsedTimer); S._elapsedTimer = null; }
+      S._abortCtrl = null;
       S.loading = false;
       saveSessions();
       renderAll();
-
+    }
+    if (succeeded && replyMsg) {
+      playReplySound();
+      if (!S.open || document.hidden) {
+        S.unreadCount = (S.unreadCount || 0) + 1;
+        updateUnreadIndicators();
+        showReplyToast(replyMsg.text);
+        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+          try {
+            var n = new Notification('🤖 Douroub AI a répondu', {
+              body: String(replyMsg.text || '').replace(/[#*`|>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+            });
+            n.onclick = function () { window.focus(); if (window.FleetAIChat) FleetAIChat.openFromToast(); n.close(); };
+          } catch (_) {}
+        }
+      }
       if (S.voiceReply || fromVoice) speakText(replyMsg.text);
       if (S.autoExec && replyMsg.uiCommands.length) {
         replyMsg.uiCommands.forEach(function (cmd) { if (cmd && cmd.autoRun) executeUiCommand(cmd); });
       }
-      return;
-    } catch (e) {
-      if (reqTimer) clearTimeout(reqTimer);
-      S._abortCtrl = null;
-      var errTxt = (e && e.name === 'AbortError') ? 'Requête annulée ou délai dépassé (35s). Réessayez.' : e.message;
-      sess.messages.push({ role: 'model', text: '❌ **Erreur IA :** ' + errTxt, downloads: [], actions: [], uiCommands: [], steps: [], followUps: [], ts: Date.now() });
     }
-    S.loading = false;
-    saveSessions();
-    renderAll();
   }
 
   async function exportTableExcel(msgIdx) {
@@ -1029,19 +1236,24 @@
     } catch (_) {}
   }
 
-  function toggle() { S.open = !S.open; if (S.open && $('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); if (S.open) { refreshStatus(); setTimeout(function () { var i = $('faiInput'); if (i) i.focus(); }, 60); } }
-  function openFromHeader() { S.open = !S.open; if (S.open && $('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); if (S.open) { refreshStatus(); setTimeout(function () { var i = $('faiInput'); if (i) i.focus(); }, 60); } }
+  function toggle() { S.open = !S.open; if (S.open) { clearUnread(); if ($('faiPulse')) $('faiPulse').style.display = 'none'; } renderAll(); if (S.open) { refreshStatus(); setTimeout(function () { var i = $('faiInput'); if (i) i.focus(); }, 60); } }
+  function openFromHeader() { S.open = !S.open; if (S.open) { clearUnread(); if ($('faiPulse')) $('faiPulse').style.display = 'none'; } renderAll(); if (S.open) { refreshStatus(); setTimeout(function () { var i = $('faiInput'); if (i) i.focus(); }, 60); } }
+  function openFromToast() { S.open = true; clearUnread(); if ($('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); refreshStatus(); setTimeout(function () { var i = $('faiInput'); if (i) i.focus(); }, 60); }
   function hideBottomWidget() { S.fabHidden = true; localStorage.setItem(HIDDEN_KEY, '1'); if ($('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); toast('AI masqué en bas — cliquez sur "Douroub AI" en haut à tout moment.', 'info'); }
   function toggleFabHidden() { S.fabHidden = !S.fabHidden; localStorage.setItem(HIDDEN_KEY, S.fabHidden ? '1' : '0'); renderAll(); }
 
   window.FleetAIChat = {
-    toggle: toggle, close: function () { S.open = false; S.themeMenuOpen = false; S.quotaOpen = false; renderAll(); },
-    openFromHeader: openFromHeader, hideBottomWidget: hideBottomWidget, toggleFabHidden: toggleFabHidden,
+    toggle: toggle, close: function () { S.open = false; S.themeMenuOpen = false; S.quotaOpen = false; S.historyOpen = false; renderAll(); },
+    openFromHeader: openFromHeader, openFromToast: openFromToast, dismissReplyToast: dismissReplyToast,
+    hideBottomWidget: hideBottomWidget, toggleFabHidden: toggleFabHidden,
     toggleWide: function () { S.wide = !S.wide; renderAll(); },
-    toggleThemeMenu: function () { S.themeMenuOpen = !S.themeMenuOpen; if (S.themeMenuOpen) S.quotaOpen = false; renderAll(); },
+    toggleThemeMenu: function () { S.themeMenuOpen = !S.themeMenuOpen; if (S.themeMenuOpen) { S.quotaOpen = false; S.historyOpen = false; } renderAll(); },
     setTheme: function (th) { S.theme = th || 'auto'; localStorage.setItem(THEME_KEY, S.theme); S.themeMenuOpen = false; renderAll(); toast('🎨 Thème AI : ' + th, 'info'); },
-    toggleQuota: function () { S.quotaOpen = !S.quotaOpen; if (S.quotaOpen) { S.themeMenuOpen = false; refreshStatus(); } renderAll(); },
-    cancelSend: function () { if (S._abortCtrl) { try { S._abortCtrl.abort(); } catch (_) {} S._abortCtrl = null; } S.loading = false; renderAll(); },
+    toggleQuota: function () { S.quotaOpen = !S.quotaOpen; if (S.quotaOpen) { S.themeMenuOpen = false; S.historyOpen = false; refreshStatus(); } renderAll(); },
+    toggleHistory: function () { S.historyOpen = !S.historyOpen; if (S.historyOpen) { S.themeMenuOpen = false; S.quotaOpen = false; } renderAll(); if (S.historyOpen) setTimeout(function () { var h = $('faiHistSearch'); if (h) h.focus(); }, 40); },
+    setHistorySearch: function (q) { S.historySearch = String(q || ''); var list = $('faiHistList'); if (list) list.innerHTML = renderHistoryListHtml(); },
+    toggleReplySound: function () { S.replySound = !S.replySound; localStorage.setItem(SOUND_KEY, S.replySound ? '1' : '0'); renderAll(); if (S.replySound) playReplySound(); toast(S.replySound ? '🔔 Son de réponse activé' : '🔕 Son de réponse désactivé', 'info'); },
+    cancelSend: function () { if (S._abortCtrl) { try { S._abortCtrl.abort(); } catch (_) {} S._abortCtrl = null; } if (S._elapsedTimer) { clearInterval(S._elapsedTimer); S._elapsedTimer = null; } S.loading = false; renderAll(); },
     setLanguage: function (lg) { S.language = lg || 'auto'; localStorage.setItem(LANG_KEY, S.language); renderAll(); },
     toggleFavs: function () { S.favsOpen = !S.favsOpen; renderAll(); },
     runFav: function (i) { if (S.favs[i]) { S.favsOpen = false; send(S.favs[i].q); } },
@@ -1064,8 +1276,51 @@
     toggleAutoExec: function (v) { S.autoExec = !!v; renderAll(); },
     toggleVoiceReply: function (v) { S.voiceReply = !!v; if (!v && window.speechSynthesis) window.speechSynthesis.cancel(); renderAll(); },
     setPersona: function (p) { S.persona = p; renderAll(); },
-    newSession: function () { createSession('Discussion ' + (S.sessions.length + 1)); renderAll(); },
-    switchSession: function (id) { S.activeSessionId = id; renderAll(); },
+    newSession: function () { S.editingMsgIdx = null; S.historyOpen = false; createSession('Discussion ' + (S.sessions.length + 1)); renderAll(); },
+    switchSession: function (id) { S.activeSessionId = id; S.editingMsgIdx = null; S.historyOpen = false; renderAll(); },
+    renameSession: function (id) {
+      var target = S.sessions.find(function (s) { return s.id === id; });
+      if (!target) return;
+      var nm = window.prompt('Nouveau titre de la discussion :', target.title || 'Discussion');
+      if (!nm || !nm.trim()) return;
+      target.title = nm.trim().slice(0, 60); target.updatedAt = Date.now();
+      saveSessions(); renderAll(); toast('✏️ Discussion renommée.', 'success');
+    },
+    deleteSession: function (id) {
+      var target = S.sessions.find(function (s) { return s.id === id; });
+      if (!target) return;
+      if (!window.confirm('Supprimer définitivement la discussion « ' + (target.title || 'Discussion') + ' » ?')) return;
+      S.sessions = S.sessions.filter(function (s) { return s.id !== id; });
+      S.editingMsgIdx = null;
+      if (!S.sessions.length) createSession('Copilote Flotte');
+      else if (S.activeSessionId === id) S.activeSessionId = S.sessions[0].id;
+      saveSessions(); renderAll(); toast('🗑️ Discussion supprimée.', 'info');
+    },
+    clearAllSessions: function () {
+      if (!window.confirm('Supprimer TOUT l\'historique de vos discussions IA sur ce navigateur ?')) return;
+      S.sessions = []; S.editingMsgIdx = null; S.historySearch = '';
+      createSession('Copilote Flotte'); renderAll(); toast('🧹 Historique effacé.', 'info');
+    },
+    editMsg: function (idx) {
+      var m = currentSession().messages[idx];
+      if (!m || m.role !== 'user' || S.loading) return;
+      S.editingMsgIdx = idx; S.replyTo = null; S._skipDraftRestore = true;
+      renderAll();
+      var inp = $('faiInput');
+      if (inp) { inp.value = m.text || ''; inp.focus(); }
+    },
+    cancelEdit: function () { S.editingMsgIdx = null; S._skipDraftRestore = true; renderAll(); },
+    deleteMsg: function (idx) {
+      var sess = currentSession();
+      var m = sess.messages[idx];
+      if (!m || m.isWelcome || S.loading) return;
+      if (!window.confirm('Supprimer ce message ?')) return;
+      sess.messages.splice(idx, 1);
+      if (S.editingMsgIdx === idx) S.editingMsgIdx = null;
+      else if (S.editingMsgIdx !== null && idx < S.editingMsgIdx) S.editingMsgIdx--;
+      sess.updatedAt = Date.now();
+      saveSessions(); renderAll();
+    },
     onInput: onInput,
     pickTruck: pickTruck,
     pickSlash: function (idx) { var c = SLASH_CMDS[idx]; if ($('faiSlashMenu')) $('faiSlashMenu').style.display = 'none'; if (c && $('faiInput')) { $('faiInput').value = c.tpl; $('faiInput').focus(); } },
@@ -1099,8 +1354,8 @@
     send: send, sendQuick: function (i) { if (QUICK_PROMPTS[i]) send(QUICK_PROMPTS[i].q); },
     runAction: runAction, replayCmd: function (mi, ci) { var m = currentSession().messages[mi]; if (m && m.uiCommands && m.uiCommands[ci]) executeUiCommand(m.uiCommands[ci]); },
     toggleVoice: toggleVoice,
-    openWithPrompt: function (prompt) { S.open = true; if ($('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); refreshStatus(); if (prompt) send(prompt); },
-    openSettings: function () { S.open = false; S.quotaOpen = false; renderAll(); openAppTab('settings'); },
+    openWithPrompt: function (prompt) { S.open = true; clearUnread(); if ($('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); refreshStatus(); if (prompt) send(prompt); },
+    openSettings: function () { S.open = false; S.quotaOpen = false; S.historyOpen = false; renderAll(); openAppTab('settings'); },
     refreshStatus: refreshStatus
   };
 
@@ -1108,6 +1363,9 @@
     loadFavs(); loadSessions(); ensureDom(); renderAll(); refreshStatus();
     setTimeout(fetchPulse, 5000);
     setInterval(fetchPulse, 90000);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && S.open && S.unreadCount > 0) clearUnread();
+    });
     // Auto-sync when app switches Dark/Light theme
     if (window.MutationObserver) {
       var obs = new MutationObserver(function () { if (S.theme === 'auto') applyThemeAttrs(); });

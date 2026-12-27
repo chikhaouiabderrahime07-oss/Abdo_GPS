@@ -66,7 +66,9 @@ function registerRoutes(app, deps) {
     normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, httpFetch, getDefaultGeminiKeys
   } = deps;
 
-  const doFetch = httpFetch || global.fetch;
+  // Prefer native Node fetch (HTTP keep-alive + native AbortSignal.timeout) unless a custom mock fetch was injected for tests
+  const isNodeFetchV2 = httpFetch && /node-fetch/i.test(String(httpFetch.name || '')) || (httpFetch && typeof httpFetch.isRedirect === 'function');
+  const doFetch = (!httpFetch || (isNodeFetchV2 && typeof global.fetch === 'function')) ? global.fetch : httpFetch;
   const downloadCache = new Map();
 
   function storeDownload(buffer, filename, contentType) {
@@ -102,13 +104,26 @@ function registerRoutes(app, deps) {
     return null;
   }
 
-  let fleetCache = { data: null, at: 0 };
+  let fleetCache = { data: null, at: 0, inflight: null };
   async function buildFleetDataset(force = false) {
-    if (!force && fleetCache.data && (Date.now() - fleetCache.at) < 20000) return fleetCache.data;
+    if (!force && fleetCache.data && (Date.now() - fleetCache.at) < 25000) return fleetCache.data;
+    if (!force && fleetCache.inflight) return fleetCache.inflight;
+    const job = (async () => {
     const s = (getSettings && getSettings()) || {};
+    const liveWithTimeout = async () => {
+      if (typeof getLiveTrucksSnapshot !== 'function') return [];
+      try {
+        return await Promise.race([
+          getLiveTrucksSnapshot(),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('live-snapshot-timeout')), 8000))
+        ]);
+      } catch (_) {
+        return (fleetCache.data && fleetCache.data.length) ? fleetCache.data.map((t) => ({ id: t.deviceId, imei: t.deviceId, name: t.name, lat: t.lat, lng: t.lng, speed: t.speed, fuelLiters: t.fuelLiters, odometer: t.odometer, isGpsCut: t.status === 'gps_cut' })) : [];
+      }
+    };
     const [dbTrucks, liveArr, allVid] = await Promise.all([
       Truck.find({ deviceId: { $nin: [null, '', 'undefined', 'null'] } }).lean(),
-      typeof getLiveTrucksSnapshot === 'function' ? getLiveTrucksSnapshot() : [],
+      liveWithTimeout(),
       Maintenance.find({ type: /vidange/i, status: { $nin: ['annule', 'annulé', 'cancelled'] }, odometer: { $gt: 0 } }, 'deviceId odometer date').sort({ odometer: -1 }).lean()
     ]);
 
@@ -219,8 +234,11 @@ function registerRoutes(app, deps) {
         situation: db.situation || 'disponible'
       };
     });
-    fleetCache = { data: computed, at: Date.now() };
+    fleetCache = { data: computed, at: Date.now(), inflight: null };
     return computed;
+    })();
+    fleetCache.inflight = job;
+    try { return await job; } finally { if (fleetCache.inflight === job) fleetCache.inflight = null; }
   }
 
   function extractTruckCodeKey(str) {
@@ -1699,6 +1717,10 @@ function registerRoutes(app, deps) {
   }
 
   app.get('/api/ai/status', checkAccess, (req, res) => {
+    // Warm fleet cache in the background so the user's very first chat message is instant!
+    if (!fleetCache.data || (Date.now() - fleetCache.at) >= 20000) {
+      setImmediate(() => { buildFleetDataset().catch(() => {}); });
+    }
     const s = (getSettings && getSettings()) || {};
     const stats = getPoolStats();
     res.json({
@@ -1854,9 +1876,19 @@ function registerRoutes(app, deps) {
         : (language === 'fr' ? 'LANGUE OBLIGATOIRE : Réponds toujours en Français clair.' : ''));
       const fullSysInstruction = langDirective ? (langDirective + '\n' + sysInstruction) : sysInstruction;
 
+      // Strictly sanitize conversation turns: drop welcome/error bubbles, start on 'user', and merge consecutive same-role entries
       const contents = [];
       (Array.isArray(history) ? history.slice(-14) : []).forEach((h) => {
-        if (h && h.text) contents.push({ role: h.role === 'model' ? 'model' : 'user', parts: [{ text: String(h.text).slice(0, 3500) }] });
+        if (!h || !h.text || h.isWelcome) return;
+        const txt = String(h.text).trim();
+        if (!txt || /^❌\s*\*\*Erreur IA/i.test(txt)) return;
+        const role = h.role === 'model' ? 'model' : 'user';
+        if (!contents.length && role !== 'user') return; // Gemini requires first turn to be 'user'
+        if (contents.length && contents[contents.length - 1].role === role) {
+          contents[contents.length - 1].parts.push({ text: txt.slice(0, 3500) });
+        } else {
+          contents.push({ role, parts: [{ text: txt.slice(0, 3500) }] });
+        }
       });
       const replyPrefix = (replyTo && replyTo.text)
         ? `[En réponse directe au message précédent (${replyTo.role === 'model' ? 'Douroub AI' : 'Utilisateur'}) : "${String(replyTo.text).slice(0, 600)}"]\n\n`
@@ -1876,7 +1908,11 @@ function registerRoutes(app, deps) {
           else if (parsed.kind === 'text' && parsed.text) userParts.push({ text: parsed.text });
         }
       }
-      contents.push({ role: 'user', parts: userParts });
+      if (contents.length && contents[contents.length - 1].role === 'user') {
+        contents[contents.length - 1].parts.push(...userParts);
+      } else {
+        contents.push({ role: 'user', parts: userParts });
+      }
 
       let finalReply = '';
       let lastModelUsed = SMART_MODELS[0];
@@ -1916,8 +1952,17 @@ function registerRoutes(app, deps) {
           contents.push({ role: 'user', parts: fnResponses });
           continue;
         }
-        finalReply = parts.map((p) => p.text || '').join('\n').trim();
+        finalReply = parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join('\n').trim();
+        if (!finalReply && round < 2 && !fnCalls.length) {
+          contents.push({ role: 'user', parts: [{ text: 'Donne maintenant ta réponse finale complète et claire en texte.' }] });
+          continue;
+        }
         break;
+      }
+      if (!finalReply) {
+        finalReply = collector.steps.length
+          ? (`✅ Opérations effectuées : ${collector.steps.join(' · ')}.`)
+          : 'Désolé, aucune réponse générée — réessayez votre question.';
       }
 
       const actions = [...collector.actions];
