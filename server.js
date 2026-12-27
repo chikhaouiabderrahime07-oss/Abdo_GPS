@@ -3746,7 +3746,7 @@ require('./vidange-smart-routes').registerRoutes(app, {
   getSettings: () => SYSTEM_SETTINGS,
   getTruckConfig, calculateVidangeStatus, calculateDistance,
   reconcileVidangeOverrideForDevice, fetchGpsHistoryWindow,
-  parseGpsDateTimeFlexible, getLiveTrucksSnapshot
+  normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, getLiveTrucksSnapshot
 });
 
 // --- GEMINI AI FLEET CHATBOT + ON-DEMAND EXCEL — see ai-chatbot-routes.js ---
@@ -3755,7 +3755,8 @@ require('./ai-chatbot-routes').registerRoutes(app, {
   RepairOrder, VehicleReference, TransportReportEntry, emailAlerts,
   getSettings: () => SYSTEM_SETTINGS,
   getTruckConfig, calculateVidangeStatus, resolveLocationName, calculateDistance,
-  getLiveTrucksSnapshot, fetchGpsHistoryWindow, parseGpsDateTimeFlexible, httpFetch: fetch,
+  getLiveTrucksSnapshot, fetchGpsHistoryWindow, normalizeGpsHistoryMessages,
+  parseGpsDateTimeFlexible, httpFetch: fetch,
   getDefaultGeminiKeys: superuserAuth.getDefaultGeminiKeys
 });
 

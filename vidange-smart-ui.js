@@ -210,7 +210,13 @@
     }
   }
 
-  // ─────────────── 3. 3-LAYER GPS DEEP SCANNER + MISSED TRUCKS ───────────────
+  // ─────────────── 3. FULL HISTORICAL RECOVERY GPS SCANNER & OPEN-SESSION CLOSER ───────────────
+  function setScanPreset(days) {
+    var d = new Date(Date.now() - days * 86400000);
+    if ($('vcDsFrom')) $('vcDsFrom').value = d.toISOString().slice(0, 10);
+    if ($('vcDsTo')) $('vcDsTo').value = new Date().toISOString().slice(0, 10);
+  }
+
   function openDeepScanModal() {
     var today = new Date().toISOString().slice(0, 10);
     var d30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
@@ -218,8 +224,8 @@
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">' +
         '<div style="display:flex;align-items:center;gap:12px">' +
           '<span style="width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#0284c7,#4f46e5);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:18px"><i class="fa-solid fa-satellite-dish"></i></span>' +
-          '<div><h3 style="margin:0;font-size:18px">Deep Scan GPS Vidanges &amp; Détection Camions Manqués</h3>' +
-          '<div style="font-size:12px;color:var(--mu)">3 couches : Passages Zones + Traces GPS Brutes (rayon étendu) + Audit Camions Hors-GPS / Sans Visite</div></div>' +
+          '<div><h3 style="margin:0;font-size:18px">Deep Scan GPS — Rattrapage Historique &amp; Clôture Automatique</h3>' +
+          '<div style="font-size:12px;color:var(--mu)">Scanne TOUTES les traces GPS passées, récupère le km exact du jour, détecte les sorties et clôture les sessions ouvertes.</div></div>' +
         '</div>' +
         '<button type="button" class="vc-btn" onclick="VidangeSmart.closeWide()">✕</button>' +
       '</div>' +
@@ -228,39 +234,45 @@
           '<div><label style="margin-top:0">Du</label><input id="vcDsFrom" type="date" value="' + d30 + '"></div>' +
           '<div><label style="margin-top:0">Au</label><input id="vcDsTo" type="date" value="' + today + '"></div>' +
           '<div><label style="margin-top:0">Rayon Grâce Atelier (+m)</label><select id="vcDsGrace"><option value="0">+0 m (Strict)</option><option value="350" selected>+350 m (Recommandé)</option><option value="700">+700 m (Large)</option></select></div>' +
-          '<div><label style="margin-top:0">Arrêt Min (min)</label><select id="vcDsStay"><option value="15">15 min</option><option value="25" selected>25 min</option><option value="45">45 min</option></select></div>' +
+          '<div><label style="margin-top:0">Arrêt Min (min)</label><select id="vcDsStay"><option value="15">15 min</option><option value="20" selected>20 min</option><option value="45">45 min</option></select></div>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center">' +
+          '<span style="font-size:11px;font-weight:700;color:var(--mu)">Période rapide :</span>' +
+          [7, 15, 30, 60, 90].map(function (d) { return '<button type="button" class="vc-btn" style="padding:3px 9px;font-size:10.5px" onclick="VidangeSmart.setScanPreset(' + d + ')">' + d + ' jours</button>'; }).join('') +
         '</div>' +
         '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;align-items:center">' +
-          '<label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input id="vcDsDeep" type="checkbox" checked style="width:16px!important;accent-color:#0284c7"> <b>Analyse Traces GPS Brutes</b> (rattrape les passages ratés par ZoneEvent)</label>' +
-          '<label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input id="vcDsAuto" type="checkbox" style="width:16px!important;accent-color:#10b981"> Auto-enregistrer les passages non validés</label>' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input id="vcDsDeep" type="checkbox" checked style="width:16px!important;accent-color:#0284c7"> <b>Scan Complet Traces GPS</b> (rattrape les jours serveur arrêté)</label>' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input id="vcDsAuto" type="checkbox" style="width:16px!important;accent-color:#10b981"> Auto-enregistrer passages terminés</label>' +
           '<span style="flex:1"></span>' +
-          '<button type="button" id="vcDsRunBtn" class="vc-btn da" onclick="VidangeSmart.runDeepScan()"><i class="fa-solid fa-radar"></i> Lancer le Deep Scan GPS</button>' +
+          '<button type="button" id="vcDsRunBtn" class="vc-btn da" onclick="VidangeSmart.runDeepScan()"><i class="fa-solid fa-radar"></i> Lancer le Scan Complet</button>' +
         '</div>' +
       '</div>' +
-      '<div id="vcDsOut"><div style="padding:26px;text-align:center;color:var(--mu);font-size:12.5px">Configurez les options ci-dessus et cliquez sur <b>Lancer le Deep Scan GPS</b>.</div></div>', 1060
+      '<div id="vcDsOut"><div style="padding:26px;text-align:center;color:var(--mu);font-size:12.5px">Sélectionnez la période (ex: 30j) et cliquez sur <b>Lancer le Scan Complet</b>.</div></div>', 1100
     );
   }
 
   async function runDeepScan() {
     var btn = $('vcDsRunBtn'), out = $('vcDsOut');
-    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Analyse 3 couches en cours…'; }
-    if (out) out.innerHTML = '<div style="padding:32px;text-align:center;color:#38bdf8"><i class="fa-solid fa-satellite-dish fa-spin" style="font-size:28px;display:block;margin-bottom:10px"></i>Scan des zones, traces GPS brutes et audit des camions hors-radar…</div>';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Scan complet en cours…'; }
+    if (out) out.innerHTML = '<div style="padding:32px;text-align:center;color:#38bdf8"><i class="fa-solid fa-satellite-dish fa-spin" style="font-size:28px;display:block;margin-bottom:10px"></i>Analyse des traces GPS brutes (par tranches 7j), calcul du km exact de chaque jour et vérification des sessions ouvertes…</div>';
     try {
       var data = await api('/api/vidange/deep-scan', 'POST', {
         from: $('vcDsFrom') ? $('vcDsFrom').value : '',
         to: $('vcDsTo') ? $('vcDsTo').value : '',
         graceRadiusMeters: Number($('vcDsGrace') && $('vcDsGrace').value) || 350,
-        minStayMinutes: Number($('vcDsStay') && $('vcDsStay').value) || 25,
+        minStayMinutes: Number($('vcDsStay') && $('vcDsStay').value) || 20,
         deepGpsScan: $('vcDsDeep') ? $('vcDsDeep').checked : true,
         autoCreate: $('vcDsAuto') ? $('vcDsAuto').checked : false
       });
       DS.lastScan = data;
-      DS.tab = (data.missedTrucks && data.missedTrucks.length && !(data.results && data.results.length)) ? 'missed' : 'visits';
+      if (data.openSessionsToValidate && data.openSessionsToValidate.length) DS.tab = 'open';
+      else if (data.results && data.results.length) DS.tab = 'visits';
+      else DS.tab = 'missed';
       renderDeepScanResults();
     } catch (e) {
       if (out) out.innerHTML = '<div style="padding:18px;color:#ef4444;font-weight:700">❌ Erreur Deep Scan : ' + esc(e.message) + '</div>';
     } finally {
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-radar"></i> Relancer Deep Scan'; }
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-radar"></i> Relancer le Scan'; }
     }
   }
 
@@ -277,31 +289,61 @@
     };
 
     var bodyHtml = '';
-    if (DS.tab === 'visits') {
+    var openList = d.openSessionsToValidate || [];
+    var unrecVisits = (d.results || []).filter(function (x) { return !x.isRecorded; });
+
+    if (DS.tab === 'open') {
+      var exitedN = openList.filter(function (x) { return x.hasExited; }).length;
+      bodyHtml = openList.length ? (
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;padding:9px 12px;border-radius:10px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);flex-wrap:wrap">' +
+          '<span style="font-size:12px;font-weight:700;color:#fbbf24"><i class="fa-solid fa-door-open"></i> Ces camions sont entrés en zone atelier et sont restés "En cours" — ont-ils terminé ?</span>' +
+          (exitedN ? '<button type="button" class="vc-btn ok" style="padding:5px 11px;font-size:11px" onclick="VidangeSmart.closeAllExited()"><i class="fa-solid fa-check-double"></i> Clôturer toutes les sessions sorties (' + exitedN + ')</button>' : '') +
+        '</div>' +
+        '<div style="max-height:42vh;overflow:auto;border:1px solid var(--bd);border-radius:12px"><table class="vc-tbl"><thead><tr>' +
+        '<th>Camion &amp; Zone</th><th>Entrée → Sortie GPS</th><th>Type</th><th>Km de ce jour</th><th>État GPS</th><th style="text-align:right">Validation</th>' +
+        '</tr></thead><tbody>' + openList.map(function (o, idx) {
+          var inStr = new Date(o.entryTime).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+          var outStr = o.detectedExitTime ? new Date(o.detectedExitTime).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'En zone';
+          return '<tr>' +
+            '<td><b>' + esc(o.truckName) + '</b><div style="font-size:10.5px;color:var(--mu)">' + esc(o.zoneName) + '</div></td>' +
+            '<td style="font-size:11px">' + inStr + '<br>→ <b>' + outStr + '</b> (' + (o.durationMinutes || 0) + 'm)</td>' +
+            '<td><select id="vcOpType_' + idx + '" style="padding:4px 7px;font-size:11px"><option value="Vidange"' + (/vidange/i.test(o.type) ? ' selected' : '') + '>Vidange</option><option value="Plaquettes de Frein"' + (/plaquette/i.test(o.type) ? ' selected' : '') + '>Plaquettes</option><option value="Maintenance Générale"' + (!/vidange|plaquette/i.test(o.type) ? ' selected' : '') + '>Maintenance</option></select></td>' +
+            '<td><input id="vcOpKm_' + idx + '" type="number" value="' + (o.odometerOnDay || '') + '" style="width:95px!important;padding:4px 7px;font-size:11px"><div style="font-size:9.5px;color:#38bdf8">' + esc(o.odoSource) + '</div></td>' +
+            '<td>' + (o.hasExited ? '<span style="color:#10b981;font-weight:800">✅ Sorti de zone</span>' : '<span style="color:#f59e0b;font-weight:800">⏳ Encore sur place</span>') + '</td>' +
+            '<td style="text-align:right;white-space:nowrap"><button type="button" class="vc-btn ok" style="padding:4px 9px;font-size:10.5px" onclick="VidangeSmart.closeSingleOpen(' + idx + ')"><i class="fa-solid fa-check"></i> Terminé &amp; Clôturer</button></td>' +
+          '</tr>';
+        }).join('') + '</tbody></table></div>'
+      ) : '<div style="padding:26px;text-align:center;color:#10b981;font-weight:700">✅ Aucune session maintenance ouverte à clôturer !</div>';
+    } else if (DS.tab === 'visits') {
       var list = (d.results || []).filter(function (x) {
         return !DS.search || (x.truckName + ' ' + x.zoneName).toLowerCase().indexOf(DS.search) >= 0;
       });
       bodyHtml = list.length ? (
+        (unrecVisits.length ? '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">' +
+          '<span style="font-size:11.5px;color:var(--mu)"><b>' + unrecVisits.length + '</b> passage(s) atelier non enregistrés (km automatiquement adapté à la date du passage)</span>' +
+          '<button type="button" id="vcRegAllBtn" class="vc-btn ok" style="padding:5px 12px;font-size:11px" onclick="VidangeSmart.registerAllVisits()"><i class="fa-solid fa-check-double"></i> Valider &amp; Enregistrer Tout (' + unrecVisits.length + ')</button>' +
+        '</div>' : '') +
         '<div style="max-height:42vh;overflow:auto;border:1px solid var(--bd);border-radius:12px"><table class="vc-tbl"><thead><tr>' +
-        '<th>Camion</th><th>Atelier &amp; Source</th><th>Date &amp; Durée</th><th>Compteur</th><th>Type Suggéré</th><th>Statut</th><th style="text-align:right">Actions</th>' +
-        '</tr></thead><tbody>' + list.map(function (x) {
-          var srcTag = x.source === 'gps-deep-track' ? '<span class="vc-chip" style="color:#38bdf8">🛰️ Trace GPS</span>'
+        '<th>Camion</th><th>Atelier &amp; Source</th><th>Entrée / Sortie</th><th>Km du Jour</th><th>Type</th><th>Statut</th><th style="text-align:right">Actions</th>' +
+        '</tr></thead><tbody>' + list.map(function (x, idx) {
+          var srcTag = x.source === 'gps-deep-track' ? '<span class="vc-chip" style="color:#38bdf8">🛰️ GPS Brut</span>'
             : (x.source === 'gps-grace-radius' ? '<span class="vc-chip" style="color:#a855f7">📍 Rayon +' + x.minDistM + 'm</span>' : '<span class="vc-chip">ZoneEvent</span>');
-          var dt = x.entryTime ? new Date(x.entryTime).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+          var dt = x.entryTime ? new Date(x.entryTime).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+          var odoLbl = x.odoSource === 'gps-exact' ? '🎯 Exact GPS' : (x.odoSource === 'gps-same-day' ? '📅 Même jour' : '📡 Live');
           return '<tr>' +
             '<td><b>' + esc(x.truckName) + '</b></td>' +
             '<td>' + esc(x.zoneName) + '<div style="margin-top:2px">' + srcTag + '</div></td>' +
-            '<td>' + dt + '<div style="font-size:10px;color:var(--mu)">' + (x.durationMinutes || 0) + ' min</div></td>' +
-            '<td style="font-family:monospace;font-weight:700">' + (x.odometerKm ? num(x.odometerKm) + ' km' : '—') + '</td>' +
+            '<td style="font-size:11px">' + dt + '<div style="color:var(--mu)">' + (x.durationMinutes || 0) + ' min ' + (x.stillInside ? '· ⏳ en zone' : '· ✅ sorti') + '</div></td>' +
+            '<td>' + (x.isRecorded ? ('<b>' + num(x.odometerKm) + ' km</b>') : ('<input id="vcVisKm_' + idx + '" type="number" value="' + (x.odometerKm || '') + '" style="width:92px!important;padding:4px 6px;font-size:11px"><div style="font-size:9.5px;color:#38bdf8">' + odoLbl + '</div>')) + '</td>' +
             '<td><b>' + esc(x.detectedType) + '</b></td>' +
             '<td>' + (x.isRecorded ? '<span style="color:#10b981;font-weight:800">✅ Validé</span>' : '<span style="color:#f59e0b;font-weight:800">⏳ À valider</span>') + '</td>' +
             '<td style="text-align:right;white-space:nowrap">' +
               (x.isRecorded ? '—' :
-                '<button class="vc-btn ok" style="padding:4px 8px;font-size:10.5px" onclick="VidangeSmart.quickLogVisit(\'' + esc(x.deviceId) + '\',\'' + esc(x.truckName) + '\',\'Vidange\',\'' + esc(x.zoneName) + '\',' + (x.entryTime || Date.now()) + ',' + (x.odometerKm || 0) + ')">🛢️ Vidange</button> ' +
-                '<button class="vc-btn" style="padding:4px 8px;font-size:10.5px" onclick="VidangeSmart.quickLogVisit(\'' + esc(x.deviceId) + '\',\'' + esc(x.truckName) + '\',\'Plaquettes de Frein\',\'' + esc(x.zoneName) + '\',' + (x.entryTime || Date.now()) + ',' + (x.odometerKm || 0) + ')">🔧 Autre</button>') +
+                '<button class="vc-btn ok" style="padding:4px 8px;font-size:10.5px" onclick="VidangeSmart.quickLogVisitIdx(' + idx + ',\'Vidange\')">🛢️ Vidange</button> ' +
+                '<button class="vc-btn" style="padding:4px 8px;font-size:10.5px" onclick="VidangeSmart.quickLogVisitIdx(' + idx + ',\'Plaquettes de Frein\')">🔧 Autre</button>') +
             '</td></tr>';
         }).join('') + '</tbody></table></div>'
-      ) : '<div style="padding:26px;text-align:center;color:var(--mu)">Aucun passage atelier détecté sur cette période. Consultez l\'onglet <b>Camions Manqués / Hors-GPS</b> !</div>';
+      ) : '<div style="padding:26px;text-align:center;color:var(--mu)">Aucun passage atelier détecté sur cette période (' + num(d.totalPointsAnalyzed || 0) + ' points GPS analysés). Vérifiez vos zones de type <b>maintenance</b> dans Paramètres.</div>';
     } else if (DS.tab === 'missed') {
       var missed = (d.missedTrucks || []).filter(function (x) {
         return !DS.search || (x.truckName + ' ' + x.immatriculation + ' ' + (x.issues || []).join(' ')).toLowerCase().indexOf(DS.search) >= 0;
@@ -337,48 +379,112 @@
 
     out.innerHTML =
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
+        kpi(st.openSessionsCount || 0, 'Sessions Ouvertes', '#f59e0b') +
         kpi(st.totalVisits || 0, 'Passages Détectés', '#0284c7') +
         kpi(st.recoveredByDeepScan || 0, 'Rattrapés GPS Brut', '#a855f7') +
-        kpi(st.missedTrucksCount || 0, 'Camions Manqués / Alerte', '#ef4444') +
-        kpi(st.gpsOfflineCount || 0, 'GPS Hors-Ligne/Absent', '#f59e0b') +
-        kpi(st.totalTrucksAudited || 0, 'Flotte Auditée', '#10b981') +
+        kpi(st.missedTrucksCount || 0, 'Manqués / Alerte', '#ef4444') +
+        kpi(num(d.totalPointsAnalyzed || 0), 'Points GPS Scannés', '#10b981') +
       '</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px">' +
+        tabBtn('open', '🔓 Sessions Ouvertes (' + openList.length + ')') +
         tabBtn('visits', '🏭 Passages Atelier (' + (d.results || []).length + ')') +
-        tabBtn('missed', '⚠️ Camions Manqués / Hors-GPS (' + (d.missedTrucks || []).length + ')') +
+        tabBtn('missed', '⚠️ Manqués / Hors-GPS (' + (d.missedTrucks || []).length + ')') +
         tabBtn('audit', '📋 Audit Complet (' + (d.fleetAudit || []).length + ')') +
         '<span style="flex:1"></span>' +
-        '<input type="text" placeholder="Filtrer résultats…" value="' + esc(DS.search) + '" oninput="VidangeSmart.setDsSearch(this.value)" style="width:190px!important;padding:6px 10px">' +
+        '<input type="text" placeholder="Filtrer résultats…" value="' + esc(DS.search) + '" oninput="VidangeSmart.setDsSearch(this.value)" style="width:185px!important;padding:6px 10px">' +
       '</div>' +
       bodyHtml;
   }
 
-  async function quickLogVisit(deviceId, truckName, type, zoneName, entryTime, odo) {
+  async function closeSingleOpen(idx) {
+    var list = (DS.lastScan && DS.lastScan.openSessionsToValidate) || [];
+    var o = list[idx];
+    if (!o) return;
+    var type = ($('vcOpType_' + idx) && $('vcOpType_' + idx).value) || o.type || 'Vidange';
+    var km = Math.round(Number($('vcOpKm_' + idx) && $('vcOpKm_' + idx).value) || o.odometerOnDay || 0);
     try {
-      await api('/api/maintenance/add', 'POST', {
-        deviceId: deviceId, truckName: truckName, type: type, location: zoneName,
-        odometer: Math.round(Number(odo) || 0),
-        date: new Date(entryTime).toISOString(),
-        status: 'termine', isAuto: true, verified: true,
-        note: 'Validé via Deep Scan GPS (' + zoneName + ')'
+      await api('/api/vidange/close-and-validate', 'POST', {
+        items: [{ maintenanceId: o.maintenanceId, type: type, odometer: km, exitTime: o.detectedExitTime || Date.now() }]
       });
-      toast('✅ ' + type + ' enregistrée pour ' + truckName + ' !', 'success');
-      if (DS.lastScan && Array.isArray(DS.lastScan.results)) {
-        DS.lastScan.results.forEach(function (r) {
-          if (r.deviceId === deviceId && r.entryTime === entryTime) { r.isRecorded = true; r.detectedType = type; }
-        });
-        renderDeepScanResults();
-      }
+      toast('✅ Session de ' + o.truckName + ' clôturée et validée (' + num(km) + ' km) !', 'success');
+      list.splice(idx, 1);
+      if (DS.lastScan && DS.lastScan.stats) DS.lastScan.stats.openSessionsCount = list.length;
+      renderDeepScanResults();
       if (window.VidangeCenter && VidangeCenter.syncAll) await VidangeCenter.syncAll();
     } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  async function closeAllExited() {
+    var list = (DS.lastScan && DS.lastScan.openSessionsToValidate) || [];
+    var items = list.map(function (o, idx) {
+      if (!o.hasExited) return null;
+      return {
+        maintenanceId: o.maintenanceId,
+        type: ($('vcOpType_' + idx) && $('vcOpType_' + idx).value) || o.type || 'Vidange',
+        odometer: Math.round(Number($('vcOpKm_' + idx) && $('vcOpKm_' + idx).value) || o.odometerOnDay || 0),
+        exitTime: o.detectedExitTime || Date.now()
+      };
+    }).filter(Boolean);
+    if (!items.length) return;
+    try {
+      var r = await api('/api/vidange/close-and-validate', 'POST', { items: items });
+      toast('✅ ' + (r.closedCount || 0) + ' session(s) clôturée(s) et validée(s) sans erreur !', 'success');
+      DS.lastScan.openSessionsToValidate = list.filter(function (o) { return !o.hasExited; });
+      if (DS.lastScan.stats) DS.lastScan.stats.openSessionsCount = DS.lastScan.openSessionsToValidate.length;
+      renderDeepScanResults();
+      if (window.VidangeCenter && VidangeCenter.syncAll) await VidangeCenter.syncAll();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  async function quickLogVisitIdx(idx, type) {
+    var d = DS.lastScan;
+    var filtered = ((d && d.results) || []).filter(function (x) {
+      return !DS.search || (x.truckName + ' ' + x.zoneName).toLowerCase().indexOf(DS.search) >= 0;
+    });
+    var x = filtered[idx];
+    if (!x) return;
+    var km = Math.round(Number($('vcVisKm_' + idx) && $('vcVisKm_' + idx).value) || x.odometerKm || 0);
+    try {
+      await api('/api/vidange/batch-register-visits', 'POST', {
+        items: [{ deviceId: x.deviceId, truckName: x.truckName, type: type, zoneName: x.zoneName, entryTime: x.entryTime, exitTime: x.exitTime, durationMinutes: x.durationMinutes, odometer: km, source: x.source }]
+      });
+      toast('✅ ' + type + ' enregistrée pour ' + x.truckName + ' (' + num(km) + ' km du jour) !', 'success');
+      x.isRecorded = true; x.detectedType = type; x.odometerKm = km;
+      renderDeepScanResults();
+      if (window.VidangeCenter && VidangeCenter.syncAll) await VidangeCenter.syncAll();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  async function registerAllVisits() {
+    var d = DS.lastScan;
+    var filtered = ((d && d.results) || []).filter(function (x) {
+      return !DS.search || (x.truckName + ' ' + x.zoneName).toLowerCase().indexOf(DS.search) >= 0;
+    });
+    var items = [];
+    filtered.forEach(function (x, idx) {
+      if (x.isRecorded) return;
+      var km = Math.round(Number($('vcVisKm_' + idx) && $('vcVisKm_' + idx).value) || x.odometerKm || 0);
+      items.push({ deviceId: x.deviceId, truckName: x.truckName, type: x.detectedType || 'Vidange', zoneName: x.zoneName, entryTime: x.entryTime, exitTime: x.exitTime, durationMinutes: x.durationMinutes, odometer: km, source: x.source });
+    });
+    if (!items.length) return;
+    var btn = $('vcRegAllBtn');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Enregistrement…'; }
+    try {
+      var r = await api('/api/vidange/batch-register-visits', 'POST', { items: items });
+      toast('✅ ' + (r.createdCount || 0) + ' passage(s) enregistrés avec le km exact du jour !', 'success');
+      filtered.forEach(function (x) { if (!x.isRecorded) x.isRecorded = true; });
+      renderDeepScanResults();
+      if (window.VidangeCenter && VidangeCenter.syncAll) await VidangeCenter.syncAll();
+    } catch (e) {
+      toast('❌ ' + e.message, 'error');
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function exportExcelPro() {
     toast('📊 Génération du rapport Excel Vidanges…', 'info');
     try {
-      var r = await fetch(baseUrl() + '/api/vidange/export-excel', {
-        headers: { 'x-access-code': accessCode() }
-      });
+      var r = await fetch(baseUrl() + '/api/vidange/export-excel', { headers: { 'x-access-code': accessCode() } });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       var blob = await r.blob();
       var url = URL.createObjectURL(blob), a = document.createElement('a');
@@ -390,11 +496,15 @@
   }
 
   window.VidangeSmart = {
+    setScanPreset: setScanPreset,
     openDeepScanModal: openDeepScanModal,
     runDeepScan: runDeepScan,
     setDsTab: function (t) { DS.tab = t; renderDeepScanResults(); },
     setDsSearch: function (q) { DS.search = (q || '').trim().toLowerCase(); renderDeepScanResults(); },
-    quickLogVisit: quickLogVisit,
+    closeSingleOpen: closeSingleOpen,
+    closeAllExited: closeAllExited,
+    quickLogVisitIdx: quickLogVisitIdx,
+    registerAllVisits: registerAllVisits,
     openBatchModal: openBatchModal,
     updateBatchCount: updateBatchCount,
     batchSelect: batchSelect,

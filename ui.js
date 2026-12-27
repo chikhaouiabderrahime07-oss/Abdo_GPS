@@ -1955,7 +1955,13 @@ renderDecouchageList() {
     }
     if (tabName === 'fuelSection') this.renderFuelSection();
     if (tabName === 'vidangePageSection' && window.VidangeCenter) window.VidangeCenter.mount();
-    if (tabName === 'vidangeSection') this.renderVidangeSection(true); 
+    if (tabName === 'vidangeSection') {
+      if (window.MaintenanceHub && typeof window.MaintenanceHub.go === 'function') {
+        window.MaintenanceHub.go('pending');
+      } else {
+        this.renderVidangeSection(true);
+      }
+    }
     if (tabName === 'atelierSection') {
       // Atelier Biskra lives under the "Maintenance" menu button (data-tab="vidangeSection")
       const mBtn = document.querySelector('[data-tab="vidangeSection"]');
@@ -1964,7 +1970,21 @@ renderDecouchageList() {
     }
     if (tabName === 'vidangeSection' && window.AtelierUI) window.AtelierUI.renderSubTabs();
     if (tabName === 'maintenanceFollowup') this.refreshMaintenanceFollowup();
-    if (tabName === 'maintenanceHistory') this.fetchAndRenderMaintenance(); 
+    if (tabName === 'maintenanceHistory') {
+      // Unified Historique & DA (.docx) view — always opens inside MaintenanceHub history view (never blank!)
+      const vidSec = document.getElementById('vidangeSection');
+      const legHist = document.getElementById('maintenanceHistory');
+      if (legHist) legHist.classList.remove('active');
+      if (vidSec) vidSec.classList.add('active');
+      if (window.AtelierUI) window.AtelierUI.renderSubTabs();
+      if (window.MaintenanceHub && typeof window.MaintenanceHub.go === 'function') {
+        window.MaintenanceHub.go('history');
+      } else {
+        if (vidSec) vidSec.classList.remove('active');
+        if (legHist) legHist.classList.add('active');
+        this.fetchAndRenderMaintenance();
+      }
+    }
     if (tabName === 'routing') { this.loadTruckDbCache().then(() => this.renderNaftalSystem()); }
     if (tabName === 'alertsSection') this.refreshAlerts();
     if (tabName === 'settings') { 
@@ -2829,6 +2849,10 @@ renderDecouchageList() {
   // --- RESTORED: FUEL & VIDANGE SECTION RENDERERS ---
   
   renderFuelSection() {
+    if (window.FuelCenter && typeof window.FuelCenter.render === 'function') {
+      window.FuelCenter.render();
+      return;
+    }
     this.fuelSectionContainer.innerHTML = '';
     let trucks = app.getAllTrucks().sort((a, b) => a.fuelPercentage - b.fuelPercentage);
     trucks = this.filterBySearch(trucks);
@@ -6412,9 +6436,11 @@ exportRefuelCSV() {
 
 
   goToPlanning(truckId) {
-    this.switchTab('routing');
-    this.naftalSelectedTrucks.add(truckId);
-    this.renderNaftalSystem();
+    if (window.FuelCenter && typeof window.FuelCenter.openPlannerFor === 'function') {
+      window.FuelCenter.openPlannerFor([String(truckId)]);
+      return;
+    }
+    this.switchTab('fuelSection');
   }
 
   openZoneManagementModal(activeTab) {

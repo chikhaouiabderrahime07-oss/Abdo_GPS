@@ -94,10 +94,11 @@
     var st = document.createElement('style');
     st.id = 'atelierCss';
     st.textContent = [
-      '.mt-subtabs{display:flex;gap:6px;margin-bottom:16px;padding:4px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:12px;width:fit-content;max-width:100%;flex-wrap:wrap}',
-      '.mt-subtab{border:none;background:transparent;color:var(--text-secondary);padding:9px 18px;border-radius:9px;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:8px}',
+      '.mt-subtabs{display:flex;gap:6px;margin-bottom:16px;padding:5px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:13px;width:fit-content;max-width:100%;flex-wrap:wrap}',
+      '.mt-subtab{border:none;background:transparent;color:var(--text-secondary);padding:9px 18px;border-radius:9px;font-weight:800;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:8px;transition:.15s}',
       '.mt-subtab:hover{background:var(--bg-hover);color:var(--text-primary)}',
-      '.mt-subtab.active{background:var(--warning);color:#0f172a}',
+      '.mt-subtab.active{background:linear-gradient(135deg,#1e3a8a,#1d4ed8);color:#fff;box-shadow:0 4px 12px rgba(30,58,138,.35)}',
+      '.mt-subtab.atelier-tab.active{background:linear-gradient(135deg,#881337,#be123c);color:#fff;box-shadow:0 4px 12px rgba(136,19,55,.35)}',
       '.at-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}',
       '.at-chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}',
       '.at-chip{padding:6px 12px;border-radius:20px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text-secondary);font-size:12px;font-weight:700;cursor:pointer}',
@@ -161,9 +162,11 @@
     var html = function (active) {
       return '<div class="mt-subtabs">' +
         '<button class="mt-subtab' + (active === 'vidange' ? ' active' : '') + '" onclick="switchTab(\'vidangeSection\')">' +
-        '<i class="fa-solid fa-oil-can"></i> Vidange / Garage externe</button>' +
-        '<button class="mt-subtab' + (active === 'atelier' ? ' active' : '') + '" onclick="switchTab(\'atelierSection\')">' +
-        '<i class="fa-solid fa-screwdriver-wrench"></i> Atelier Biskra</button></div>';
+        '<i class="fa-solid fa-screwdriver-wrench"></i> Garage Externe &amp; Validations</button>' +
+        '<button class="mt-subtab atelier-tab' + (active === 'atelier' ? ' active' : '') + '" onclick="switchTab(\'atelierSection\')">' +
+        '<i class="fa-solid fa-warehouse"></i> Atelier Biskra (Bons)</button>' +
+        '<button class="mt-subtab" onclick="switchTab(\'maintenanceHistory\')" style="border:1px solid rgba(136,19,55,.45);color:#fb7185">' +
+        '<i class="fa-solid fa-clock-rotate-left"></i> Historique &amp; DA (.docx)</button></div>';
     };
     var a = $('maintSubTabsVidange'); if (a) a.innerHTML = html('vidange');
     var b = $('maintSubTabsAtelier'); if (b) b.innerHTML = html('atelier');

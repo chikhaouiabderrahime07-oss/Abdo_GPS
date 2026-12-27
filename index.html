@@ -507,7 +507,12 @@
     .btn-dashboard.active { background: var(--primary) !important; color: #fff !important; border-color: var(--primary) !important; box-shadow: 0 1px 3px rgba(56,189,248,0.2); outline: none; }
     .btn-dashboard.active i { color: #fff !important; }
     .btn-calc.active { background: var(--warning-subtle); color: var(--warning); border-color: rgba(245,158,11,0.3) !important; }
-    .btn-history.active { background: var(--danger-subtle) !important; color: var(--danger) !important; border-color: rgba(239,68,68,0.3) !important; }
+    .btn-vidange-nav.active { background: linear-gradient(135deg,#b91c1c,#dc2626) !important; color: #fff !important; border-color: #ef4444 !important; box-shadow: 0 3px 12px rgba(220,38,38,.35); }
+    .btn-vidange-nav.active i { color: #fff !important; }
+    .btn-maint-nav.active { background: linear-gradient(135deg,#1e3a8a,#1d4ed8) !important; color: #fff !important; border-color: #3b82f6 !important; box-shadow: 0 3px 12px rgba(30,58,138,.4); }
+    .btn-maint-nav.active i { color: #fff !important; }
+    .btn-history.active { background: linear-gradient(135deg,#881337,#be123c) !important; color: #fff !important; border-color: #f43f5e !important; box-shadow: 0 3px 12px rgba(136,19,55,.4); }
+    .btn-history.active i { color: #fff !important; }
     .btn-admin.active { background: var(--info-glow); color: var(--info); border-color: rgba(139,92,246,0.3) !important; }
     .btn-audit { border: 1.5px solid var(--success); color: var(--success); background: var(--success-subtle); }
     .btn-audit:hover { background: rgba(16,185,129,0.15) !important; }
@@ -1215,26 +1220,26 @@
           </button>
       </div>
 
-      <!-- ⛽ Carburant & NAFTAL -->
+      <!-- ⛽ Carburant (NAFTAL masqué temporairement — retirer display:none pour réactiver) -->
       <div class="nav-group group-fuel">
-          <button class="tab-button" data-tab="fuelSection" onclick="switchTab('fuelSection')" title="Gestion & suivi des niveaux de carburant">
-              <i class="fa-solid fa-gas-pump" style="color:#f59e0b;"></i> <span>Carburant</span>
+          <button class="tab-button" data-tab="fuelSection" onclick="switchTab('fuelSection')" title="Espace Carburants &amp; Planificateur Multi-Destinations">
+              <i class="fa-solid fa-gas-pump" style="color:#f59e0b;"></i> <span>Carburants</span>
           </button>
-          <button class="tab-button btn-calc" data-tab="routing" onclick="switchTab('routing')" title="Cartes & Ravitaillement NAFTAL">
+          <button class="tab-button btn-calc" data-tab="routing" onclick="switchTab('routing')" title="Cartes & Ravitaillement NAFTAL" style="display:none;">
               <i class="fa-solid fa-credit-card" style="color:#38bdf8;"></i> <span>NAFTAL</span>
           </button>
       </div>
 
       <!-- 🔧 Maintenance & Atelier -->
       <div class="nav-group group-maintenance">
-          <button class="tab-button" data-tab="vidangePageSection" onclick="switchTab('vidangePageSection');if(window.VidangeCenter)VidangeCenter.mount()" title="Suivi &amp; planification des vidanges en temps réel">
-              <i class="fa-solid fa-oil-can" style="color:#f59e0b;"></i> <span>Vidanges</span>
+          <button class="tab-button btn-vidange-nav" data-tab="vidangePageSection" onclick="switchTab('vidangePageSection');if(window.VidangeCenter)VidangeCenter.mount()" title="Suivi &amp; planification des vidanges km en temps réel">
+              <i class="fa-solid fa-oil-can" style="color:#ef4444;"></i> <span>Vidanges</span>
           </button>
-          <button class="tab-button" data-tab="vidangeSection" onclick="switchTab('vidangeSection')" title="Maintenance externe, validation &amp; atelier Biskra">
-              <i class="fa-solid fa-screwdriver-wrench" style="color:#fb923c;"></i> <span>Maintenance</span>
+          <button class="tab-button btn-maint-nav" data-tab="vidangeSection" onclick="switchTab('vidangeSection')" title="Validations garage externe &amp; Atelier Biskra (Bons de réparation)">
+              <i class="fa-solid fa-screwdriver-wrench" style="color:#3b82f6;"></i> <span>Maintenance</span>
           </button>
-          <button class="tab-button btn-history" data-tab="maintenanceHistory" onclick="switchTab('vidangeSection');if(window.MaintenanceHub)MaintenanceHub.go('history')" title="Journal complet des vidanges et interventions">
-              <i class="fa-solid fa-clock-rotate-left" style="color:#94a3b8;"></i> <span>Historique</span>
+          <button class="tab-button btn-history" data-tab="maintenanceHistory" onclick="switchTab('maintenanceHistory')" title="Journal complet de l'historique &amp; téléchargement DA (.docx)">
+              <i class="fa-solid fa-clock-rotate-left" style="color:#fb7185;"></i> <span>Historique</span>
           </button>
       </div>
 
@@ -2198,10 +2203,7 @@
       </div>
     </div> <!-- END #byWilaya -->
     <div id="fuelSection" class="tab-content">
-      <div class="controls-section">
-        <h2 style="color: var(--accent-teal);"><i class="fa-solid fa-gas-pump"></i> Espace Carburants</h2>
-        <div id="fuelSectionContainer"></div>
-      </div>
+      <div id="fuelSectionContainer"></div>
     </div>
 
     <div id="routing" class="tab-content">
@@ -2385,7 +2387,7 @@
                 <button class="tab-button" id="btnReportDecouchage" onclick="ui.toggleReportView('decouchage')" style="border:1px solid var(--border);">
                     <i class="fa-solid fa-bed"></i> Audit Découchage
                 </button>
-                <button class="tab-button" id="btnReportNaftal" onclick="ui.toggleReportView('naftal')" style="border:1px solid rgba(139,92,246,0.2); background:var(--info-glow); color:var(--info);">
+                <button class="tab-button" id="btnReportNaftal" onclick="ui.toggleReportView('naftal')" style="display:none; border:1px solid rgba(139,92,246,0.2); background:var(--info-glow); color:var(--info);">
                     <i class="fa-solid fa-credit-card"></i> Rapport Naftal
                 </button>
                 <a href="zone-report.html" target="_blank" class="tab-button" style="border:1px solid rgba(45,212,191,0.4); background:rgba(45,212,191,0.1); color:#2dd4bf; text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-weight:700; padding:6px 12px; border-radius:6px;" title="Ouvrir Mission Control Zone">
@@ -3330,26 +3332,27 @@ window.addEventListener('unhandledrejection', function(e) {
     }
   </script>
 
-  <script src="algeria-map.js?v=13"></script> 
+  <script src="algeria-map.js?v=14"></script> 
   <script src="geocode.js"></script>
   <script src="excel-export-engine.js"></script>
   <script src="app.js?v=20261207"></script>
-  <script src="ui.js?v=20261227"></script>
+  <script src="ui.js?v=20261228"></script>
   <script src="transport-report.js"></script>
   <script src="notifications.js" defer></script>
   <script src="driver-scoring.js" defer></script>
   <script src="pdf-generator.js" defer></script>
-  <script src="maintenance-atelier.js?v=5"></script>
+  <script src="maintenance-atelier.js?v=6"></script>
     <script src="maintenance-atelier-plus.js?v=1"></script>
-    <script src="vidange-center.js?v=7"></script>
-    <script src="vidange-smart-ui.js?v=1"></script>
-    <script src="maintenance-hub.js?v=11"></script>
+    <script src="vidange-center.js?v=8"></script>
+    <script src="vidange-smart-ui.js?v=2"></script>
+    <script src="maintenance-hub.js?v=12"></script>
     <script src="email-alerts-ui.js?v=7"></script>
   <script src="atelier-export.js?v=1"></script>
   <script src="superuser-gate-ui.js?v=3"></script>
   <script src="gasoil-reports-plus.js?v=1"></script>
-  <script src="algeria-map-plus.js?v=1"></script>
-  <script src="ai-chatbot-ui.js?v=4"></script>
+  <script src="fuel-center.js?v=1"></script>
+  <script src="algeria-map-plus.js?v=3"></script>
+  <script src="ai-chatbot-ui.js?v=7"></script>
 
   <script>
     function switchTab(tab) { if(ui) ui.switchTab(tab); }
@@ -4727,8 +4730,8 @@ setTimeout(function() {
     const cmdActions = [
       { label: 'Dashboard', icon: 'fa-chart-pie', action: () => switchTab('dashboard'), keywords: 'accueil home dashboard' },
       { label: 'Carte & GPS', icon: 'fa-map', action: () => switchTab('byWilaya'), keywords: 'map carte gps wilaya' },
-      { label: 'Carburant', icon: 'fa-gas-pump', action: () => switchTab('fuelSection'), keywords: 'fuel gasoil carburant' },
-      { label: 'Calculateur Trajet', icon: 'fa-calculator', action: () => switchTab('routing'), keywords: 'calcul trajet route' },
+      { label: 'Espace Carburants & Multi-Destinations', icon: 'fa-gas-pump', action: () => switchTab('fuelSection'), keywords: 'fuel gasoil carburant multi destination trajet calcul' },
+      // { label: 'NAFTAL', icon: 'fa-credit-card', action: () => switchTab('routing'), keywords: 'naftal carte' }, // Temporarily hidden
       { label: 'Vidanges', icon: 'fa-oil-can', action: () => switchTab('vidangePageSection'), keywords: 'vidange huile oil' },
       { label: 'Atelier Biskra (bons de réparation)', icon: 'fa-screwdriver-wrench', action: () => switchTab('atelierSection'), keywords: 'maintenance atelier biskra bon reparation panne suivi ordre' },
       { label: 'Historique Maintenance', icon: 'fa-clipboard-check', action: () => switchTab('maintenanceHistory'), keywords: 'historique maintenance' },

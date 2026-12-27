@@ -45,7 +45,8 @@
     isolated: false,
     hudFilter: 'all',
     destCalc: null,       // { name, lat, lng, roundTrip, rows[] }
-    multiTrackIds: []
+    multiTrackIds: [],
+    stopMarkers: []
   };
 
   function $(id) { return document.getElementById(id); }
@@ -184,6 +185,15 @@
   function applyMarkerVisibility() {
     var am = window.AlgeriaMap;
     if (!am || !am.markers) return;
+    // Never un-hide live fleet markers while a truck history route playback is active!
+    if (am.historyPoints && am.historyPoints.length > 0) {
+      Object.keys(am.markers).forEach(function (id) {
+        var mk = am.markers[id];
+        var el = mk && mk.getElement ? mk.getElement() : null;
+        if (el) el.style.display = 'none';
+      });
+      return;
+    }
     var all = allTrucks();
     var byId = {};
     all.forEach(function (t) { byId[String(t.id || t.deviceId)] = t; });
@@ -200,7 +210,9 @@
       else if (S.hudFilter === 'gps_cut') passHud = t && t.isGpsCut;
 
       var isSel = S.selected.has(String(id));
-      var visible = passHud && (!S.isolated || !S.selected.size || isSel);
+      var visible = S.isolated
+        ? (S.selected.size ? isSel : passHud)
+        : passHud;
       el.style.display = visible ? '' : 'none';
       el.style.filter = isSel ? 'drop-shadow(0 0 8px #38bdf8)' : '';
       el.style.zIndex = isSel ? '15' : '';
@@ -310,6 +322,8 @@
       if (am.map.getSource(id)) am.map.removeSource(id);
     });
     S.multiTrackIds = [];
+    (S.stopMarkers || []).forEach(function (m) { try { m.remove(); } catch (_) {} });
+    S.stopMarkers = [];
   }
 
   function closeModal() { var e = $('ampOv'); if (e) e.remove(); }
@@ -338,22 +352,67 @@
       '<label style="display:block;font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:4px">Destination (Wilaya ou Site)</label>' +
       '<select id="ampDestSel" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg-deep,#0a101d);color:var(--text-primary);font-size:13px">' + opts + '</select>' +
       '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer;font-size:12.5px"><input id="ampRoundTrip" type="checkbox" style="width:16px;height:16px;accent-color:#10b981"> <b>Aller-Retour (×2 distance &amp; gasoil)</b></label>' +
-      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">' +
-        '<button class="amp-btn" onclick="MapPlus.closeModal()">Annuler</button>' +
-        '<button class="amp-btn ok" onclick="MapPlus.runDestFuelCalc()"><i class="fa-solid fa-calculator"></i> Calculer &amp; Afficher sur Carte</button>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px;flex-wrap:wrap">' +
+        '<button class="amp-btn pri" onclick="MapPlus.openProMultiDest()"><i class="fa-solid fa-route"></i> Mode Multi-Destinations Pro</button>' +
+        '<div style="display:flex;gap:8px">' +
+          '<button class="amp-btn" onclick="MapPlus.closeModal()">Annuler</button>' +
+          '<button class="amp-btn ok" onclick="MapPlus.runDestFuelCalc()"><i class="fa-solid fa-calculator"></i> Calculer &amp; Afficher sur Carte</button>' +
+        '</div>' +
       '</div>'
     );
   }
 
-  function runDestFuelCalc() {
-    var raw = $('ampDestSel') ? $('ampDestSel').value : '';
-    var rt = $('ampRoundTrip') ? $('ampRoundTrip').checked : false;
-    closeModal();
-    var m = raw.match(/^(?:site|wil):([-\d.]+),([-\d.]+)\|(.*)$/);
-    if (!m) return;
-    var dLat = parseFloat(m[1]), dLng = parseFloat(m[2]), dName = m[3];
-    var targets = getSelectedTrucks();
-    if (!targets.length) targets = allTrucks();
+  function normText(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  }
+
+  function truckCodeKey(s) {
+    var m = normText(s).replace(/\s+/g, '').match(/^t0*(\d+)$/);
+    return m ? ('t' + parseInt(m[1], 10)) : '';
+  }
+
+  function matchTruckIdsByNames(names) {
+    var list = allTrucks();
+    var ids = [];
+    var seen = new Set();
+    var addId = function (t) {
+      var id = String(t.id || t.deviceId || '');
+      if (id && !seen.has(id)) { seen.add(id); ids.push(id); }
+    };
+    (names || []).forEach(function (raw) {
+      var q = normText(raw);
+      if (!q) return;
+      var qc = q.replace(/\s+/g, '');
+      var qCode = truckCodeKey(qc);
+      var qEsc = qc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var boundaryRe = new RegExp('(^|[^a-z0-9])' + qEsc + '([^a-z0-9]|$)', 'i');
+
+      // Pass 1: Strict exact / code-token match (T01 NEVER matches T010)
+      var exact = list.filter(function (t) {
+        var tn = normText(t.name);
+        var tc = tn.replace(/\s+/g, '');
+        if (String(t.id || t.deviceId) === String(raw).trim() || tc === qc || tn === q) return true;
+        if (qCode) {
+          var firstTok = tn.split(/[\s\-_/]+/)[0] || '';
+          if (truckCodeKey(tc) === qCode || truckCodeKey(firstTok) === qCode) return true;
+        }
+        return boundaryRe.test(tn);
+      });
+      if (exact.length) { exact.forEach(addId); return; }
+
+      // Pass 2: Fallback substring match
+      list.filter(function (t) {
+        var tn = normText(t.name);
+        return tn.indexOf(q) >= 0 || tn.replace(/\s+/g, '').indexOf(qc) >= 0;
+      }).forEach(addId);
+    });
+    return ids;
+  }
+
+  function computeAndRenderDest(dLat, dLng, dName, rt, explicitTargets) {
+    var targets = (Array.isArray(explicitTargets) && explicitTargets.length) ? explicitTargets : getSelectedTrucks();
+    if (!targets.length && !Array.isArray(explicitTargets)) targets = allTrucks();
+    if (!targets.length) { toast('Aucun camion correspondant trouvé pour le calcul.', 'warning'); return; }
 
     var priceL = (typeof FLEET_CONFIG !== 'undefined' && FLEET_CONFIG.DEFAULT_TRUCK_CONFIG && FLEET_CONFIG.DEFAULT_TRUCK_CONFIG.fuelPricePerLiter) || 29;
     var rows = targets.filter(function (t) { return t.coordinates && t.coordinates.lat && t.coordinates.lng; }).map(function (t, idx) {
@@ -381,7 +440,7 @@
 
     // Draw lines on Mapbox map
     var am = window.AlgeriaMap;
-    if (am && am.map) {
+    if (am && am.map && am.map.isStyleLoaded && am.map.isStyleLoaded()) {
       clearMapExtraLines();
       var features = rows.map(function (r) {
         return {
@@ -440,6 +499,101 @@
           '<button class="amp-btn ai" onclick="MapPlus.askAiDest()"><i class="fa-solid fa-robot"></i> IA</button>' +
         '</div>';
     }
+  }
+
+  function runDestFuelCalc() {
+    var raw = $('ampDestSel') ? $('ampDestSel').value : '';
+    var rt = $('ampRoundTrip') ? $('ampRoundTrip').checked : false;
+    closeModal();
+    var m = raw.match(/^(?:site|wil):([-\d.]+),([-\d.]+)\|(.*)$/);
+    if (!m) return;
+    computeAndRenderDest(parseFloat(m[1]), parseFloat(m[2]), m[3], rt, null);
+  }
+
+  function resolveDestinationCoords(destQuery) {
+    var q = normText(destQuery);
+    if (!q) return null;
+    var sites = (typeof FLEET_CONFIG !== 'undefined' && Array.isArray(FLEET_CONFIG.CUSTOM_LOCATIONS)) ? FLEET_CONFIG.CUSTOM_LOCATIONS : [];
+    for (var i = 0; i < sites.length; i++) {
+      var sn = normText(sites[i].name);
+      if (sn && (sn === q || sn.indexOf(q) >= 0 || q.indexOf(sn) >= 0)) {
+        return { lat: parseFloat(sites[i].lat), lng: parseFloat(sites[i].lng), name: sites[i].name };
+      }
+    }
+    for (var j = 0; j < WILAYAS.length; j++) {
+      var wn = normText(WILAYAS[j].n);
+      if (wn === q || wn.indexOf(q) >= 0 || q.indexOf(wn) >= 0) {
+        return { lat: WILAYAS[j].lat, lng: WILAYAS[j].lng, name: WILAYAS[j].n };
+      }
+    }
+    return null;
+  }
+
+  function drawTripForTrucks(names, destination, roundTrip) {
+    var matchedCount = selectByNames(names, { isolate: true, fit: false });
+    if (Array.isArray(names) && names.length && !matchedCount) {
+      toast('Camion(s) introuvable(s) sur la carte : ' + names.join(', '), 'warning');
+      return false;
+    }
+    var dest = resolveDestinationCoords(destination);
+    if (!dest) {
+      toast('Destination introuvable sur la carte : ' + destination, 'warning');
+      return false;
+    }
+    var targets = getSelectedTrucks();
+    computeAndRenderDest(dest.lat, dest.lng, dest.name, !!roundTrip, targets);
+    applyMarkerVisibility();
+    return true;
+  }
+
+  function openProMultiDest() {
+    closeModal();
+    var ids = Array.from(S.selected);
+    if (window.FuelCenter && typeof window.FuelCenter.openPlannerFor === 'function') {
+      window.FuelCenter.openPlannerFor(ids);
+    }
+  }
+
+  function drawMultiStopRoute(payload) {
+    if (!payload || !Array.isArray(payload.routes) || !payload.routes.length) return;
+    if (payload.truckNames && payload.truckNames.length) {
+      selectByNames(payload.truckNames, { isolate: true, fit: false });
+    }
+    var am = window.AlgeriaMap;
+    if (!am || !am.map) return;
+    clearMapExtraLines();
+
+    var bounds = typeof mapboxgl !== 'undefined' ? new mapboxgl.LngLatBounds() : null;
+    payload.routes.forEach(function (rt, idx) {
+      if (!Array.isArray(rt.coords) || rt.coords.length < 2) return;
+      var lid = 'amp-mstop-' + idx;
+      am.map.addSource(lid, { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: rt.coords } } });
+      am.map.addLayer({
+        id: lid, type: 'line', source: lid,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': rt.color || LINE_COLORS[idx % LINE_COLORS.length], 'line-width': 4, 'line-opacity': 0.92 }
+      });
+      S.multiTrackIds.push(lid);
+      if (bounds) rt.coords.forEach(function (c) { bounds.extend(c); });
+    });
+
+    if (typeof mapboxgl !== 'undefined' && Array.isArray(payload.stops)) {
+      payload.stops.forEach(function (st, idx) {
+        if (!Number.isFinite(st.lat) || !Number.isFinite(st.lng)) return;
+        var el = document.createElement('div');
+        el.style.cssText = 'width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,#ef4444,#f97316);color:#fff;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center;border:2.5px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.45);cursor:pointer';
+        el.textContent = String(idx + 1);
+        var mk = new mapboxgl.Marker(el)
+          .setLngLat([st.lng, st.lat])
+          .setPopup(new mapboxgl.Popup({ offset: 18 }).setHTML('<b>Étape ' + (idx + 1) + ' — ' + esc(st.name) + '</b>'))
+          .addTo(am.map);
+        S.stopMarkers.push(mk);
+        if (bounds) bounds.extend([st.lng, st.lat]);
+      });
+    }
+    if (bounds) am.map.fitBounds(bounds, { padding: 80, duration: 900 });
+    applyMarkerVisibility();
+    toast('🗺️ Itinéraire Multi-Destinations isolé affiché sur la carte !', 'success');
   }
 
   function closeDestDrawer() {
@@ -656,6 +810,40 @@
     window.FleetAIChat.openWithPrompt('Combien de gasoil faut-il pour envoyer ' + names + ' vers ' + S.destCalc.name + (S.destCalc.roundTrip ? ' en aller-retour' : '') + ' et génère-moi un fichier Excel détaillé ?');
   }
 
+  function selectByNames(names, opts) {
+    opts = opts || {};
+    var shouldIsolate = opts.isolate !== false;
+    var am = window.AlgeriaMap;
+    if (am && am.historyPoints && am.historyPoints.length && typeof am.clearHistory === 'function') {
+      am.clearHistory();
+    }
+    var ids = matchTruckIdsByNames(names);
+    S.selected.clear();
+    ids.forEach(function (id) { S.selected.add(String(id)); });
+    S.hudFilter = 'all';
+    S.isolated = !!(shouldIsolate && S.selected.size > 0);
+    if (am && S.isolated) am.selectedTruck = null;
+    clearMapExtraLines();
+    decorateSidebarCheckboxes();
+    updateHud();
+    updateDock();
+    applyMarkerVisibility();
+    if (opts.fit !== false && S.selected.size) fitSelected();
+    // Re-apply shortly after in case Mapbox/markers finish rendering after tab switch
+    setTimeout(function () {
+      applyMarkerVisibility();
+      if (opts.fit !== false && S.selected.size) fitSelected();
+    }, 380);
+    if (S.selected.size === 1 && am && am.markers) {
+      var soleId = ids[0];
+      var mk = am.markers[soleId];
+      if (mk && mk.getPopup && mk.getPopup() && !mk.getPopup().isOpen()) {
+        try { mk.togglePopup(); } catch (_) {}
+      }
+    }
+    return S.selected.size;
+  }
+
   function hookMap() {
     ensureOverlays();
     updateHud();
@@ -670,11 +858,23 @@
         applyMarkerVisibility();
         return r;
       };
+      if (typeof window.AlgeriaMap.updateMarkers === 'function') {
+        var origUpd = window.AlgeriaMap.updateMarkers.bind(window.AlgeriaMap);
+        window.AlgeriaMap.updateMarkers = function (trucks) {
+          var r = origUpd(trucks);
+          decorateSidebarCheckboxes();
+          updateHud();
+          updateDock();
+          applyMarkerVisibility();
+          return r;
+        };
+      }
     }
     setInterval(function () {
       if ($('gpsMapLayout') && $('gpsMapLayout').style.display !== 'none') {
         updateHud();
         decorateSidebarCheckboxes();
+        if (S.isolated && S.selected.size) applyMarkerVisibility();
       }
     }, 5000);
   }
@@ -688,6 +888,9 @@
     setHudFilter: setHudFilter,
     openDestFuelModal: openDestFuelModal,
     runDestFuelCalc: runDestFuelCalc,
+    drawTripForTrucks: drawTripForTrucks,
+    openProMultiDest: openProMultiDest,
+    drawMultiStopRoute: drawMultiStopRoute,
     closeDestDrawer: closeDestDrawer,
     overlayMultiTracks: overlayMultiTracks,
     openReportsModal: openReportsModal,
@@ -698,14 +901,8 @@
     askAiDest: askAiDest,
     closeModal: closeModal,
     getSelectedNames: function () { return getSelectedTrucks().map(function (t) { return t.name; }); },
-    selectByNames: function (names) {
-      var up = (names || []).map(function (n) { return String(n).toUpperCase().trim(); });
-      S.selected.clear();
-      allTrucks().forEach(function (t) {
-        if (up.some(function (u) { return String(t.name || '').toUpperCase().indexOf(u) >= 0; })) S.selected.add(String(t.id));
-      });
-      decorateSidebarCheckboxes(); updateDock(); applyMarkerVisibility(); fitSelected();
-    }
+    selectByNames: selectByNames,
+    isolateByNames: function (names) { return selectByNames(names, { isolate: true }); }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(hookMap, 600); });

@@ -154,16 +154,20 @@ fetchAddress: function(lat, lng, targetElement) {
     // =========================================================
 
     // 1. Draw Route & Setup
-    drawRoute: function(points, coords) {
-        // ── STYLE GUARD: Mapbox style can take 30+ seconds to load.
-        // If drawRoute is called before the style is ready, defer and retry.
+    drawRoute: function(points, coords, _retryCount) {
         if (!this.map || !this.map.isStyleLoaded()) {
-            console.warn('[AlgeriaMap] Style not ready — deferring drawRoute...');
+            const tries = (_retryCount || 0) + 1;
+            if (tries > 20) return;
             const _self = this;
-            this.map.once('style.load', function() {
-                console.log('[AlgeriaMap] Style loaded — executing deferred drawRoute.');
-                _self.drawRoute(points, coords);
-            });
+            if (this.map && tries === 1) {
+                this.map.once(idle, function() {
+                    if (_self.map && _self.map.isStyleLoaded()) _self.drawRoute(points, coords, tries);
+                });
+            }
+            setTimeout(function() {
+                if (_self.map && _self.map.isStyleLoaded()) _self.drawRoute(points, coords, tries);
+                else if (tries < 20) _self.drawRoute(points, coords, tries);
+            }, 350);
             return;
         }
 

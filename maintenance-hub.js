@@ -12,7 +12,7 @@
   'use strict';
 
   var S = {
-    view: 'todo',            // todo | pending | truck | history
+    view: 'pending',         // pending | history | truck | todo
     logs: [], loadedAt: 0, loading: false, error: '',
     todoFilter: 'all',       // all | urgent | soon | ok | nohist
     search: '',
@@ -158,9 +158,16 @@
       '.mh-kpi:hover{transform:translateY(-2px)}',
       '.mh-kpi b{display:block;font-size:23px;font-weight:800;line-height:1.15;color:var(--k,#64748b)}',
       '.mh-kpi span{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--c-m);font-weight:700}',
+      '.mh-banner{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:15px 18px;border-radius:14px;margin-bottom:14px;color:#fff;box-shadow:0 8px 24px rgba(15,23,42,.22)}',
+      '.mh-banner.blue{background:linear-gradient(135deg,#0f172a 0%,#1e3a8a 58%,#1d4ed8 100%);border:1px solid rgba(59,130,246,.4)}',
+      '.mh-banner.grenat{background:linear-gradient(135deg,#4c0519 0%,#881337 55%,#1e3a8a 100%);border:1px solid rgba(244,63,94,.4)}',
+      '.mh-banner h3{margin:0;font-size:17px;font-weight:900;color:#fff;display:flex;align-items:center;gap:9px}',
+      '.mh-banner p{margin:3px 0 0;font-size:12px;color:rgba(255,255,255,.82)}',
       '.mh-tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--c-b);padding-bottom:11px;align-items:center}',
-      '.mh-tab{padding:8px 16px;border-radius:999px;border:1.5px solid var(--c-b);background:var(--c-bg);color:var(--c-m);font-weight:700;font-size:12px;cursor:pointer;font-family:inherit;transition:.15s}',
-      '.mh-tab.on{background:#f59e0b;border-color:#f59e0b;color:#111}',
+      '.mh-tab{padding:8px 16px;border-radius:999px;border:1.5px solid var(--c-b);background:var(--c-bg);color:var(--c-m);font-weight:800;font-size:12px;cursor:pointer;font-family:inherit;transition:.15s}',
+      '.mh-tab:hover{border-color:#1e3a8a;color:var(--c-t)}',
+      '.mh-tab.on{background:linear-gradient(135deg,#1e3a8a,#1d4ed8);border-color:#1d4ed8;color:#fff;box-shadow:0 4px 12px rgba(30,58,138,.35)}',
+      '.mh-tab.grenat.on{background:linear-gradient(135deg,#881337,#be123c);border-color:#be123c;color:#fff;box-shadow:0 4px 12px rgba(136,19,55,.35)}',
       '.mh-tab i{margin-right:6px}',
       '.mh-tab em{font-style:normal;background:rgba(15,23,42,.22);color:inherit;border-radius:9px;padding:1px 7px;margin-left:6px;font-size:10px;font-weight:800}',
       '.mh-tab em.hot{background:#ef4444;color:#fff}',
@@ -191,10 +198,13 @@
       '.mh-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}',
       '.mh-btn{padding:6px 11px;border-radius:8px;border:1px solid var(--c-b);background:var(--c-bg);color:var(--c-t);font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:.12s}',
       '.mh-btn:hover{border-color:#0284c7}',
-      '.mh-btn.ok{background:#16a34a;border-color:#16a34a;color:#fff}',
-      '.mh-btn.da{background:#0284c7;border-color:#0284c7;color:#fff}',
-      '.mh-btn.warn{background:#f59e0b;border-color:#f59e0b;color:#111}',
-      '.mh-btn.bad{color:#ef4444;border-color:rgba(239,68,68,.4)}',
+      '.mh-btn.ok{background:#059669;border-color:#059669;color:#fff}',
+      '.mh-btn.da{background:#1e3a8a;border-color:#1e3a8a;color:#fff}',
+      '.mh-btn.da:hover{background:#1d4ed8;border-color:#1d4ed8}',
+      '.mh-btn.warn{background:linear-gradient(135deg,#881337,#be123c);border-color:#be123c;color:#fff}',
+      '.mh-btn.warn:hover{filter:brightness(1.1)}',
+      '.mh-btn.bad{background:rgba(220,38,38,.12);color:#dc2626;border-color:rgba(220,38,38,.45)}',
+      '.mh-btn.bad:hover{background:#dc2626;color:#fff}',
       '.mh-btn.grow{flex:1;justify-content:center}',
       '.mh-btn[disabled]{opacity:.5;cursor:wait}',
       '.mh-empty{text-align:center;padding:44px 16px;color:var(--c-m);grid-column:1/-1}',
@@ -251,11 +261,9 @@
       S.loadedAt = Date.now(); S.error = '';
     } catch (e) { S.error = e.message; }
     S.loading = false;
-    if ($('mhMainRoot') && S.view === 'history') {
+    if ($('mhMainRoot') && isFilterFocused()) {
       updateHeaderCounts();
-      if (!isFilterFocused()) refreshJournalBody();
-    } else if ($('mhMainRoot') && isFilterFocused()) {
-      updateHeaderCounts();
+      if (S.view === 'history') refreshJournalBody();
     } else {
       render();
     }
@@ -330,31 +338,63 @@
     if (th) { th.textContent = c.readyDa || ''; th.style.display = c.readyDa ? '' : 'none'; }
   }
 
+  function syncNavHighlight() {
+    var vidSec = $('vidangeSection');
+    if (!vidSec || !vidSec.classList.contains('active')) return;
+    var mBtn = document.querySelector('[data-tab="vidangeSection"]');
+    var hBtn = document.querySelector('[data-tab="maintenanceHistory"]');
+    if (S.view === 'history') {
+      if (mBtn) mBtn.classList.remove('active');
+      if (hBtn) hBtn.classList.add('active');
+    } else {
+      if (hBtn) hBtn.classList.remove('active');
+      if (mBtn) mBtn.classList.add('active');
+    }
+  }
+
   function render() {
     var el = root(); if (!el) return;
     css(); ensureExtraCss();
+    syncNavHighlight();
     var c = counts();
     var kp = function (id, v, l, color, view, extra) {
       return '<div class="mh-kpi" style="--k:' + color + '" onclick="MaintenanceHub.go(\'' + view + '\'' + (extra ? ',\'' + extra + '\'' : '') + ')"><b id="' + id + '">' + v + '</b><span>' + l + '</span></div>';
     };
-    var tab = function (v, ic, l, n, hot) {
-      return '<button class="mh-tab' + (S.view === v ? ' on' : '') + '" onclick="MaintenanceHub.go(\'' + v + '\')"><i class="fa-solid ' + ic + '"></i>' + l +
+    var tab = function (v, ic, l, n, hot, extraCls) {
+      return '<button class="mh-tab' + (extraCls ? ' ' + extraCls : '') + (S.view === v ? ' on' : '') + '" onclick="MaintenanceHub.go(\'' + v + '\')"><i class="fa-solid ' + ic + '"></i>' + l +
         '<em id="mhTabEm_' + v + '"' + (hot ? ' class="hot"' : '') + (n ? '' : ' style="display:none"') + '>' + (n || '') + '</em></button>';
     };
-    var h = '<div id="mhMainRoot" class="mh"><div class="mh-kpis">' +
-      kp('mhKpiUrgent', c.urgent, 'Vidanges urgentes', '#ef4444', 'todo', 'urgent') +
-      kp('mhKpiSoon', c.soon, 'Bientôt dues', '#f59e0b', 'todo', 'soon') +
-      kp('mhKpiPending', c.pending, 'À valider', c.pending ? '#0284c7' : '#16a34a', 'pending') +
-      kp('mhKpiReady', c.readyDa, 'Journal (prêtes DA)', '#16a34a', 'history') +
+    var isHist = S.view === 'history';
+    var bannerHtml = isHist
+      ? '<div class="mh-banner grenat">' +
+          '<div><h3><i class="fa-solid fa-clock-rotate-left"></i> Historique Complet — Maintenance, Vidanges &amp; DA (.docx)</h3>' +
+          '<p>Consultez toutes les opérations passées, filtrez par camion/site/date et téléchargez vos Demandes de Service (.docx).</p></div>' +
+          '<div class="mh-acts">' +
+            '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="ui.openVidangeScanModal()"><i class="fa-solid fa-satellite-dish"></i> Scan GPS</button>' +
+            '<button class="mh-btn" style="background:#dc2626;color:#fff;border-color:#dc2626" onclick="MaintenanceHub.newVidange()"><i class="fa-solid fa-plus"></i> Ajouter Opération</button>' +
+            '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="MaintenanceHub.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
+          '</div>' +
+        '</div>'
+      : '<div class="mh-banner blue">' +
+          '<div><h3><i class="fa-solid fa-screwdriver-wrench"></i> Maintenance — Validations Garage Externe</h3>' +
+          '<p>Validez les entrées atelier détectées par GPS, consultez la fiche d\'un camion ou basculez vers Atelier Biskra ci-dessus.</p></div>' +
+          '<div class="mh-acts">' +
+            '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="ui.openVidangeScanModal()"><i class="fa-solid fa-satellite-dish"></i> Scan GPS</button>' +
+            '<button class="mh-btn" style="background:#9f1239;color:#fff;border-color:#be123c" onclick="MaintenanceHub.newVidange()"><i class="fa-solid fa-plus"></i> Nouvelle Intervention</button>' +
+            '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="MaintenanceHub.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
+          '</div>' +
+        '</div>';
+
+    var h = '<div id="mhMainRoot" class="mh">' + bannerHtml + '<div class="mh-kpis">' +
+      kp('mhKpiPending', c.pending, 'À valider maintenant', c.pending ? '#dc2626' : '#059669', 'pending') +
+      kp('mhKpiReady', c.readyDa, 'Historique (prêtes DA)', '#881337', 'history') +
+      kp('mhKpiUrgent', c.urgent, 'Vidanges urgentes', '#dc2626', 'todo', 'urgent') +
+      kp('mhKpiSoon', c.soon, 'Vidanges bientôt dues', '#1e3a8a', 'todo', 'soon') +
       '</div><div class="mh-tabs">' +
-      tab('todo', 'fa-oil-can', 'Flotte') +
       tab('pending', 'fa-inbox', 'À valider', c.pending, c.pending > 0) +
+      tab('history', 'fa-clock-rotate-left', 'Historique & DA (.docx)', c.readyDa, false, 'grenat') +
       tab('truck', 'fa-truck', 'Fiche camion') +
-      tab('history', 'fa-table-list', 'Journal & DA (.docx)', c.readyDa, false) +
-      '<span style="flex:1"></span>' +
-      '<button class="mh-btn" onclick="ui.openVidangeScanModal()"><i class="fa-solid fa-satellite-dish"></i> Scan GPS</button>' +
-      '<button class="mh-btn warn" onclick="MaintenanceHub.newVidange()"><i class="fa-solid fa-plus"></i> Nouvelle intervention</button>' +
-      '<button class="mh-btn" onclick="MaintenanceHub.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
+      tab('todo', 'fa-oil-can', 'État Flotte') +
       '</div>';
     if (S.error) h += '<div class="mh-insight bad">Erreur de chargement : ' + esc(S.error) + '</div>';
     if (S.view === 'todo') h += viewTodo();
@@ -774,9 +814,13 @@
     '</div>' +
     '<div id="mhBulkMount">' + bulkBarInnerHtml() + '</div>' +
     '<div id="mhJournalBodyWrap">' +
-      (list.length
-        ? renderJournalTable(list, true, null)
-        : '<div class="mh-twrap"><div class="mh-empty"><i class="fa-solid fa-filter-circle-xmark"></i>Aucune prestation ne correspond aux filtres actifs.</div></div>') +
+      (S.loading && !S.logs.length
+        ? '<div class="mh-twrap"><div class="mh-empty"><i class="fa-solid fa-spinner fa-spin" style="opacity:1;color:#1d4ed8"></i>Chargement de l\'historique complet…</div></div>'
+        : (list.length
+          ? renderJournalTable(list, true, null)
+          : '<div class="mh-twrap"><div class="mh-empty"><i class="fa-solid fa-filter-circle-xmark"></i>' +
+            (S.logs.length ? 'Aucune prestation ne correspond aux filtres actifs. <button type="button" class="mh-btn da" style="margin-left:8px" onclick="MaintenanceHub.resetJFilters()">Tout afficher</button>' : 'Aucune opération enregistrée pour le moment. Lancez un <b>Scan GPS</b> ou cliquez <b>Ajouter Opération</b>.') +
+          '</div></div>')) +
     '</div>';
     return h;
   }
@@ -1282,7 +1326,7 @@
     S.view = v;
     if (v === 'todo' && extra) S.todoFilter = extra;
     render();
-    if (!S.loadedAt && !S.loading) load(false);
+    if ((!S.loadedAt || !S.logs.length) && !S.loading) load(true);
   }
   function setTodo(v) { S.todoFilter = v; render(); }
   function setSearch(v) {

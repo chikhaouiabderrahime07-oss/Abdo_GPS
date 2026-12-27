@@ -62,7 +62,7 @@ function registerRoutes(app, deps) {
     RepairOrder, VehicleReference, TransportReportEntry, emailAlerts,
     getSettings, getTruckConfig, calculateVidangeStatus,
     resolveLocationName, getLiveTrucksSnapshot, fetchGpsHistoryWindow,
-    parseGpsDateTimeFlexible, httpFetch, getDefaultGeminiKeys
+    normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, httpFetch, getDefaultGeminiKeys
   } = deps;
 
   const doFetch = httpFetch || global.fetch;
@@ -97,7 +97,9 @@ function registerRoutes(app, deps) {
     return null;
   }
 
-  async function buildFleetDataset() {
+  let fleetCache = { data: null, at: 0 };
+  async function buildFleetDataset(force = false) {
+    if (!force && fleetCache.data && (Date.now() - fleetCache.at) < 20000) return fleetCache.data;
     const s = (getSettings && getSettings()) || {};
     const [dbTrucks, liveArr, allVid] = await Promise.all([
       Truck.find({ deviceId: { $nin: [null, '', 'undefined', 'null'] } }).lean(),
@@ -108,18 +110,22 @@ function registerRoutes(app, deps) {
     const lastVidMap = new Map();
     allVid.forEach((v) => { const id = String(v.deviceId || ''); if (id && !lastVidMap.has(id)) lastVidMap.set(id, v); });
     const dbMap = new Map(dbTrucks.map((d) => [String(d.deviceId), d]));
+    const dbByName = new Map();
+    dbTrucks.forEach((d) => { const nk = normStr(d.truckName); if (nk && !dbByName.has(nk)) dbByName.set(nk, d); });
     const liveMap = new Map();
     (Array.isArray(liveArr) ? liveArr : []).forEach((t) => {
-      const id = String(t.imei || t.id || t.deviceId || '');
-      if (id) liveMap.set(id, t);
+      const id = String(t.imei || t.id || t.deviceId || '').trim();
+      if (id && id !== 'undefined' && id !== 'null') liveMap.set(id, t);
     });
 
-    const ids = Array.from(new Set([...liveMap.keys(), ...dbMap.keys()]));
-    return ids.map((id) => {
+    // Strict active fleet parity with live GPS feed (prevents stale/deleted Mongo Truck docs from inflating 80 -> 82!)
+    const ids = liveMap.size > 0 ? Array.from(liveMap.keys()) : Array.from(dbMap.keys());
+    const computed = ids.map((id) => {
       const live = liveMap.get(id) || {};
-      const db = dbMap.get(id) || {};
       const cfg = (getTruckConfig && getTruckConfig(id)) || {};
-      const name = live.name || db.truckName || id;
+      const liveName = cfg.alias || live.name || '';
+      const db = dbMap.get(id) || (liveName ? dbByName.get(normStr(liveName)) : null) || {};
+      const name = liveName || db.truckName || id;
       const lat = parseFloat(live.lat ?? db.lat ?? 0) || 0;
       const lng = parseFloat(live.lng ?? db.lng ?? 0) || 0;
       const speed = Math.round(parseFloat(live.speed ?? db.speed ?? 0) || 0);
@@ -183,20 +189,54 @@ function registerRoutes(app, deps) {
         situation: db.situation || 'disponible'
       };
     });
+    fleetCache = { data: computed, at: Date.now() };
+    return computed;
+  }
+
+  function extractTruckCodeKey(str) {
+    const m = normStr(str).replace(/\s+/g, '').match(/^t0*(\d+)$/);
+    return m ? ('t' + parseInt(m[1], 10)) : '';
   }
 
   function filterTrucksByNames(fleet, names) {
     if (!Array.isArray(names) || !names.length) return fleet;
     const lowered = names.map((n) => normStr(n)).filter(Boolean);
     if (!lowered.length || lowered.includes('all') || lowered.includes('tous')) return fleet;
-    return fleet.filter((t) => {
-      const tn = normStr(t.name);
-      const compact = tn.replace(/\s+/g, '');
-      return lowered.some((q) => {
-        const qc = q.replace(/\s+/g, '');
-        return tn.includes(q) || compact.includes(qc) || normStr(t.immatriculation).includes(q) || normStr(t.deviceId) === q;
+
+    const matchedIds = new Set();
+    const matched = [];
+    const addOnce = (t) => { if (!matchedIds.has(t.deviceId)) { matchedIds.add(t.deviceId); matched.push(t); } };
+
+    for (const q of lowered) {
+      const qc = q.replace(/\s+/g, '');
+      const qCode = extractTruckCodeKey(qc);
+      const qEsc = qc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const boundaryRe = new RegExp(`(^|[^a-z0-9])${qEsc}([^a-z0-9]|$)`, 'i');
+
+      // Pass 1: Strict exact / word-boundary / canonical code match (so T01 NEVER matches T010!)
+      const exactHits = fleet.filter((t) => {
+        const tn = normStr(t.name);
+        const compact = tn.replace(/\s+/g, '');
+        if (normStr(t.deviceId) === q || compact === qc || tn === q) return true;
+        if (qCode) {
+          const firstTok = tn.split(/[\s\-_/]+/)[0] || '';
+          if (extractTruckCodeKey(compact) === qCode || extractTruckCodeKey(firstTok) === qCode) return true;
+        }
+        return boundaryRe.test(tn) || (t.immatriculation && normStr(t.immatriculation) === q);
       });
-    });
+      if (exactHits.length) {
+        exactHits.forEach(addOnce);
+        continue;
+      }
+
+      // Pass 2: Fallback substring match only when no exact match exists
+      fleet.filter((t) => {
+        const tn = normStr(t.name);
+        const compact = tn.replace(/\s+/g, '');
+        return tn.includes(q) || compact.includes(qc) || normStr(t.immatriculation).includes(q);
+      }).forEach(addOnce);
+    }
+    return matched;
   }
 
   const extraTools = createExtraTools({
@@ -255,19 +295,31 @@ function registerRoutes(app, deps) {
     const parseTs = typeof parseGpsDateTimeFlexible === 'function' ? parseGpsDateTimeFlexible : (v) => new Date(v).getTime();
     const cap = truck.tankCapacity || 600;
 
-    const pts = (Array.isArray(raw) ? raw : []).map((m) => {
-      const isArr = Array.isArray(m);
-      const tm = parseTs(isArr ? m[0] : (m.dt_tracker || m.dt_server || m.time || m.timestamp));
-      const lat = parseFloat(isArr ? m[1] : m.lat);
-      const lng = parseFloat(isArr ? m[2] : m.lng);
-      const speed = Math.round(parseFloat(isArr ? m[5] : m.speed) || 0);
-      const params = isArr ? (m[6] || {}) : (m.params || {});
-      const rawFuel = parseFloat(params.io87 ?? params.fuel ?? (!isArr ? (m.fuelLiters ?? m.fuel) : NaN));
-      const liters = Number.isFinite(rawFuel) ? (rawFuel <= 100 ? (rawFuel / 100) * cap : rawFuel) : NaN;
-      const ign = parseInt(params.io239 ?? params.io1 ?? params.acc ?? (!isArr ? m.ign : 0), 10) || 0;
-      return { time: tm, lat, lng, speed, liters, ign };
-    }).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.lat !== 0)
-      .sort((a, b) => a.time - b.time);
+    let pts;
+    if (typeof normalizeGpsHistoryMessages === 'function') {
+      pts = normalizeGpsHistoryMessages(raw, String(truck.deviceId), getTruckConfig ? getTruckConfig(truck.deviceId) : {})
+        .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.lat !== 0)
+        .map((p) => ({
+          time: p.time, lat: p.lat, lng: p.lng,
+          speed: Math.round(p.speed || 0),
+          liters: Number.isFinite(p.fuelLiters) && p.fuelLiters > 0 ? p.fuelLiters : NaN,
+          ign: p.ign || 0
+        }));
+    } else {
+      pts = (Array.isArray(raw) ? raw : []).map((m) => {
+        const isArr = Array.isArray(m);
+        const tm = parseTs(isArr ? m[0] : (m.dt_tracker || m.dt_server || m.time || m.timestamp));
+        const lat = parseFloat(isArr ? m[1] : m.lat);
+        const lng = parseFloat(isArr ? m[2] : m.lng);
+        const speed = Math.round(parseFloat(isArr ? m[5] : m.speed) || 0);
+        const params = isArr ? (m[6] || {}) : (m.params || {});
+        const rawFuel = parseFloat(params.io87 ?? params.fuel ?? (!isArr ? (m.fuelLiters ?? m.fuel) : NaN));
+        const liters = Number.isFinite(rawFuel) ? (rawFuel <= 100 ? (rawFuel / 100) * cap : rawFuel) : NaN;
+        const ign = parseInt(params.io239 ?? params.io1 ?? params.acc ?? (!isArr ? m.ign : 0), 10) || 0;
+        return { time: tm, lat, lng, speed, liters, ign };
+      }).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.lat !== 0)
+        .sort((a, b) => a.time - b.time);
+    }
 
     if (pts.length < 2) {
       return {
@@ -735,6 +787,44 @@ function registerRoutes(app, deps) {
         }
       },
       {
+        name: 'get_morning_briefing',
+        description: 'Génère le Briefing Exécutif du Jour : taux de disponibilité, camions en route/arrêt/hors-GPS, gasoil des dernières 24h, retards vidange, docs expirants et sessions atelier ouvertes.',
+        parameters: { type: 'OBJECT', properties: {} }
+      },
+      {
+        name: 'recommend_best_truck_for_mission',
+        description: 'Recommande le TOP 5 des meilleurs camions disponibles à envoyer immédiatement pour une mission vers une destination en Algérie (score proximité + carburant + vidange OK + disponibilité).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            destination: { type: 'STRING' },
+            roundTrip: { type: 'BOOLEAN' },
+            topN: { type: 'NUMBER' }
+          },
+          required: ['destination']
+        }
+      },
+      {
+        name: 'compare_trucks',
+        description: 'Compare 2 à 6 camions côte à côte sur N jours (gasoil consommé, coût gasoil DA, maintenance, excès de vitesse, autonomie et état vidange).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            truckNames: { type: 'ARRAY', items: { type: 'STRING' } },
+            days: { type: 'NUMBER' }
+          },
+          required: ['truckNames']
+        }
+      },
+      {
+        name: 'get_fleet_cost_summary',
+        description: 'Calcule le budget & coût total flotte sur N jours : Gasoil (DA) + Maintenance/Vidanges (DA) + Ordres de Réparation (DA), classé par camion le plus coûteux.',
+        parameters: {
+          type: 'OBJECT',
+          properties: { days: { type: 'NUMBER' } }
+        }
+      },
+      {
         name: 'generate_excel_report',
         description: 'Génère un véritable fichier Excel (.xlsx) téléchargeable directement dans le chat (trip_fuel, fleet_live, vidange_planning, refuel_history, truck_full_dossier, region_visits, documents_expiry, custom_table).',
         parameters: {
@@ -806,6 +896,7 @@ function registerRoutes(app, deps) {
         ? Math.max(1, Math.min(336, Number(args.hours))) * 3600000
         : Math.max(1, Math.min(14, Number(args.days) || 1)) * 86400000;
       const res = await analyzeAndBuildHistoryMapPayload(truck, now - spanMs, now);
+      collector.matchedTrucks = [truck.name];
       collector.steps.push(`🗺️ Historique GPS ${truck.name} (${res.distanceKm || 0} km)`);
       if (res.mapPayload && args.drawOnMap !== false) {
         collector.uiCommands.push({
@@ -986,14 +1077,18 @@ function registerRoutes(app, deps) {
     }
 
     if (name === 'navigate_app') {
-      collector.steps.push(`🧭 Navigation → ${args.target}`);
+      const resolvedNames = (Array.isArray(args.truckNames) && args.truckNames.length)
+        ? filterTrucksByNames(fleet, args.truckNames).map((t) => t.name)
+        : [];
+      collector.steps.push(`🧭 Carte → ${resolvedNames.length ? ('Isoler ' + resolvedNames.join(', ')) : args.target}`);
+      if (resolvedNames.length) collector.matchedTrucks = resolvedNames;
       collector.uiCommands.push({
         type: 'navigate',
         autoRun: true,
-        label: `🧭 Ouvrir ${args.target}`,
-        payload: { target: args.target, trucks: args.truckNames || [] }
+        label: resolvedNames.length ? `🎯 Isoler ${resolvedNames.join(', ')} sur Carte` : `🧭 Ouvrir ${args.target}`,
+        payload: { target: args.target, trucks: resolvedNames, isolate: true }
       });
-      return { navigatedTo: args.target };
+      return { navigatedTo: args.target, isolatedTrucks: resolvedNames };
     }
 
     if (name === 'propose_vidange_declaration') {
@@ -1083,6 +1178,27 @@ function registerRoutes(app, deps) {
       collector.steps.push(`📄 PDF: ${args.title}`);
       collector.actions.push({ type: 'download_pdf', label: `📄 Télécharger PDF : ${String(args.title || 'Rapport').slice(0, 30)}`, title: args.title || 'Rapport Douroub AI', subtitle: args.subtitle || '', columns: args.columns || [], rows: args.rows || [] });
       return { success: true, readyInChat: true };
+    }
+
+    if (name === 'get_morning_briefing') {
+      collector.steps.push('☀️ Briefing du Jour');
+      return await extraTools.getMorningBriefing(fleet);
+    }
+    if (name === 'recommend_best_truck_for_mission') {
+      collector.steps.push(`🎯 Meilleur camion → ${args.destination}`);
+      const r = await extraTools.recommendBestTruckForMission(fleet, args);
+      if (r && r.topRecommendations) collector.matchedTrucks = r.topRecommendations.slice(0, 5).map((x) => x.truck);
+      return r;
+    }
+    if (name === 'compare_trucks') {
+      collector.steps.push('⚖️ Comparatif camions');
+      const r = await extraTools.compareTrucks(fleet, args);
+      if (r && r.comparison) collector.matchedTrucks = r.comparison.map((x) => x.truck);
+      return r;
+    }
+    if (name === 'get_fleet_cost_summary') {
+      collector.steps.push(`💰 Bilan coûts (${args.days || 30}j)`);
+      return await extraTools.getFleetCostSummary(fleet, args);
     }
 
     if (name === 'generate_excel_report') {
@@ -1209,29 +1325,58 @@ function registerRoutes(app, deps) {
     return list;
   }
 
+  // Live Quota / Limits & Latency Tracker (auto-resets daily)
+  const usageTracker = { day: new Date().toISOString().slice(0, 10), requestsToday: 0, timestamps: [], lastLatencyMs: 0 };
+  function recordApiHit(latencyMs) {
+    const today = new Date().toISOString().slice(0, 10);
+    if (usageTracker.day !== today) { usageTracker.day = today; usageTracker.requestsToday = 0; usageTracker.timestamps = []; }
+    usageTracker.requestsToday++;
+    usageTracker.lastLatencyMs = latencyMs || 0;
+    const now = Date.now();
+    usageTracker.timestamps.push(now);
+    usageTracker.timestamps = usageTracker.timestamps.filter((t) => now - t <= 60000);
+  }
+
   function getPoolStats() {
     const pool = getActiveKeyPool();
     const now = Date.now();
+    const today = new Date().toISOString().slice(0, 10);
+    if (usageTracker.day !== today) { usageTracker.day = today; usageTracker.requestsToday = 0; usageTracker.timestamps = []; }
+    usageTracker.timestamps = usageTracker.timestamps.filter((t) => now - t <= 60000);
     let healthy = 0, cooldown = 0, invalid = 0;
-    pool.forEach((k) => {
+    const keysDetail = pool.map((k) => {
       const st = keyCooldowns.get(k.key);
-      if (st && st.invalid) invalid++;
-      else if (st && st.until > now) cooldown++;
-      else healthy++;
+      let status = 'ready', cooldownSec = 0;
+      if (st && st.invalid) { invalid++; status = 'invalid'; }
+      else if (st && st.until > now) { cooldown++; status = 'cooldown'; cooldownSec = Math.ceil((st.until - now) / 1000); }
+      else { healthy++; }
+      return { label: k.label || 'Compte', status, cooldownSec, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
     });
-    return { totalKeys: pool.length, healthyKeys: healthy, cooldownKeys: cooldown, invalidKeys: invalid };
+    const dailyCapEst = Math.max(0, pool.length * 1500);
+    const rpmCapEst = Math.max(0, pool.length * 15);
+    return {
+      totalKeys: pool.length, healthyKeys: healthy, cooldownKeys: cooldown, invalidKeys: invalid,
+      requestsToday: usageTracker.requestsToday,
+      rpmLast60s: usageTracker.timestamps.length,
+      rpmCapEst, dailyCapEst,
+      remainingEst: Math.max(0, dailyCapEst - usageTracker.requestsToday),
+      usagePct: dailyCapEst > 0 ? Math.min(100, Math.round((usageTracker.requestsToday / dailyCapEst) * 1000) / 10) : 0,
+      lastLatencyMs: usageTracker.lastLatencyMs,
+      keysDetail
+    };
   }
 
-  async function callGeminiWithRotation(preferredModel, autoFallback, bodyObj) {
+  async function callGeminiWithRotation(preferredModel, autoFallback, bodyObj, speedMode = 'fast') {
     const pool = getActiveKeyPool();
     if (!pool.length) throw new Error('Aucune clé Gemini configurée.');
     const safePreferred = (preferredModel && !/^gemini-(1\.5|2\.0|2\.5)-/.test(preferredModel)) ? preferredModel : 'gemini-3.5-flash';
+    const fastChain = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'];
+    const deepChain = [safePreferred, 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
     const fallbackChain = autoFallback !== false
-      ? Array.from(new Set([safePreferred, 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite']))
+      ? Array.from(new Set(speedMode === 'fast' ? [safePreferred, ...fastChain] : deepChain))
       : [safePreferred];
 
-    let lastErr = null;
-    let rotated = 0;
+    let lastErr = null, rotated = 0;
     const now = Date.now();
 
     for (const mdl of fallbackChain) {
@@ -1246,18 +1391,40 @@ function registerRoutes(app, deps) {
         if (cd && cd.until > now && attempt < n - 1) continue;
 
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(entry.key)}`;
-        const gRes = await doFetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(bodyObj)
-        });
-        const gJson = await gRes.json().catch(() => ({}));
+        const payload = JSON.parse(JSON.stringify(bodyObj));
+        if (speedMode === 'fast' && /flash/i.test(mdl)) {
+          payload.generationConfig = Object.assign({}, payload.generationConfig || {}, { thinkingConfig: { thinkingBudget: 0 } });
+        }
+
+        const t0 = Date.now();
+        let gRes, gJson = {};
+        try {
+          gRes = await doFetch(endpoint, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload), signal: AbortSignal.timeout(15000)
+          });
+          gJson = await gRes.json().catch(() => ({}));
+          if (gRes.status === 400 && payload.generationConfig && payload.generationConfig.thinkingConfig) {
+            delete payload.generationConfig.thinkingConfig;
+            gRes = await doFetch(endpoint, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload), signal: AbortSignal.timeout(15000)
+            });
+            gJson = await gRes.json().catch(() => ({}));
+          }
+        } catch (netErr) {
+          lastErr = netErr;
+          rotated++;
+          continue;
+        }
 
         if (gRes.ok) {
+          const latMs = Date.now() - t0;
+          recordApiHit(latMs);
           entry.totalCalls = (entry.totalCalls || 0) + 1;
           entry.lastStatus = 'ready';
           keyCooldowns.delete(entry.key);
-          return { gJson, modelUsed: mdl, keyLabel: entry.label || 'Compte Google', rotated };
+          return { gJson, modelUsed: mdl, keyLabel: entry.label || 'Compte Google', rotated, latencyMs: latMs };
         }
 
         const errMsg = (gJson.error && gJson.error.message) || `Gemini HTTP ${gRes.status}`;
@@ -1265,8 +1432,7 @@ function registerRoutes(app, deps) {
 
         if (gRes.status === 429 || /quota|rate|resource_exhausted/i.test(errMsg)) {
           const strikes = ((cd && cd.strikes) || 0) + 1;
-          const waitMs = strikes >= 3 ? 5 * 60000 : 65000;
-          keyCooldowns.set(entry.key, { until: Date.now() + waitMs, strikes, invalid: false });
+          keyCooldowns.set(entry.key, { until: Date.now() + (strikes >= 3 ? 5 * 60000 : 65000), strikes, invalid: false });
           entry.errors429 = (entry.errors429 || 0) + 1;
           entry.lastStatus = 'cooldown';
           rotated++;
@@ -1278,12 +1444,11 @@ function registerRoutes(app, deps) {
           rotated++;
           continue;
         }
-        // Other model-level error (e.g. 404 model unavailable) -> try next fallback model
-        if (gRes.status === 404 || gRes.status === 503) break;
+        if (gRes.status === 404 || gRes.status === 503 || gRes.status === 500) break;
         throw lastErr;
       }
     }
-    throw lastErr || new Error('Toutes les clés Gemini du pool sont temporairement saturées (429). Réessayez dans 1 minute ou ajoutez une autre clé.');
+    throw lastErr || new Error('Toutes les clés Gemini du pool sont temporairement occupées. Réessayez dans quelques secondes.');
   }
 
   function buildSmartFollowUps(message, collector, fleet) {
@@ -1371,9 +1536,21 @@ function registerRoutes(app, deps) {
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
+  app.post('/api/ai/export-table-excel', checkAccess, async (req, res) => {
+    try {
+      const { title, columns, rows } = req.body || {};
+      if (!Array.isArray(columns) || !Array.isArray(rows) || !rows.length) {
+        return res.status(400).json({ error: 'Tableau invalide.' });
+      }
+      const file = await buildExcelArtifact({ type: 'custom_table', title: title || 'Tableau_Douroub_AI', columns, rows }, []);
+      res.json(file);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   app.post('/api/ai/chat', checkAccess, async (req, res) => {
     try {
-      const { message, history = [], persona = 'expert', context = {}, imageBase64, imageMimeType } = req.body || {};
+      const reqStart = Date.now();
+      const { message, history = [], persona = 'expert', speedMode = 'fast', language = 'auto', context = {}, imageBase64, imageMimeType } = req.body || {};
       if ((!message || !String(message).trim()) && !imageBase64) return res.status(400).json({ error: 'Message vide.' });
 
       const s = (getSettings && getSettings()) || {};
@@ -1387,7 +1564,7 @@ function registerRoutes(app, deps) {
         const reply = await runLocalFallback(String(message), fleet, collector);
         const actions = [...collector.actions];
         if (collector.matchedTrucks.length) {
-          actions.push({ type: 'select_on_map', label: `📍 Voir ${collector.matchedTrucks.length} camion(s) sur Carte`, trucks: collector.matchedTrucks });
+          actions.push({ type: 'select_on_map', label: `🎯 Isoler ${collector.matchedTrucks.length} camion(s) sur Carte`, trucks: collector.matchedTrucks });
         }
         return res.json({
           success: true, mode: 'local-fallback', reply,
@@ -1411,11 +1588,18 @@ function registerRoutes(app, deps) {
         `Capacités & Règles :\n` +
         `1. Réponds dans la langue de l'utilisateur (Français, Arabe/Darija ou Anglais).\n` +
         `2. Si l'utilisateur demande PLUSIEURS tâches dans un seul message (ex: tracer l'historique d'un camion sur la carte + calculer le gasoil vers Biskra + vérifier les vidanges + générer un Excel), exécute TOUS les outils nécessaires dans la même requête !\n` +
-        `3. Si l'utilisateur demande l'historique/parcours d'un camion, appelle \`get_truck_history_and_draw_map\` avec \`drawOnMap: true\` — l'interface basculera automatiquement sur la Carte et tracera le parcours animé avec arrêts et pleins !\n` +
-        `4. Si l'utilisateur demande de tracer un trajet vers une destination, passe \`drawOnMap: true\` à \`calculate_trip_fuel\`.\n` +
-        `5. Si l'utilisateur demande un Excel / téléchargement, appelle TOUJOURS \`generate_excel_report\`.\n` +
-        `6. Ne devine JAMAIS une donnée flotte : appelle tes outils.\n` +
+        `3. Si l'utilisateur demande l'historique/parcours d'un camion, appelle \`get_truck_history_and_draw_map\` avec \`drawOnMap: true\` — l'interface basculera automatiquement sur la Carte et tracera le parcours animé isolé avec arrêts et pleins !\n` +
+        `4. Si l'utilisateur demande de voir, localiser, afficher ou isoler un ou plusieurs camions sur la carte, appelle TOUJOURS \`navigate_app\` avec \`target: "map"\` et \`truckNames: [...]\` (l'interface isolera UNIQUEMENT ces camions et masquera les autres).\n` +
+        `5. Si l'utilisateur demande de tracer un trajet vers une destination, passe \`drawOnMap: true\` ET les \`truckNames\` précis à \`calculate_trip_fuel\` (ne trace jamais toute la flotte si un ou plusieurs camions précis sont demandés ou sélectionnés sur la carte).\n` +
+        `6. Si l'utilisateur demande un Excel / téléchargement, appelle TOUJOURS \`generate_excel_report\`.\n` +
+        `7. Ne devine JAMAIS une donnée flotte : appelle tes outils.\n` +
         `Contexte actuel : Onglet="${context.activeTab || 'dashboard'}", Sélection carte=${JSON.stringify(context.selectedMapTrucks || [])}.`;
+
+      const langDirective = language === 'ar'
+        ? 'LANGUE OBLIGATOIRE : Réponds en Arabe / Darija algérienne claire.'
+        : (language === 'en' ? 'MANDATORY LANGUAGE: Always reply in concise English.'
+        : (language === 'fr' ? 'LANGUE OBLIGATOIRE : Réponds toujours en Français clair.' : ''));
+      const fullSysInstruction = langDirective ? (langDirective + '\n' + sysInstruction) : sysInstruction;
 
       const contents = [];
       (Array.isArray(history) ? history.slice(-12) : []).forEach((h) => {
@@ -1435,11 +1619,11 @@ function registerRoutes(app, deps) {
 
       for (let round = 0; round < 8; round++) {
         const rot = await callGeminiWithRotation(model, autoFallback, {
-          systemInstruction: { parts: [{ text: sysInstruction }] },
+          systemInstruction: { parts: [{ text: fullSysInstruction }] },
           contents,
           tools: GEMINI_TOOLS,
-          generationConfig: { temperature: 0.4, maxOutputTokens: 2800 }
-        });
+          generationConfig: { temperature: 0.35, maxOutputTokens: 2600 }
+        }, speedMode);
         const gJson = rot.gJson;
         lastModelUsed = rot.modelUsed;
         lastKeyLabel = rot.keyLabel;
@@ -1466,7 +1650,7 @@ function registerRoutes(app, deps) {
 
       const actions = [...collector.actions];
       if (collector.matchedTrucks.length) {
-        actions.push({ type: 'select_on_map', label: `📍 Afficher ${collector.matchedTrucks.length} camion(s) sur Carte`, trucks: collector.matchedTrucks.slice(0, 15) });
+        actions.push({ type: 'select_on_map', label: `🎯 Isoler ${collector.matchedTrucks.length} camion(s) sur Carte`, trucks: collector.matchedTrucks.slice(0, 15) });
       }
 
       res.json({
@@ -1475,6 +1659,7 @@ function registerRoutes(app, deps) {
         model: lastModelUsed,
         keyLabel: lastKeyLabel,
         rotatedCount: totalRotated,
+        latencyMs: Date.now() - reqStart,
         pool: getPoolStats(),
         reply: finalReply || 'Tâches exécutées.',
         downloads: collector.downloads,

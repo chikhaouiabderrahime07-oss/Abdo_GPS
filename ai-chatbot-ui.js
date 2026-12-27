@@ -1,16 +1,31 @@
 /* ═══════════════════════════════════════════════════════════════════════
- * ai-chatbot-ui.js v4 — Compact, Hideable, Voice & Vision Fleet Copilot
- * - Small bottom-right pill with Hide & Close + always-on Top Header button
- * - Voice conversation mode (Talk via Mic + Auto-Speak Reply in FR/AR/EN)
- * - Image / Receipt upload (Gemini Vision for Naftal tickets / odometers)
- * - 22+ Autonomous Tools: Full 360° Dossier, Station Refuels, Region Visits,
- *   Map History Auto-Draw, OSRM Gasoil Routes, Multi-Sheet Excel & PDF!
+ * ai-chatbot-ui.js v5 — Unlimited Companion Fleet Copilot
+ * - 6 Switchable Themes (Auto / Midnight / Daylight / Emerald / Sunset / Ocean)
+ * - Live Quota & API Pool Limits HUD (Daily cap, RPM, latency, per-key health)
+ * - Speed Mode Toggle (⚡ Rapide vs 🧠 Profond) & Language Switcher (Auto/FR/AR/EN)
+ * - @ Truck Live Autocomplete + / Slash Commands + ⭐ Favorite Pinned Prompts
+ * - 1-Click Markdown Table → Excel (.xlsx) + 💬 WhatsApp Share + Voice + Vision
+ * - 26 Autonomous Tools: Morning Briefing, Best Truck, Comparator, Costs, 360°...
  * ═══════════════════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
 
   var STORAGE_KEY = 'douroub_ai_sessions_v4';
   var HIDDEN_KEY = 'douroub_ai_fab_hidden';
+  var THEME_KEY = 'douroub_ai_theme';
+  var SPEED_KEY = 'douroub_ai_speed';
+  var LANG_KEY = 'douroub_ai_lang';
+  var FAVS_KEY = 'douroub_ai_favs_v1';
+
+  var THEMES = [
+    { id: 'auto', label: '🔄 Auto (App)', swatch: 'linear-gradient(135deg,#0f172a 50%,#f8fafc 50%)' },
+    { id: 'midnight', label: '🌌 Midnight', swatch: 'linear-gradient(135deg,#1e1b4b,#7c3aed)' },
+    { id: 'daylight', label: '☀️ Daylight', swatch: 'linear-gradient(135deg,#ffffff,#3b82f6)' },
+    { id: 'emerald', label: '🌿 Emerald', swatch: 'linear-gradient(135deg,#064e3b,#10b981)' },
+    { id: 'sunset', label: '🌅 Sunset', swatch: 'linear-gradient(135deg,#431407,#f59e0b)' },
+    { id: 'ocean', label: '🌊 Ocean', swatch: 'linear-gradient(135deg,#0c4a6e,#06b6d4)' }
+  ];
+
   var PERSONAS = [
     { id: 'expert', label: '🧠 Expert' },
     { id: 'dispatcher', label: '🛣️ Trajets' },
@@ -18,7 +33,19 @@
     { id: 'atelier', label: '🔧 Atelier' },
     { id: 'concise', label: '⚡ Concis' }
   ];
+
+  var LANGS = [
+    { id: 'auto', label: '🌐 Auto' },
+    { id: 'fr', label: '🇫🇷 FR' },
+    { id: 'ar', label: '🇩🇿 AR' },
+    { id: 'en', label: '🇬🇧 EN' }
+  ];
+
   var QUICK_PROMPTS = [
+    { ic: '☀️', lbl: 'Briefing du Jour', q: 'Fais-moi le briefing complet du matin sur toute la flotte : disponibilité, carburant critique, vidanges urgentes, documents expirés et recommandations.' },
+    { ic: '🎯', lbl: 'Meilleur Camion → Biskra', q: 'Quel est le meilleur camion disponible à envoyer en mission vers Biskra maintenant ? Classe le top 5 avec carburant, distance et état vidange.' },
+    { ic: '⚖️', lbl: 'Comparer T001 vs T002', q: 'Compare côte à côte T001 et T002 (kilométrage, gasoil, pleins 30j, maintenance, vidange et recommandation).' },
+    { ic: '💰', lbl: 'Bilan Coûts 30j', q: 'Donne-moi le bilan complet des coûts flotte sur les 30 derniers jours (gasoil, atelier/maintenance, top consommateurs) + tableau.' },
     { ic: '📁', lbl: 'Dossier 360° T001', q: 'Donne-moi le dossier complet du camion T001 : tout l\'historique vidanges, sa consommation totale gasoil par station et génère l\'Excel complet.' },
     { ic: '📍', lbl: 'Accès Région Biskra (30j)', q: 'Fais-moi un rapport complet : combien de fois le camion T001 a accédé à la région de Biskra sur les 30 derniers jours ? Avec Excel.' },
     { ic: '⛽', lbl: 'Pleins Station Batna', q: 'Combien de fois les camions ont fait le plein dans la région/station de Batna sur les 90 derniers jours ? Classe par camion.' },
@@ -26,7 +53,12 @@
     { ic: '⚡', lbl: 'T001 & T002 → Biskra + Excel', q: 'Calcule le gasoil nécessaire (distance route exacte) pour T001 et T002 vers Biskra, trace sur la carte et génère l\'Excel.' },
     { ic: '📄', lbl: 'Docs Expirés & Vidanges', q: 'Vérifie tous les documents véhicules expirés/bientôt expirés et les vidanges en retard, puis génère un PDF récapitulatif.' }
   ];
+
   var SLASH_CMDS = [
+    { cmd: '/briefing', desc: 'Briefing matinal complet de toute la flotte', tpl: 'Fais-moi le briefing complet du matin sur toute la flotte avec les priorités du jour.' },
+    { cmd: '/meilleur', desc: 'Recommander le meilleur camion pour une mission', tpl: 'Quel est le meilleur camion disponible pour une mission vers Biskra maintenant ?' },
+    { cmd: '/comparer', desc: 'Comparer 2 à 5 camions côte à côte', tpl: 'Compare côte à côte T001 et T002 (carburant, pleins 30j, vidange, maintenance).' },
+    { cmd: '/couts', desc: 'Bilan financier Gasoil + Atelier (30j / 90j)', tpl: 'Donne-moi le bilan des coûts gasoil + maintenance de la flotte sur les 30 derniers jours.' },
     { cmd: '/dossier', desc: 'Dossier 360° complet (vidanges + gasoil + docs + Excel)', tpl: 'Donne-moi le dossier 360° complet de T001 (tout l\'historique vidanges, consommation gasoil totale, documents) + Excel.' },
     { cmd: '/region', desc: 'Compter les accès à une région/wilaya (ex: Biskra)', tpl: 'Combien de fois T001 a accédé à la région de Biskra ces 30 derniers jours ? Donne un rapport détaillé + Excel.' },
     { cmd: '/station', desc: 'Compter les pleins faits dans une station/ville', tpl: 'Combien de fois T001 a fait le plein à la station Batna sur les 90 derniers jours ?' },
@@ -37,18 +69,31 @@
     { cmd: '/vol', desc: 'Scan anti-vol / chutes anormales de gasoil', tpl: 'Scanne les traces GPS pour détecter les vols ou chutes anormales de gasoil sur les 5 derniers jours.' }
   ];
 
+  var DEFAULT_FAVS = [
+    { lbl: '☀️ Briefing Matin', q: 'Fais-moi le briefing complet du matin sur toute la flotte.' },
+    { lbl: '🛢️ Retards Vidanges + Excel', q: 'Liste tous les camions en retard ou alerte vidange avec un fichier Excel.' },
+    { lbl: '💰 Coûts Flotte 30j', q: 'Donne-moi le bilan complet des coûts gasoil et atelier des 30 derniers jours.' }
+  ];
+
   var S = {
     open: false,
     wide: false,
     fabHidden: localStorage.getItem(HIDDEN_KEY) === '1',
+    theme: localStorage.getItem(THEME_KEY) || 'auto',
+    speedMode: localStorage.getItem(SPEED_KEY) || 'fast',
+    language: localStorage.getItem(LANG_KEY) || 'auto',
+    themeMenuOpen: false,
+    quotaOpen: false,
+    favsOpen: false,
     autoExec: true,
     voiceReply: false,
     listening: false,
     loading: false,
     persona: 'expert',
-    pendingImage: null, // { dataUrl, mimeType, name }
-    status: { ready: false, mode: 'local-fallback', model: 'gemini-3.5-flash', toolCount: 22, pool: {} },
+    pendingImage: null,
+    status: { ready: false, mode: 'local-fallback', model: 'gemini-3.5-flash', toolCount: 26, pool: {} },
     sessions: [],
+    favs: [],
     activeSessionId: ''
   };
   var pulseDismissed = false;
@@ -63,12 +108,43 @@
   function baseUrl() { return (typeof FLEET_CONFIG !== 'undefined' && FLEET_CONFIG.API && FLEET_CONFIG.API.baseUrl) || ''; }
   function accessCode() { return localStorage.getItem('fleetAccessCode') || (window.ui && window.ui.currentCode) || ''; }
 
+  function resolveEffectiveTheme() {
+    if (S.theme && S.theme !== 'auto') return S.theme;
+    var appTheme = document.documentElement.getAttribute('data-theme') || (document.body && document.body.getAttribute('data-theme')) || '';
+    if (appTheme === 'light' || document.body.classList.contains('light-mode') || document.documentElement.classList.contains('light-mode')) {
+      return 'daylight';
+    }
+    return 'midnight';
+  }
+
+  function applyThemeAttrs() {
+    var eff = resolveEffectiveTheme();
+    ['faiDrawer', 'faiDockPill', 'faiPulse'].forEach(function (id) {
+      var el = $(id);
+      if (el) el.setAttribute('data-ai-theme', eff);
+    });
+  }
+
   function welcomeMsg() {
     return {
       role: 'model',
-      text: 'Salut ! 👋 Je suis **Douroub AI** (22 outils + Vision + Vocal).\n\nExemples complexes que je gère en direct :\n- 📁 *« Tout l\'historique vidanges + consommation totale gasoil de T001 + Excel »*\n- 📍 *« Combien de fois T001 est allé dans la région de Biskra ce mois ? »*\n- ⛽ *« Combien de pleins T001 a fait à la station Batna ? »*\n- 📷 *Envoie une photo d\'un reçu Naftal ou compteur km !*',
+      text: 'Salut ! 👋 Je suis **Douroub AI** (26 outils · Mode ⚡ Rapide · Vocal · Vision · 6 Thèmes).\n\nAstuces rapides :\n- Tapez **`@`** pour choisir un camion en direct (ex: `@T001`) ou **`/`** pour les commandes.\n- ☀️ *« Briefing du matin »* · 🎯 *« Meilleur camion pour Biskra »* · ⚖️ *« Compare T001 et T002 »*\n- 📁 *« Tout l\'historique vidanges + consommation gasoil de T001 + Excel »*\n- 📷 *Joignez un reçu Naftal ou compteur km !*',
       downloads: [], actions: [], uiCommands: [], steps: [], followUps: [], ts: Date.now()
     };
+  }
+
+  function loadFavs() {
+    try {
+      var raw = localStorage.getItem(FAVS_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) { S.favs = parsed; return; }
+      }
+    } catch (_) {}
+    S.favs = DEFAULT_FAVS.slice();
+  }
+  function saveFavs() {
+    try { localStorage.setItem(FAVS_KEY, JSON.stringify(S.favs.slice(0, 20))); } catch (_) {}
   }
 
   function createSession(title) {
@@ -115,6 +191,45 @@
     } catch (_) {}
   }
 
+  function extractMarkdownTable(md) {
+    var lines = String(md || '').split('\n');
+    var tbl = [];
+    for (var i = 0; i < lines.length; i++) {
+      var tr = lines[i].trim();
+      if (/^\|.*\|$/.test(tr)) {
+        tbl.push(tr.slice(1, -1).split('|').map(function (c) { return c.replace(/\*\*/g, '').replace(/`/g, '').trim(); }));
+      } else if (tbl.length >= 3) {
+        break;
+      } else {
+        tbl = [];
+      }
+    }
+    if (tbl.length < 3) return null;
+    var sepIsDash = tbl[1].every(function (c) { return /^:?-{2,}:?$/.test(c.replace(/\s+/g, '')); });
+    var columns = tbl[0];
+    var rows = (sepIsDash ? tbl.slice(2) : tbl.slice(1)).filter(function (r) { return r.some(Boolean); });
+    if (!columns.length || !rows.length) return null;
+    return { columns: columns, rows: rows };
+  }
+
+  function stripMarkdownForShare(md) {
+    return String(md || '')
+      .replace(/^###?\s+/gm, '▸ ')
+      .replace(/\*\*([^*]+)\*\*/g, '*$1*')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function isRtlText(s) {
+    var str = String(s || '');
+    var ar = str.match(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g);
+    if (!ar || !ar.length) return false;
+    if (ar.length >= 8) return true;
+    var lat = str.match(/[A-Za-z]/g);
+    return ar.length >= 2 && (!lat || ar.length >= lat.length * 0.25);
+  }
+
   function renderMarkdown(md) {
     var lines = String(md || '').split('\n');
     var out = [], inTbl = false, tblRows = [];
@@ -135,12 +250,12 @@
       var tr = line.trim();
       if (/^\|.*\|$/.test(tr)) { inTbl = true; tblRows.push(tr.slice(1, -1).split('|').map(function (c) { return c.trim(); })); return; }
       flushTbl();
-      if (/^###\s+/.test(tr)) out.push('<div class="fai-h3">' + inlineMd(tr.replace(/^###\s+/, '')) + '</div>');
-      else if (/^##\s+/.test(tr)) out.push('<div class="fai-h2">' + inlineMd(tr.replace(/^##\s+/, '')) + '</div>');
-      else if (/^>\s+/.test(tr)) out.push('<div class="fai-quote">' + inlineMd(tr.replace(/^>\s+/, '')) + '</div>');
-      else if (/^[-•*]\s+/.test(tr)) out.push('<div class="fai-li">• ' + inlineMd(tr.replace(/^[-•*]\s+/, '')) + '</div>');
+      if (/^###\s+/.test(tr)) out.push('<div class="fai-h3" dir="auto">' + inlineMd(tr.replace(/^###\s+/, '')) + '</div>');
+      else if (/^##\s+/.test(tr)) out.push('<div class="fai-h2" dir="auto">' + inlineMd(tr.replace(/^##\s+/, '')) + '</div>');
+      else if (/^>\s+/.test(tr)) out.push('<div class="fai-quote" dir="auto">' + inlineMd(tr.replace(/^>\s+/, '')) + '</div>');
+      else if (/^[-•*]\s+/.test(tr)) out.push('<div class="fai-li" dir="auto">• ' + inlineMd(tr.replace(/^[-•*]\s+/, '')) + '</div>');
       else if (tr === '') out.push('<div style="height:5px"></div>');
-      else out.push('<div>' + inlineMd(tr) + '</div>');
+      else out.push('<div dir="auto">' + inlineMd(tr) + '</div>');
     });
     flushTbl();
     return out.join('');
@@ -153,6 +268,19 @@
     else if (window.ui && ui.switchTab) ui.switchTab(target);
   }
 
+  function waitForMapReady(cb) {
+    var tries = 0;
+    var check = function () {
+      tries++;
+      var am = window.AlgeriaMap;
+      var mapOk = am && am.map && (!am.map.isStyleLoaded || am.map.isStyleLoaded());
+      if (mapOk && window.MapPlus) { cb(); return; }
+      if (tries < 30) setTimeout(check, 300);
+      else if (window.MapPlus) cb();
+    };
+    setTimeout(check, 350);
+  }
+
   function executeUiCommand(cmd) {
     if (!cmd) return;
     if (cmd.type === 'draw_truck_history') {
@@ -160,47 +288,43 @@
       openAppTab('map');
       S.wide = false;
       renderAll();
-      var p = cmd.payload, tries = 0;
-      var drawNow = function () {
-        tries++;
-        if (window.AlgeriaMap && window.AlgeriaMap.map && typeof window.AlgeriaMap.drawRoute === 'function') {
+      var p = cmd.payload;
+      waitForMapReady(function () {
+        if (window.AlgeriaMap && typeof window.AlgeriaMap.drawRoute === 'function') {
           window.AlgeriaMap.drawRoute(p.points || [], p.coords || []);
           if (p.refills && p.refills.length && window.AlgeriaMap.addRefillMarkers) window.AlgeriaMap.addRefillMarkers(p.refills);
           if (p.stops && p.stops.length && window.AlgeriaMap.addStopMarkers) window.AlgeriaMap.addStopMarkers(p.stops);
           if (window.AlgeriaMap.updateStats) window.AlgeriaMap.updateStats({ distance: p.distanceKm || 0, fuel: p.fuelLiters || 0 });
-          toast('🗺️ Parcours ' + p.truckName + ' tracé (' + p.distanceKm + ' km) !', 'success');
-        } else if (tries < 15) setTimeout(drawNow, 350);
-      };
-      setTimeout(drawNow, 450);
+          if (window.AlgeriaMap.hideAllLiveTrucks) window.AlgeriaMap.hideAllLiveTrucks();
+          toast('🗺️ Parcours isolé de ' + p.truckName + ' (' + p.distanceKm + ' km) !', 'success');
+        }
+      });
       return;
     }
     if (cmd.type === 'draw_trip_routes' && cmd.payload) {
       openAppTab('map');
       S.wide = false;
       renderAll();
-      setTimeout(function () {
-        if (window.MapPlus && cmd.payload.trucks && cmd.payload.trucks.length) {
-          window.MapPlus.selectByNames(cmd.payload.trucks);
-          window.MapPlus.openDestFuelModal();
-          setTimeout(function () {
-            var sel = $('ampDestSel');
-            if (sel && cmd.payload.destination) {
-              var low = String(cmd.payload.destination).toLowerCase();
-              for (var i = 0; i < sel.options.length; i++) {
-                if (sel.options[i].text.toLowerCase().indexOf(low) >= 0) { sel.selectedIndex = i; break; }
-              }
-            }
-            if ($('ampRoundTrip')) $('ampRoundTrip').checked = !!cmd.payload.roundTrip;
-            window.MapPlus.runDestFuelCalc();
-          }, 120);
+      var tp = cmd.payload;
+      waitForMapReady(function () {
+        if (window.MapPlus && typeof window.MapPlus.drawTripForTrucks === 'function') {
+          window.MapPlus.drawTripForTrucks(tp.trucks || [], tp.destination, !!tp.roundTrip);
         }
-      }, 450);
+      });
       return;
     }
     if (cmd.type === 'navigate' && cmd.payload) {
       openAppTab(cmd.payload.target);
       if (cmd.payload.target === 'map' && cmd.payload.trucks && cmd.payload.trucks.length) {
-        setTimeout(function () { if (window.MapPlus) window.MapPlus.selectByNames(cmd.payload.trucks); }, 450);
+        S.wide = false;
+        renderAll();
+        var navTrucks = cmd.payload.trucks;
+        waitForMapReady(function () {
+          if (window.MapPlus) {
+            var n = window.MapPlus.selectByNames(navTrucks, { isolate: true });
+            if (n) toast('🎯 ' + n + ' camion(s) isolé(s) sur la carte !', 'success');
+          }
+        });
       }
     }
   }
@@ -210,50 +334,84 @@
     var st = document.createElement('style');
     st.id = 'faiCss';
     st.textContent = [
-      '#faiDockPill{position:fixed;right:16px;bottom:14px;z-index:99800;display:flex;align-items:center;gap:4px;background:rgba(15,23,42,.92);backdrop-filter:blur(10px);border:1px solid rgba(168,85,247,.5);border-radius:999px;padding:4px 6px 4px 12px;box-shadow:0 8px 26px rgba(79,70,229,.42)}',
-      '#faiFabBtn{background:none;border:none;color:#fff;font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;padding:4px 4px;font-family:inherit}',
-      '#faiHideFabBtn{width:24px;height:24px;border-radius:50%;border:none;background:rgba(255,255,255,.08);color:#94a3b8;font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}',
-      '#faiHideFabBtn:hover{background:rgba(239,68,68,.25);color:#fca5a5}',
-      '#faiDrawer{position:fixed;right:16px;bottom:62px;z-index:99810;width:392px;max-width:calc(100vw - 24px);height:530px;max-height:calc(100vh - 96px);background:#0f172a;color:#f8fafc;border:1px solid rgba(139,92,246,.48);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.68);display:none;flex-direction:column;overflow:hidden;transition:width .2s,height .2s}',
-      '#faiDrawer.wide{width:880px;height:82vh;bottom:20px;right:20px}',
-      '.fai-head{padding:10px 13px;background:linear-gradient(135deg,#1e1b4b,#312e81 55%,#4c1d95);display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid rgba(255,255,255,.12)}',
-      '.fai-subbar{display:flex;gap:5px;padding:6px 10px;align-items:center;background:#0d1323;border-bottom:1px solid rgba(255,255,255,.08)}',
-      '.fai-personas{display:flex;gap:4px;padding:6px 10px;overflow-x:auto;background:#111827;border-bottom:1px solid rgba(255,255,255,.08);scrollbar-width:none}',
-      '.fai-pbtn{padding:3.5px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}',
-      '.fai-pbtn.on{background:linear-gradient(135deg,#6366f1,#a855f7);border-color:transparent;color:#fff}',
-      '#faiMsgs{flex:1;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;background:#0b1120}',
+      /* Default / Midnight Theme */
+      '#faiDrawer,#faiDockPill,#faiPulse{--fai-bg:#0b1120;--fai-surf:#0f172a;--fai-surf2:#111827;--fai-msg:#151f33;--fai-txt:#f8fafc;--fai-txt2:#cbd5e1;--fai-muted:#94a3b8;--fai-brd:rgba(139,92,246,.42);--fai-brd2:rgba(255,255,255,.1);--fai-head:linear-gradient(135deg,#1e1b4b,#312e81 55%,#4c1d95);--fai-accent:linear-gradient(135deg,#6366f1,#a855f7);--fai-accent-solid:#a855f7;--fai-user-bg:linear-gradient(135deg,#0284c7,#4f46e5);--fai-h:#38bdf8;--fai-tbl-th:#1e293b;--fai-tbl-th-txt:#93c5fd;--fai-inp-bg:#0b1120;--fai-chip-bg:rgba(255,255,255,.05);--fai-pill-bg:rgba(15,23,42,.92);--fai-head-sub:#c4b5fd;--fai-pop-bg:#151f33}',
+      /* Daylight Clean */
+      '#faiDrawer[data-ai-theme="daylight"],#faiDockPill[data-ai-theme="daylight"],#faiPulse[data-ai-theme="daylight"]{--fai-bg:#f8fafc;--fai-surf:#ffffff;--fai-surf2:#f1f5f9;--fai-msg:#ffffff;--fai-txt:#0f172a;--fai-txt2:#334155;--fai-muted:#64748b;--fai-brd:rgba(59,130,246,.35);--fai-brd2:rgba(15,23,42,.12);--fai-head:linear-gradient(135deg,#1d4ed8,#2563eb 55%,#4f46e5);--fai-accent:linear-gradient(135deg,#2563eb,#4f46e5);--fai-accent-solid:#2563eb;--fai-user-bg:linear-gradient(135deg,#2563eb,#4f46e5);--fai-h:#1d4ed8;--fai-tbl-th:#e2e8f0;--fai-tbl-th-txt:#1e3a8a;--fai-inp-bg:#ffffff;--fai-chip-bg:#e2e8f0;--fai-pill-bg:rgba(255,255,255,.95);--fai-head-sub:#dbeafe;--fai-pop-bg:#ffffff}',
+      /* Emerald Fleet */
+      '#faiDrawer[data-ai-theme="emerald"],#faiDockPill[data-ai-theme="emerald"],#faiPulse[data-ai-theme="emerald"]{--fai-bg:#041512;--fai-surf:#06201b;--fai-surf2:#072a23;--fai-msg:#0a322a;--fai-txt:#ecfdf5;--fai-txt2:#a7f3d0;--fai-muted:#6ee7b7;--fai-brd:rgba(16,185,129,.45);--fai-brd2:rgba(167,243,208,.12);--fai-head:linear-gradient(135deg,#064e3b,#047857 55%,#0d9488);--fai-accent:linear-gradient(135deg,#059669,#14b8a6);--fai-accent-solid:#10b981;--fai-user-bg:linear-gradient(135deg,#059669,#0d9488);--fai-h:#34d399;--fai-tbl-th:#064e3b;--fai-tbl-th-txt:#a7f3d0;--fai-inp-bg:#041512;--fai-chip-bg:rgba(16,185,129,.1);--fai-pill-bg:rgba(6,32,27,.94);--fai-head-sub:#a7f3d0;--fai-pop-bg:#0a322a}',
+      /* Sunset Amber */
+      '#faiDrawer[data-ai-theme="sunset"],#faiDockPill[data-ai-theme="sunset"],#faiPulse[data-ai-theme="sunset"]{--fai-bg:#140e0a;--fai-surf:#1c1410;--fai-surf2:#241913;--fai-msg:#2a1d16;--fai-txt:#fffbeb;--fai-txt2:#fde68a;--fai-muted:#d6b48a;--fai-brd:rgba(245,158,11,.45);--fai-brd2:rgba(253,230,138,.12);--fai-head:linear-gradient(135deg,#7c2d12,#b45309 55%,#d97706);--fai-accent:linear-gradient(135deg,#ea580c,#f59e0b);--fai-accent-solid:#f59e0b;--fai-user-bg:linear-gradient(135deg,#c2410c,#d97706);--fai-h:#fbbf24;--fai-tbl-th:#431407;--fai-tbl-th-txt:#fde68a;--fai-inp-bg:#140e0a;--fai-chip-bg:rgba(245,158,11,.1);--fai-pill-bg:rgba(28,20,16,.95);--fai-head-sub:#fef3c7;--fai-pop-bg:#2a1d16}',
+      /* Ocean Pro */
+      '#faiDrawer[data-ai-theme="ocean"],#faiDockPill[data-ai-theme="ocean"],#faiPulse[data-ai-theme="ocean"]{--fai-bg:#06131f;--fai-surf:#0a1d2e;--fai-surf2:#0d253b;--fai-msg:#112e47;--fai-txt:#f0f9ff;--fai-txt2:#bae6fd;--fai-muted:#7dd3fc;--fai-brd:rgba(6,182,212,.45);--fai-brd2:rgba(186,230,253,.12);--fai-head:linear-gradient(135deg,#0c4a6e,#0369a1 55%,#0891b2);--fai-accent:linear-gradient(135deg,#0284c7,#06b6d4);--fai-accent-solid:#06b6d4;--fai-user-bg:linear-gradient(135deg,#0284c7,#0891b2);--fai-h:#38bdf8;--fai-tbl-th:#0c4a6e;--fai-tbl-th-txt:#bae6fd;--fai-inp-bg:#06131f;--fai-chip-bg:rgba(6,182,212,.1);--fai-pill-bg:rgba(10,29,46,.95);--fai-head-sub:#bae6fd;--fai-pop-bg:#112e47}',
+
+      '#faiDockPill{position:fixed;right:16px;bottom:14px;z-index:99800;display:flex;align-items:center;gap:4px;background:var(--fai-pill-bg);backdrop-filter:blur(10px);border:1px solid var(--fai-brd);border-radius:999px;padding:4px 6px 4px 12px;box-shadow:0 8px 26px rgba(0,0,0,.35)}',
+      '#faiFabBtn{background:none;border:none;color:var(--fai-txt);font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;padding:4px 4px;font-family:inherit}',
+      '#faiHideFabBtn{width:24px;height:24px;border-radius:50%;border:none;background:var(--fai-chip-bg);color:var(--fai-muted);font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}',
+      '#faiHideFabBtn:hover{background:rgba(239,68,68,.25);color:#ef4444}',
+      '#faiDrawer{position:fixed;right:16px;bottom:62px;z-index:99810;width:416px;max-width:calc(100vw - 24px);height:575px;max-height:calc(100vh - 88px);background:var(--fai-surf);color:var(--fai-txt);border:1px solid var(--fai-brd);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.55);display:none;flex-direction:column;overflow:hidden;transition:width .2s,height .2s}',
+      '#faiDrawer.wide{width:900px;height:84vh;bottom:20px;right:20px}',
+      '.fai-head{padding:9px 12px;background:var(--fai-head);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid rgba(255,255,255,.14)}',
+      '.fai-hbtn{width:26px;height:26px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.12);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:11.5px;flex-shrink:0}',
+      '.fai-hbtn:hover,.fai-hbtn.on{background:rgba(255,255,255,.28)}',
+      '.fai-popover{background:var(--fai-pop-bg);border-bottom:1px solid var(--fai-brd);padding:9px 11px;font-size:11px;color:var(--fai-txt);box-shadow:0 8px 24px rgba(0,0,0,.22)}',
+      '.fai-theme-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}',
+      '.fai-tchip{display:flex;align-items:center;gap:6px;padding:5px 7px;border-radius:9px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt);font-size:10.5px;font-weight:700;cursor:pointer}',
+      '.fai-tchip.on{border-color:var(--fai-accent-solid);box-shadow:0 0 0 1px var(--fai-accent-solid)}',
+      '.fai-swatch{width:14px;height:14px;border-radius:50%;flex-shrink:0;border:1px solid rgba(255,255,255,.35)}',
+      '.fai-qbar{height:7px;border-radius:999px;background:var(--fai-brd2);overflow:hidden;margin:5px 0}',
+      '.fai-qfill{height:100%;background:var(--fai-accent);transition:width .3s}',
+      '.fai-subbar{display:flex;gap:4px;padding:5px 9px;align-items:center;background:var(--fai-surf2);border-bottom:1px solid var(--fai-brd2);flex-wrap:nowrap}',
+      '.fai-ctrlbar{display:flex;gap:4px;padding:5px 9px;align-items:center;overflow-x:auto;background:var(--fai-surf);border-bottom:1px solid var(--fai-brd2);scrollbar-width:none}',
+      '.fai-pbtn{padding:3px 8px;border-radius:999px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt2);font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}',
+      '.fai-pbtn.on{background:var(--fai-accent);border-color:transparent;color:#fff}',
+      '.fai-favbar{display:flex;gap:5px;padding:6px 10px;flex-wrap:wrap;background:var(--fai-surf2);border-bottom:1px solid var(--fai-brd2)}',
+      '.fai-favchip{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;border:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.12);color:var(--fai-txt);font-size:10px;font-weight:700}',
+      '#faiMsgs{flex:1;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;background:var(--fai-bg)}',
       '.fai-msg{max-width:94%;padding:10px 12px;border-radius:14px;font-size:12px;line-height:1.5;word-break:break-word}',
-      '.fai-msg.user{align-self:flex-end;background:linear-gradient(135deg,#0284c7,#4f46e5);color:#fff;border-bottom-right-radius:4px}',
-      '.fai-msg.model{align-self:flex-start;background:#151f33;border:1px solid rgba(255,255,255,.1);color:#e2e8f0;border-bottom-left-radius:4px}',
-      '.fai-steps{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:7px;padding-bottom:6px;border-bottom:1px dashed rgba(255,255,255,.1)}',
-      '.fai-step{font-size:9.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.35);color:#6ee7b7}',
-      '.fai-h2,.fai-h3{font-weight:900;color:#38bdf8;margin:4px 0 5px;font-size:13px}',
-      '.fai-quote{margin-top:6px;padding:6px 9px;border-left:3px solid #a855f7;background:rgba(168,85,247,.1);border-radius:6px;font-size:11px;color:#cbd5e1}',
+      '.fai-msg.user{align-self:flex-end;background:var(--fai-user-bg);color:#fff;border-bottom-right-radius:4px}',
+      '.fai-msg.model{align-self:flex-start;background:var(--fai-msg);border:1px solid var(--fai-brd2);color:var(--fai-txt);border-bottom-left-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.08)}',
+      '.fai-steps{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:7px;padding-bottom:6px;border-bottom:1px dashed var(--fai-brd2)}',
+      '.fai-step{font-size:9.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.35);color:#10b981}',
+      '.fai-h2,.fai-h3{font-weight:900;color:var(--fai-h);margin:4px 0 5px;font-size:13px}',
+      '.fai-quote{margin-top:6px;padding:6px 9px;border-left:3px solid var(--fai-accent-solid);background:var(--fai-chip-bg);border-radius:6px;font-size:11px;color:var(--fai-txt2)}',
       '.fai-li{padding-left:5px;margin:2px 0}',
-      '.fai-tbl-w{overflow-x:auto;margin:7px 0;border:1px solid rgba(255,255,255,.12);border-radius:9px}',
+      '.fai-tbl-w{overflow-x:auto;margin:7px 0;border:1px solid var(--fai-brd2);border-radius:9px}',
       '.fai-tbl{width:100%;border-collapse:collapse;font-size:10.5px}',
-      '.fai-tbl th{background:#1e293b;color:#93c5fd;padding:5px 7px;text-align:left;white-space:nowrap}',
-      '.fai-tbl td{padding:5px 7px;border-top:1px solid rgba(255,255,255,.07);white-space:nowrap}',
-      '.fai-dl{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.45);text-decoration:none;color:#ecfdf5}',
+      '.fai-tbl th{background:var(--fai-tbl-th);color:var(--fai-tbl-th-txt);padding:5px 7px;text-align:left;white-space:nowrap}',
+      '.fai-tbl td{padding:5px 7px;border-top:1px solid var(--fai-brd2);white-space:nowrap;color:var(--fai-txt)}',
+      '.fai-dl{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.45);text-decoration:none;color:var(--fai-txt)}',
       '.fai-act-row{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}',
-      '.fai-act-chip{padding:4.5px 9px;border-radius:8px;border:1px solid rgba(56,189,248,.45);background:rgba(56,189,248,.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer}',
-      '.fai-act-chip.ok{border-color:rgba(16,185,129,.5);background:rgba(16,185,129,.16);color:#6ee7b7}',
-      '.fai-prompts{display:flex;gap:5px;padding:6px 10px;overflow-x:auto;background:#0f172a;border-top:1px solid rgba(255,255,255,.08);scrollbar-width:none}',
-      '.fai-qchip{padding:4px 9px;border-radius:999px;border:1px solid rgba(148,163,184,.25);background:rgba(255,255,255,.04);color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}',
-      '.fai-qchip:hover{border-color:#a855f7;color:#fff;background:rgba(168,85,247,.16)}',
-      '.fai-foot{padding:8px 10px;background:#111827;border-top:1px solid rgba(255,255,255,.1);display:flex;gap:6px;align-items:center}',
-      '#faiInput{flex:1;padding:8px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:#0b1120;color:#f8fafc;font-size:12px;outline:none;font-family:inherit;min-width:0}',
-      '#faiInput:focus{border-color:#a855f7}',
-      '.fai-icon-btn{width:31px;height:31px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#e2e8f0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-size:12px}',
-      '.fai-send{background:linear-gradient(135deg,#6366f1,#a855f7);border:none;color:#fff}',
-      '#faiPulse{position:fixed;right:16px;bottom:62px;z-index:99795;max-width:275px;background:rgba(15,23,42,.95);backdrop-filter:blur(12px);border:1px solid rgba(168,85,247,.5);border-radius:14px;padding:9px 11px;color:#f8fafc;box-shadow:0 12px 34px rgba(0,0,0,.55);display:none}',
-      '#faiSlashMenu{position:absolute;left:10px;right:10px;bottom:52px;z-index:30;background:#151f33;border:1px solid rgba(168,85,247,.5);border-radius:11px;padding:5px;display:none;flex-direction:column;gap:2px;box-shadow:0 12px 32px rgba(0,0,0,.6)}',
-      '.fai-slash-item{padding:6px 9px;border-radius:7px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-size:11px;color:#e2e8f0}',
-      '.fai-slash-item:hover{background:rgba(168,85,247,.22);color:#fff}',
-      '.fai-follow-row{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px;padding-top:7px;border-top:1px dashed rgba(255,255,255,.1)}',
-      '.fai-fchip{padding:3.5px 8px;border-radius:999px;border:1px solid rgba(168,85,247,.42);background:rgba(168,85,247,.12);color:#ddd6fe;font-size:10px;font-weight:700;cursor:pointer}',
-      '.fai-mtools{display:flex;gap:5px;align-items:center;justify-content:flex-end;margin-top:5px;font-size:9.5px;color:#64748b}',
-      '.fai-mtbtn{background:none;border:none;color:#94a3b8;cursor:pointer;font-size:10.5px;padding:2px 4px;border-radius:4px}'
+      '.fai-act-chip{padding:4.5px 9px;border-radius:8px;border:1px solid rgba(56,189,248,.45);background:rgba(56,189,248,.14);color:var(--fai-h);font-size:10.5px;font-weight:700;cursor:pointer}',
+      '.fai-act-chip.ok{border-color:rgba(16,185,129,.5);background:rgba(16,185,129,.16);color:#10b981}',
+      '.fai-prompts{display:flex;gap:5px;padding:6px 10px;overflow-x:auto;background:var(--fai-surf);border-top:1px solid var(--fai-brd2);scrollbar-width:none}',
+      '.fai-qchip{padding:4px 9px;border-radius:999px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt2);font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}',
+      '.fai-qchip:hover{border-color:var(--fai-accent-solid);color:var(--fai-txt)}',
+      '.fai-foot{padding:8px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd2);display:flex;gap:6px;align-items:center}',
+      '#faiInput{flex:1;padding:8px 11px;border-radius:10px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:12px;outline:none;font-family:inherit;min-width:0}',
+      '#faiInput:focus{border-color:var(--fai-accent-solid)}',
+      '.fai-icon-btn{width:31px;height:31px;border-radius:9px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-size:12px}',
+      '.fai-send{background:var(--fai-accent);border:none;color:#fff}',
+      '#faiPulse{position:fixed;right:16px;bottom:62px;z-index:99795;max-width:275px;background:var(--fai-pill-bg);backdrop-filter:blur(12px);border:1px solid var(--fai-brd);border-radius:14px;padding:9px 11px;color:var(--fai-txt);box-shadow:0 12px 34px rgba(0,0,0,.45);display:none}',
+      '#faiSlashMenu{position:absolute;left:10px;right:10px;bottom:52px;z-index:30;max-height:220px;overflow-y:auto;background:var(--fai-pop-bg);border:1px solid var(--fai-brd);border-radius:11px;padding:5px;display:none;flex-direction:column;gap:2px;box-shadow:0 12px 32px rgba(0,0,0,.45)}',
+      '.fai-slash-item{padding:6px 9px;border-radius:7px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--fai-txt)}',
+      '.fai-slash-item:hover{background:var(--fai-chip-bg)}',
+      '.fai-follow-row{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px;padding-top:7px;border-top:1px dashed var(--fai-brd2)}',
+      '.fai-fchip{padding:3.5px 8px;border-radius:999px;border:1px solid var(--fai-brd);background:var(--fai-chip-bg);color:var(--fai-txt);font-size:10px;font-weight:700;cursor:pointer}',
+      '.fai-mtools{display:flex;gap:5px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:5px;font-size:9.5px;color:var(--fai-muted)}',
+      '.fai-mtbtn{background:var(--fai-chip-bg);border:1px solid var(--fai-brd2);color:var(--fai-txt2);cursor:pointer;font-size:10px;padding:2px 6px;border-radius:6px;display:inline-flex;align-items:center;gap:3px}',
+      '.fai-mtbtn:hover{border-color:var(--fai-accent-solid);color:var(--fai-txt)}',
+      '.fai-u-star{background:none;border:none;color:rgba(255,255,255,.72);cursor:pointer;font-size:11px;margin-left:6px;padding:0}',
+      '.fai-u-star:hover{color:#fde047}',
+      '.fai-msg.rtl{direction:rtl;text-align:right;line-height:1.68;font-family:"Segoe UI",Tahoma,Arial,sans-serif}',
+      '.fai-msg.rtl .fai-li{padding-left:0;padding-right:6px}',
+      '.fai-msg.rtl .fai-quote{border-left:none;border-right:3px solid var(--fai-accent-solid)}',
+      '.fai-msg.rtl .fai-tbl th,.fai-msg.rtl .fai-tbl td{text-align:right}',
+      '.fai-msg.rtl .fai-u-star{margin-left:0;margin-right:6px}',
+      '.fai-msg.rtl .fai-steps,.fai-msg.rtl .fai-act-row,.fai-msg.rtl .fai-follow-row{direction:rtl}',
+      '.fai-msg.rtl .fai-mtools{direction:ltr;justify-content:flex-start}',
+      '.fai-msg.rtl code{direction:ltr;unicode-bidi:isolate;display:inline-block}',
+      '#faiInput.rtl{direction:rtl;text-align:right}'
     ].join('\n');
     document.head.appendChild(st);
   }
@@ -265,7 +423,7 @@
       pill.id = 'faiDockPill';
       pill.innerHTML =
         '<button id="faiFabBtn" type="button" onclick="FleetAIChat.toggle()">' +
-          '<i class="fa-solid fa-wand-magic-sparkles" style="color:#c084fc"></i>' +
+          '<i class="fa-solid fa-wand-magic-sparkles" style="color:var(--fai-accent-solid)"></i>' +
           '<span>AI</span>' +
           '<span id="faiBadgeDot" style="width:7px;height:7px;border-radius:50%;background:#34d399;display:inline-block"></span>' +
         '</button>' +
@@ -284,10 +442,82 @@
       fi.onchange = handleImagePick;
       document.body.appendChild(fi);
     }
+    applyThemeAttrs();
+  }
+
+  function renderQuotaPopover(pool) {
+    var totalK = pool.totalKeys || 0;
+    var reqToday = pool.requestsToday || 0;
+    var dailyCap = pool.dailyCapEst || (totalK * 1500);
+    var rem = pool.remainingEst != null ? pool.remainingEst : Math.max(0, dailyCap - reqToday);
+    var pct = pool.usagePct || 0;
+    var rpm = pool.rpmLast60s || 0;
+    var rpmCap = pool.rpmCapEst || (totalK * 15);
+    var lat = pool.lastLatencyMs ? (pool.lastLatencyMs / 1000).toFixed(1) + 's' : '—';
+    var keys = Array.isArray(pool.keysDetail) ? pool.keysDetail : [];
+
+    var keysHtml = keys.length
+      ? keys.map(function (k) {
+          var badge = k.status === 'ready'
+            ? '<span style="color:#10b981;font-weight:800">🟢 Prêt</span>'
+            : (k.status === 'cooldown'
+              ? '<span style="color:#f59e0b;font-weight:800">⏳ Pause ' + (k.cooldownSec || 60) + 's</span>'
+              : '<span style="color:#ef4444;font-weight:800">🔴 Invalide</span>');
+          return '<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-top:1px dashed var(--fai-brd2)">' +
+            '<span>🔑 ' + esc(k.label) + '</span>' +
+            '<span style="display:flex;gap:8px;align-items:center"><span style="color:var(--fai-muted)">' + (k.calls || 0) + ' appels</span>' + badge + '</span></div>';
+        }).join('')
+      : '<div style="color:var(--fai-muted);padding:4px 0">Aucune clé Gemini active (Mode Local).</div>';
+
+    return '<div class="fai-popover">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;font-weight:800">' +
+        '<span>📊 Quotas &amp; Limites API en Direct</span>' +
+        '<div style="display:flex;gap:5px">' +
+          '<button type="button" class="fai-mtbtn" onclick="FleetAIChat.refreshStatus()"><i class="fa-solid fa-rotate"></i></button>' +
+          '<button type="button" class="fai-mtbtn" onclick="FleetAIChat.openSettings()"><i class="fa-solid fa-key"></i> Gérer</button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:7px">' +
+        '<div style="padding:5px 7px;border-radius:8px;background:var(--fai-chip-bg)">' +
+          '<div style="font-size:9.5px;color:var(--fai-muted)">Aujourd\'hui</div>' +
+          '<div style="font-weight:900;font-size:12px">' + reqToday + ' / ' + dailyCap.toLocaleString('fr-FR') + '</div>' +
+        '</div>' +
+        '<div style="padding:5px 7px;border-radius:8px;background:var(--fai-chip-bg)">' +
+          '<div style="font-size:9.5px;color:var(--fai-muted)">Vitesse (RPM)</div>' +
+          '<div style="font-weight:900;font-size:12px">' + rpm + ' / ' + rpmCap + '/min</div>' +
+        '</div>' +
+        '<div style="padding:5px 7px;border-radius:8px;background:var(--fai-chip-bg)">' +
+          '<div style="font-size:9.5px;color:var(--fai-muted)">Dernière rép.</div>' +
+          '<div style="font-weight:900;font-size:12px">⚡ ' + lat + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="fai-qbar"><div class="fai-qfill" style="width:' + Math.min(100, Math.max(2, pct)) + '%"></div></div>' +
+      '<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--fai-muted);margin-bottom:5px">' +
+        '<span>Restant estimé : <b style="color:var(--fai-txt)">' + rem.toLocaleString('fr-FR') + ' req/jour</b></span>' +
+        '<span>' + pct + '% utilisé</span>' +
+      '</div>' +
+      '<div style="max-height:110px;overflow-y:auto">' + keysHtml + '</div>' +
+    '</div>';
+  }
+
+  function renderThemePopover() {
+    return '<div class="fai-popover">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;font-weight:800">' +
+        '<span>🎨 Thème de Douroub AI</span>' +
+        '<span style="font-size:10px;color:var(--fai-muted)">Sauvegardé automatiquement</span>' +
+      '</div>' +
+      '<div class="fai-theme-grid">' +
+        THEMES.map(function (t) {
+          return '<button type="button" class="fai-tchip' + (S.theme === t.id ? ' on' : '') + '" onclick="FleetAIChat.setTheme(\'' + t.id + '\')">' +
+            '<span class="fai-swatch" style="background:' + t.swatch + '"></span><span>' + esc(t.label) + '</span></button>';
+        }).join('') +
+      '</div>' +
+    '</div>';
   }
 
   function renderAll() {
     ensureDom();
+    applyThemeAttrs();
     var pill = $('faiDockPill');
     if (pill) pill.style.display = S.fabHidden ? 'none' : 'flex';
     var d = $('faiDrawer');
@@ -298,43 +528,66 @@
 
     var sess = currentSession();
     var pool = (S.status && S.status.pool) || {};
-    var poolTxt = pool.totalKeys ? ('🔑 ' + (pool.healthyKeys || 0) + '/' + pool.totalKeys) : 'Local';
-    var statusTxt = S.status.ready ? ('🟢 ' + (S.status.model || 'Gemini') + ' · ' + poolTxt) : '🟡 Mode Local';
+    var remStr = pool.remainingEst != null ? (' · ' + pool.remainingEst.toLocaleString('fr-FR') + ' rest.') : '';
+    var latStr = pool.lastLatencyMs ? (' · ⚡' + (pool.lastLatencyMs / 1000).toFixed(1) + 's') : '';
+    var poolTxt = pool.totalKeys ? ('🔑 ' + (pool.healthyKeys || 0) + '/' + pool.totalKeys + remStr + latStr) : 'Mode Local';
+    var statusTxt = S.status.ready ? ('🟢 ' + poolTxt) : '🟡 Mode Local';
 
     d.innerHTML =
       '<div class="fai-head">' +
-        '<div style="display:flex;align-items:center;gap:8px;min-width:0">' +
-          '<span style="width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.14);display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0"><i class="fa-solid fa-robot"></i></span>' +
-          '<div style="min-width:0"><div style="font-size:13px;font-weight:900;white-space:nowrap">Douroub AI</div>' +
-          '<div style="font-size:10px;color:#c4b5fd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + statusTxt + '</div></div>' +
+        '<div style="display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer" title="Voir quotas &amp; limites API" onclick="FleetAIChat.toggleQuota()">' +
+          '<span style="width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.16);display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0"><i class="fa-solid fa-robot"></i></span>' +
+          '<div style="min-width:0"><div style="font-size:13px;font-weight:900;white-space:nowrap">Douroub AI <span style="font-size:9.5px;opacity:.85;font-weight:700">' + (S.speedMode === 'fast' ? '⚡' : '🧠') + '</span></div>' +
+          '<div style="font-size:10px;color:var(--fai-head-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + statusTxt + '</div></div>' +
         '</div>' +
         '<div style="display:flex;gap:4px">' +
-          '<button class="fai-icon-btn" style="width:27px;height:27px" title="Clés API (Paramètres)" onclick="FleetAIChat.openSettings()"><i class="fa-solid fa-key"></i></button>' +
-          '<button class="fai-icon-btn" style="width:27px;height:27px" title="' + (S.fabHidden ? 'Réafficher bouton en bas' : 'Masquer bouton en bas') + '" onclick="FleetAIChat.toggleFabHidden()"><i class="fa-solid ' + (S.fabHidden ? 'fa-eye' : 'fa-eye-slash') + '"></i></button>' +
-          '<button class="fai-icon-btn" style="width:27px;height:27px" title="Agrandir / Réduire" onclick="FleetAIChat.toggleWide()"><i class="fa-solid ' + (S.wide ? 'fa-compress' : 'fa-expand') + '"></i></button>' +
-          '<button class="fai-icon-btn" style="width:27px;height:27px" title="Fermer" onclick="FleetAIChat.close()"><i class="fa-solid fa-xmark"></i></button>' +
+          '<button class="fai-hbtn' + (S.quotaOpen ? ' on' : '') + '" title="Quotas &amp; Limites API" onclick="FleetAIChat.toggleQuota()"><i class="fa-solid fa-gauge-high"></i></button>' +
+          '<button class="fai-hbtn' + (S.themeMenuOpen ? ' on' : '') + '" title="Changer le thème du chat" onclick="FleetAIChat.toggleThemeMenu()"><i class="fa-solid fa-palette"></i></button>' +
+          '<button class="fai-hbtn" title="Clés API (Paramètres)" onclick="FleetAIChat.openSettings()"><i class="fa-solid fa-key"></i></button>' +
+          '<button class="fai-hbtn" title="' + (S.fabHidden ? 'Réafficher bouton en bas' : 'Masquer bouton en bas') + '" onclick="FleetAIChat.toggleFabHidden()"><i class="fa-solid ' + (S.fabHidden ? 'fa-eye' : 'fa-eye-slash') + '"></i></button>' +
+          '<button class="fai-hbtn" title="Agrandir / Réduire" onclick="FleetAIChat.toggleWide()"><i class="fa-solid ' + (S.wide ? 'fa-compress' : 'fa-expand') + '"></i></button>' +
+          '<button class="fai-hbtn" title="Fermer" onclick="FleetAIChat.close()"><i class="fa-solid fa-xmark"></i></button>' +
         '</div>' +
       '</div>' +
+      (S.quotaOpen ? renderQuotaPopover(pool) : '') +
+      (S.themeMenuOpen ? renderThemePopover() : '') +
       '<div class="fai-subbar">' +
-        '<select onchange="FleetAIChat.switchSession(this.value)" style="flex:1;min-width:0;padding:4px 7px;border-radius:7px;border:1px solid rgba(255,255,255,.14);background:#151f33;color:#e2e8f0;font-size:10.5px;outline:none">' +
+        '<select onchange="FleetAIChat.switchSession(this.value)" style="flex:1;min-width:0;padding:4px 7px;border-radius:7px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:10.5px;outline:none">' +
           S.sessions.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sess.id ? ' selected' : '') + '>💬 ' + esc(s.title) + '</option>'; }).join('') +
         '</select>' +
         '<button type="button" class="fai-pbtn" onclick="FleetAIChat.newSession()" title="Nouveau chat">+</button>' +
-        '<label style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:' + (S.autoExec ? '#34d399' : '#94a3b8') + ';cursor:pointer" title="Tracer automatiquement sur carte"><input type="checkbox" ' + (S.autoExec ? 'checked' : '') + ' onchange="FleetAIChat.toggleAutoExec(this.checked)" style="accent-color:#10b981">🗺️</label>' +
-        '<label style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:' + (S.voiceReply ? '#38bdf8' : '#94a3b8') + ';cursor:pointer" title="Réponse vocale automatique"><input type="checkbox" ' + (S.voiceReply ? 'checked' : '') + ' onchange="FleetAIChat.toggleVoiceReply(this.checked)" style="accent-color:#38bdf8">🔊</label>' +
+        '<button type="button" class="fai-pbtn' + (S.favsOpen ? ' on' : '') + '" onclick="FleetAIChat.toggleFavs()" title="Prompts favoris épinglés">⭐' + S.favs.length + '</button>' +
+        '<button type="button" class="fai-pbtn' + (S.speedMode === 'fast' ? ' on' : '') + '" onclick="FleetAIChat.toggleSpeed()" title="Basculer Rapide (⚡ 1-2s) / Profond (🧠 analyse poussée)">' + (S.speedMode === 'fast' ? '⚡Rapide' : '🧠Profond') + '</button>' +
+        '<select onchange="FleetAIChat.setLanguage(this.value)" title="Langue des réponses" style="padding:3px 4px;border-radius:7px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:10px;outline:none">' +
+          LANGS.map(function (l) { return '<option value="' + l.id + '"' + (S.language === l.id ? ' selected' : '') + '>' + l.label + '</option>'; }).join('') +
+        '</select>' +
       '</div>' +
-      '<div class="fai-personas">' +
+      '<div class="fai-ctrlbar">' +
         PERSONAS.map(function (p) { return '<button type="button" class="fai-pbtn' + (S.persona === p.id ? ' on' : '') + '" onclick="FleetAIChat.setPersona(\'' + p.id + '\')">' + p.label + '</button>'; }).join('') +
+        '<span style="flex:1"></span>' +
+        '<label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;color:' + (S.autoExec ? '#10b981' : 'var(--fai-muted)') + ';cursor:pointer;white-space:nowrap" title="Tracer automatiquement sur carte"><input type="checkbox" ' + (S.autoExec ? 'checked' : '') + ' onchange="FleetAIChat.toggleAutoExec(this.checked)" style="accent-color:#10b981">🗺️</label>' +
+        '<label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;color:' + (S.voiceReply ? '#0ea5e9' : 'var(--fai-muted)') + ';cursor:pointer;white-space:nowrap" title="Réponse vocale automatique"><input type="checkbox" ' + (S.voiceReply ? 'checked' : '') + ' onchange="FleetAIChat.toggleVoiceReply(this.checked)" style="accent-color:#0ea5e9">🔊</label>' +
       '</div>' +
+      (S.favsOpen ? (
+        '<div class="fai-favbar">' +
+          (S.favs.length
+            ? S.favs.map(function (f, fi) {
+                return '<span class="fai-favchip"><button type="button" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:700;font-size:10px;padding:0" onclick="FleetAIChat.runFav(' + fi + ')">' + esc(f.lbl) + '</button>' +
+                  '<button type="button" style="background:none;border:none;color:#ef4444;cursor:pointer;font-size:10px;padding:0 0 0 3px" title="Retirer" onclick="FleetAIChat.delFav(' + fi + ')">×</button></span>';
+              }).join('')
+            : '<span style="font-size:10.5px;color:var(--fai-muted)">Cliquez ☆ sur un de vos messages pour l\'épingler ici.</span>') +
+          '<button type="button" class="fai-pbtn" onclick="FleetAIChat.addCustomFav()">+ Épingler</button>' +
+        '</div>'
+      ) : '') +
       '<div id="faiMsgs">' +
         sess.messages.map(function (m, idx) {
           var stepsHtml = (m.steps && m.steps.length) ? '<div class="fai-steps">' + m.steps.map(function (st) { return '<span class="fai-step">✓ ' + esc(st) + '</span>'; }).join('') + '</div>' : '';
           var imgHtml = m.imgPreview ? '<img src="' + m.imgPreview + '" style="max-width:160px;max-height:110px;border-radius:8px;margin-bottom:6px;display:block;border:1px solid rgba(255,255,255,.2)">' : '';
           var dlHtml = (m.downloads || []).map(function (dl) {
             return '<a class="fai-dl" href="' + baseUrl() + esc(dl.downloadUrl) + '" download="' + esc(dl.filename) + '">' +
-              '<div style="display:flex;align-items:center;gap:8px"><i class="fa-solid fa-file-excel" style="font-size:18px;color:#34d399"></i>' +
-              '<div><div style="font-weight:800;font-size:11.5px">' + esc(dl.filename) + '</div><div style="font-size:9.5px;color:#a7f3d0">' + (dl.rowCount || 0) + ' ligne(s) · Télécharger</div></div></div>' +
-              '<i class="fa-solid fa-download" style="color:#34d399"></i></a>';
+              '<div style="display:flex;align-items:center;gap:8px"><i class="fa-solid fa-file-excel" style="font-size:18px;color:#10b981"></i>' +
+              '<div><div style="font-weight:800;font-size:11.5px">' + esc(dl.filename) + '</div><div style="font-size:9.5px;color:#10b981">' + (dl.rowCount || 0) + ' ligne(s) · Télécharger</div></div></div>' +
+              '<i class="fa-solid fa-download" style="color:#10b981"></i></a>';
           }).join('');
           var cmdBtns = (m.uiCommands || []).filter(function (c) { return !c.expired; }).map(function (c, ci) {
             return '<button type="button" class="fai-act-chip ok" onclick="FleetAIChat.replayCmd(' + idx + ',' + ci + ')">' + esc(c.label || 'Carte') + '</button>';
@@ -347,25 +600,39 @@
           var isLast = idx === sess.messages.length - 1;
           var followHtml = (isLast && m.role === 'model' && m.followUps && m.followUps.length)
             ? '<div class="fai-follow-row">' + m.followUps.map(function (f, fi) { return '<button type="button" class="fai-fchip" onclick="FleetAIChat.runFollowUp(' + idx + ',' + fi + ')">' + esc(f.lbl) + '</button>'; }).join('') + '</div>' : '';
-          var toolsBar = m.role === 'model'
-            ? '<div class="fai-mtools">' +
-                (m.keyLabel ? '<span>🔑 ' + esc(m.keyLabel) + '</span>' : '') +
-                '<button type="button" class="fai-mtbtn" title="Copier" onclick="FleetAIChat.copyMsg(' + idx + ')"><i class="fa-regular fa-copy"></i></button>' +
-                '<button type="button" class="fai-mtbtn" title="Écouter" onclick="FleetAIChat.speakMsg(' + idx + ')"><i class="fa-solid fa-volume-high"></i></button>' +
-              '</div>' : '';
-          return '<div class="fai-msg ' + m.role + '">' + stepsHtml + imgHtml + (m.role === 'user' ? esc(m.text) : renderMarkdown(m.text)) + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
+
+          var rtl = isRtlText(m.text);
+          var dirAttr = rtl ? ' dir="rtl"' : ' dir="auto"';
+          var rtlCls = rtl ? ' rtl' : '';
+
+          if (m.role === 'user') {
+            var isFav = S.favs.some(function (f) { return f.q === m.text; });
+            return '<div class="fai-msg user' + rtlCls + '"' + dirAttr + '>' + imgHtml + '<span>' + esc(m.text) + '</span>' +
+              '<button type="button" class="fai-u-star" title="' + (isFav ? 'Déjà dans vos favoris' : 'Épingler dans les favoris') + '" onclick="FleetAIChat.pinMsg(' + idx + ')">' + (isFav ? '★' : '☆') + '</button></div>';
+          }
+
+          var hasTable = !!extractMarkdownTable(m.text);
+          var toolsBar = '<div class="fai-mtools">' +
+            (m.latencyMs ? '<span>⚡ ' + (m.latencyMs / 1000).toFixed(1) + 's</span>' : '') +
+            (m.keyLabel ? '<span>🔑 ' + esc(m.keyLabel) + '</span>' : '') +
+            (hasTable ? '<button type="button" class="fai-mtbtn" title="Exporter le tableau en Excel (.xlsx)" onclick="FleetAIChat.exportTableExcel(' + idx + ')"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel</button>' : '') +
+            '<button type="button" class="fai-mtbtn" title="Partager sur WhatsApp" onclick="FleetAIChat.shareWhatsApp(' + idx + ')"><i class="fa-brands fa-whatsapp" style="color:#22c55e"></i></button>' +
+            '<button type="button" class="fai-mtbtn" title="Copier" onclick="FleetAIChat.copyMsg(' + idx + ')"><i class="fa-regular fa-copy"></i></button>' +
+            '<button type="button" class="fai-mtbtn" title="Écouter" onclick="FleetAIChat.speakMsg(' + idx + ')"><i class="fa-solid fa-volume-high"></i></button>' +
+          '</div>';
+          return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + stepsHtml + imgHtml + renderMarkdown(m.text) + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
         }).join('') +
-        (S.loading ? '<div class="fai-msg model" style="color:#c4b5fd"><i class="fa-solid fa-sparkles fa-spin"></i> Analyse GPS, base flotte &amp; calculs en cours…</div>' : '') +
+        (S.loading ? '<div class="fai-msg model" style="color:var(--fai-accent-solid)"><i class="fa-solid fa-sparkles fa-spin"></i> ' + (S.speedMode === 'fast' ? 'Réponse rapide en cours…' : 'Analyse approfondie GPS &amp; flotte…') + '</div>' : '') +
       '</div>' +
       '<div id="faiSlashMenu"></div>' +
-      (S.pendingImage ? '<div style="padding:5px 10px;background:#151f33;border-top:1px solid rgba(168,85,247,.35);display:flex;align-items:center;gap:8px;font-size:11px"><img src="' + S.pendingImage.dataUrl + '" style="width:28px;height:28px;object-fit:cover;border-radius:5px"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📷 ' + esc(S.pendingImage.name) + '</span><button type="button" onclick="FleetAIChat.clearImg()" style="background:none;border:none;color:#f87171;cursor:pointer">✕</button></div>' : '') +
+      (S.pendingImage ? '<div style="padding:5px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd);display:flex;align-items:center;gap:8px;font-size:11px"><img src="' + S.pendingImage.dataUrl + '" style="width:28px;height:28px;object-fit:cover;border-radius:5px"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📷 ' + esc(S.pendingImage.name) + '</span><button type="button" onclick="FleetAIChat.clearImg()" style="background:none;border:none;color:#ef4444;cursor:pointer">✕</button></div>' : '') +
       '<div class="fai-prompts">' +
         QUICK_PROMPTS.map(function (qp, i) { return '<button type="button" class="fai-qchip" onclick="FleetAIChat.sendQuick(' + i + ')">' + qp.ic + ' ' + esc(qp.lbl) + '</button>'; }).join('') +
       '</div>' +
       '<div class="fai-foot">' +
         '<button type="button" class="fai-icon-btn" title="Joindre photo (reçu Naftal, compteur, doc)" onclick="document.getElementById(\'faiImgInput\').click()"><i class="fa-solid fa-camera"></i></button>' +
         '<button type="button" id="faiMicBtn" class="fai-icon-btn" style="' + (S.listening ? 'background:#ef4444;color:#fff;border-color:#ef4444' : '') + '" title="Parler à l\'IA (auto-envoi &amp; réponse vocale)" onclick="FleetAIChat.toggleVoice()"><i class="fa-solid fa-microphone"></i></button>' +
-        '<input id="faiInput" type="text" placeholder="Tapez / ou parlez à Douroub AI…" oninput="FleetAIChat.onInput(this.value)" onkeydown="if(event.key===\'Enter\')FleetAIChat.send()">' +
+        '<input id="faiInput" type="text" dir="' + (S.language === 'ar' ? 'rtl' : 'auto') + '" class="' + (S.language === 'ar' ? 'rtl' : '') + '" placeholder="' + (S.language === 'ar' ? 'اكتب سؤالك أو @شاحنة أو /أمر…' : 'Tapez @camion, /commande ou demandez…') + '" oninput="FleetAIChat.onInput(this.value)" onkeydown="if(event.key===\'Enter\')FleetAIChat.send()">' +
         '<button type="button" class="fai-icon-btn fai-send" onclick="FleetAIChat.send()"' + (S.loading ? ' disabled' : '') + '><i class="fa-solid fa-paper-plane"></i></button>' +
       '</div>';
 
@@ -400,7 +667,9 @@
     window.speechSynthesis.cancel();
     var clean = String(text).replace(/[#*`|>_-]+/g, ' ').replace(/\s+/g, ' ').slice(0, 750);
     var u = new SpeechSynthesisUtterance(clean);
-    u.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-DZ' : 'fr-FR';
+    if (S.language === 'ar') u.lang = 'ar-DZ';
+    else if (S.language === 'en') u.lang = 'en-US';
+    else u.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-DZ' : 'fr-FR';
     window.speechSynthesis.speak(u);
   }
 
@@ -412,10 +681,12 @@
     if (!txt && !img) return;
     if (inp) inp.value = '';
     S.pendingImage = null;
+    S.themeMenuOpen = false;
+    S.quotaOpen = false;
 
     var sess = currentSession();
     if (sess.messages.length <= 1 && txt) sess.title = txt.slice(0, 30) + (txt.length > 30 ? '…' : '');
-    var hist = sess.messages.slice(-12).map(function (m) { return { role: m.role, text: m.text }; });
+    var hist = sess.messages.slice(-10).map(function (m) { return { role: m.role, text: m.text }; });
     sess.messages.push({ role: 'user', text: txt || '📷 Image envoyée', imgPreview: img ? img.dataUrl : undefined, ts: Date.now() });
     sess.updatedAt = Date.now();
     S.loading = true;
@@ -429,6 +700,7 @@
         headers: { 'Content-Type': 'application/json', 'x-access-code': accessCode() },
         body: JSON.stringify({
           message: txt, history: hist, persona: S.persona,
+          speedMode: S.speedMode, language: S.language,
           imageBase64: img ? img.dataUrl : undefined,
           imageMimeType: img ? img.mimeType : undefined,
           context: {
@@ -444,7 +716,8 @@
         role: 'model', text: j.reply || 'Tâches exécutées.',
         downloads: j.downloads || [], actions: j.actions || [],
         uiCommands: j.uiCommands || [], steps: j.steps || [],
-        followUps: j.followUps || [], keyLabel: j.keyLabel || '', modelUsed: j.model || '', ts: Date.now()
+        followUps: j.followUps || [], keyLabel: j.keyLabel || '',
+        modelUsed: j.model || '', latencyMs: j.latencyMs || 0, ts: Date.now()
       };
       sess.messages.push(replyMsg);
       S.loading = false;
@@ -464,13 +737,49 @@
     renderAll();
   }
 
+  async function exportTableExcel(msgIdx) {
+    var m = currentSession().messages[msgIdx];
+    var tbl = m && extractMarkdownTable(m.text);
+    if (!tbl) { toast('Aucun tableau détecté dans ce message.', 'warning'); return; }
+    try {
+      var r = await fetch(baseUrl() + '/api/ai/export-table-excel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-access-code': accessCode() },
+        body: JSON.stringify({ title: 'Tableau_Douroub_AI', columns: tbl.columns, rows: tbl.rows })
+      });
+      var j = await r.json().catch(function () { return {}; });
+      if (!r.ok || !j.downloadUrl) throw new Error(j.error || 'Échec export Excel');
+      var a = document.createElement('a');
+      a.href = baseUrl() + j.downloadUrl;
+      a.download = j.filename || 'Tableau_Douroub_AI.xlsx';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      toast('📥 Tableau exporté en Excel (' + (j.rowCount || tbl.rows.length) + ' lignes) !', 'success');
+    } catch (e) {
+      toast('❌ ' + e.message, 'error');
+    }
+  }
+
+  function shareWhatsApp(msgIdx) {
+    var m = currentSession().messages[msgIdx];
+    if (!m || !m.text) return;
+    var clean = '*Douroub FleetOS — Rapport AI*\n' + stripMarkdownForShare(m.text).slice(0, 1800);
+    window.open('https://wa.me/?text=' + encodeURIComponent(clean), '_blank', 'noopener');
+  }
+
   async function runAction(msgIdx, actIdx) {
     var msg = currentSession().messages[msgIdx];
     var act = msg && msg.actions && msg.actions[actIdx];
     if (!act) return;
     if (act.type === 'select_on_map' && Array.isArray(act.trucks)) {
       openAppTab('map');
-      setTimeout(function () { if (window.MapPlus) window.MapPlus.selectByNames(act.trucks); }, 450);
+      S.wide = false;
+      renderAll();
+      waitForMapReady(function () {
+        if (window.MapPlus) {
+          var n = window.MapPlus.selectByNames(act.trucks, { isolate: true });
+          if (n) toast('🎯 ' + n + ' camion(s) isolé(s) sur la carte !', 'success');
+        }
+      });
       return;
     }
     if (act.type === 'download_pdf') {
@@ -510,7 +819,7 @@
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { toast('Micro vocal non supporté sur ce navigateur.', 'warning'); return; }
     var rec = new SR();
-    rec.lang = 'fr-FR';
+    rec.lang = S.language === 'ar' ? 'ar-DZ' : (S.language === 'en' ? 'en-US' : 'fr-FR');
     S.listening = true;
     renderAll();
     rec.onresult = function (ev) {
@@ -524,17 +833,65 @@
     rec.start();
   }
 
+  function getLiveTruckList() {
+    if (window.app && typeof window.app.getAllTrucks === 'function') {
+      var arr = window.app.getAllTrucks();
+      if (Array.isArray(arr) && arr.length) return arr;
+    }
+    if (Array.isArray(window.allTrucks) && window.allTrucks.length) return window.allTrucks;
+    if (window.ui && Array.isArray(window.ui.trucks)) return window.ui.trucks;
+    return [];
+  }
+
   function onInput(val) {
+    var inp = $('faiInput');
+    if (inp) {
+      var rtlIn = S.language === 'ar' || /[\u0600-\u06FF]/.test(String(val || ''));
+      inp.dir = rtlIn ? 'rtl' : 'auto';
+      inp.classList.toggle('rtl', rtlIn);
+    }
     var menu = $('faiSlashMenu'); if (!menu) return;
-    var v = String(val || '').trim();
+    var raw = String(val || '');
+    var v = raw.trim();
+
+    // 1. @ Truck live autocomplete
+    var atMatch = raw.match(/(^|\s)@([^\s@]*)$/);
+    if (atMatch) {
+      var q = String(atMatch[2] || '').toLowerCase();
+      var trucks = getLiveTruckList();
+      var found = trucks.filter(function (t) {
+        var nm = String(t.name || t.truckName || '').toLowerCase();
+        return !q || nm.indexOf(q) >= 0;
+      }).slice(0, 10);
+      if (!found.length) { menu.style.display = 'none'; return; }
+      menu.style.display = 'flex';
+      menu.innerHTML = found.map(function (t) {
+        var nm = String(t.name || t.truckName || t.id || '');
+        var fuel = t.fuelLiters != null ? (Math.round(t.fuelLiters) + 'L') : '';
+        var spd = Number(t.speed || 0) >= 1 ? ('🟢 ' + Math.round(t.speed) + ' km/h') : '🅿️ Arrêt';
+        return '<div class="fai-slash-item" onclick="FleetAIChat.pickTruck(\'' + esc(nm).replace(/'/g, '\\\'') + '\')">' +
+          '<b>🚛 ' + esc(nm) + '</b><span style="color:var(--fai-muted);font-size:10px">' + spd + (fuel ? ' · ⛽ ' + fuel : '') + '</span></div>';
+      }).join('');
+      return;
+    }
+
+    // 2. / Slash command autocomplete
     if (!v.startsWith('/')) { menu.style.display = 'none'; return; }
     var low = v.toLowerCase();
     var matches = SLASH_CMDS.filter(function (c) { return c.cmd.indexOf(low) === 0 || low === '/'; });
     if (!matches.length) { menu.style.display = 'none'; return; }
     menu.style.display = 'flex';
     menu.innerHTML = matches.map(function (c) {
-      return '<div class="fai-slash-item" onclick="FleetAIChat.pickSlash(' + SLASH_CMDS.indexOf(c) + ')"><b>' + c.cmd + '</b><span style="color:#94a3b8">' + esc(c.desc) + '</span></div>';
+      return '<div class="fai-slash-item" onclick="FleetAIChat.pickSlash(' + SLASH_CMDS.indexOf(c) + ')"><b>' + c.cmd + '</b><span style="color:var(--fai-muted)">' + esc(c.desc) + '</span></div>';
     }).join('');
+  }
+
+  function pickTruck(truckName) {
+    var inp = $('faiInput');
+    if ($('faiSlashMenu')) $('faiSlashMenu').style.display = 'none';
+    if (!inp) return;
+    inp.value = String(inp.value || '').replace(/(^|\s)@([^\s@]*)$/, '$1' + truckName + ' ');
+    inp.focus();
   }
 
   async function fetchPulse() {
@@ -546,18 +903,19 @@
       var p = await r.json();
       if (p.pool) S.status.pool = p.pool;
       var alerts = [];
-      if (p.overdueVidange > 0) alerts.push('<span style="color:#f87171">🛢️ ' + p.overdueVidange + ' vidange(s) en retard</span>');
-      if (p.criticalFuel > 0) alerts.push('<span style="color:#fbbf24">⛽ ' + p.criticalFuel + ' fuel critique</span>');
-      if (p.gpsCut > 0) alerts.push('<span style="color:#94a3b8">📡 ' + p.gpsCut + ' hors-GPS</span>');
+      if (p.overdueVidange > 0) alerts.push('<span style="color:#ef4444">🛢️ ' + p.overdueVidange + ' vidange(s) en retard</span>');
+      if (p.criticalFuel > 0) alerts.push('<span style="color:#f59e0b">⛽ ' + p.criticalFuel + ' fuel critique</span>');
+      if (p.gpsCut > 0) alerts.push('<span style="color:var(--fai-muted)">📡 ' + p.gpsCut + ' hors-GPS</span>');
       if (!alerts.length) { el.style.display = 'none'; return; }
+      applyThemeAttrs();
       el.style.display = 'block';
       el.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
-          '<b style="font-size:11px;color:#c4b5fd"><i class="fa-solid fa-sparkles"></i> Alerte Flotte</b>' +
-          '<button type="button" onclick="FleetAIChat.dismissPulse()" style="background:none;border:none;color:#94a3b8;cursor:pointer">✕</button>' +
+          '<b style="font-size:11px;color:var(--fai-accent-solid)"><i class="fa-solid fa-sparkles"></i> Alerte Flotte</b>' +
+          '<button type="button" onclick="FleetAIChat.dismissPulse()" style="background:none;border:none;color:var(--fai-muted);cursor:pointer">✕</button>' +
         '</div>' +
         '<div style="font-size:10.5px;display:flex;flex-direction:column;gap:2px">' + alerts.join('') + '</div>' +
-        '<button type="button" onclick="FleetAIChat.openPulseAudit()" style="margin-top:6px;width:100%;padding:5px 8px;border-radius:8px;border:none;background:linear-gradient(135deg,#6366f1,#a855f7);color:#fff;font-size:10.5px;font-weight:800;cursor:pointer">⚡ Analyser + Excel</button>';
+        '<button type="button" onclick="FleetAIChat.openPulseAudit()" style="margin-top:6px;width:100%;padding:5px 8px;border-radius:8px;border:none;background:var(--fai-accent);color:#fff;font-size:10.5px;font-weight:800;cursor:pointer">⚡ Analyser + Excel</button>';
     } catch (_) {}
   }
 
@@ -567,34 +925,66 @@
   function toggleFabHidden() { S.fabHidden = !S.fabHidden; localStorage.setItem(HIDDEN_KEY, S.fabHidden ? '1' : '0'); renderAll(); }
 
   window.FleetAIChat = {
-    toggle: toggle, close: function () { S.open = false; renderAll(); },
+    toggle: toggle, close: function () { S.open = false; S.themeMenuOpen = false; S.quotaOpen = false; renderAll(); },
     openFromHeader: openFromHeader, hideBottomWidget: hideBottomWidget, toggleFabHidden: toggleFabHidden,
     toggleWide: function () { S.wide = !S.wide; renderAll(); },
+    toggleThemeMenu: function () { S.themeMenuOpen = !S.themeMenuOpen; if (S.themeMenuOpen) S.quotaOpen = false; renderAll(); },
+    setTheme: function (th) { S.theme = th || 'auto'; localStorage.setItem(THEME_KEY, S.theme); S.themeMenuOpen = false; renderAll(); toast('🎨 Thème AI : ' + th, 'info'); },
+    toggleQuota: function () { S.quotaOpen = !S.quotaOpen; if (S.quotaOpen) { S.themeMenuOpen = false; refreshStatus(); } renderAll(); },
+    toggleSpeed: function () { S.speedMode = S.speedMode === 'fast' ? 'deep' : 'fast'; localStorage.setItem(SPEED_KEY, S.speedMode); renderAll(); toast(S.speedMode === 'fast' ? '⚡ Mode Rapide activé (1-2s)' : '🧠 Mode Profond activé (analyse détaillée)', 'info'); },
+    setLanguage: function (lg) { S.language = lg || 'auto'; localStorage.setItem(LANG_KEY, S.language); renderAll(); },
+    toggleFavs: function () { S.favsOpen = !S.favsOpen; renderAll(); },
+    runFav: function (i) { if (S.favs[i]) { S.favsOpen = false; send(S.favs[i].q); } },
+    delFav: function (i) { S.favs.splice(i, 1); saveFavs(); renderAll(); },
+    pinMsg: function (idx) {
+      var m = currentSession().messages[idx];
+      if (!m || !m.text) return;
+      var exist = S.favs.findIndex(function (f) { return f.q === m.text; });
+      if (exist >= 0) { S.favs.splice(exist, 1); saveFavs(); renderAll(); toast('Retiré des favoris.', 'info'); return; }
+      S.favs.unshift({ lbl: '⭐ ' + m.text.slice(0, 22) + (m.text.length > 22 ? '…' : ''), q: m.text });
+      saveFavs(); renderAll(); toast('⭐ Prompt ajouté aux favoris !', 'success');
+    },
+    addCustomFav: function () {
+      var q = window.prompt('Question à épingler dans vos favoris quotidiens :');
+      if (!q || !q.trim()) return;
+      var lbl = window.prompt('Nom court du bouton (ex: Rapport Matin) :', q.trim().slice(0, 20)) || q.trim().slice(0, 20);
+      S.favs.unshift({ lbl: '⭐ ' + lbl.trim(), q: q.trim() });
+      saveFavs(); renderAll();
+    },
     toggleAutoExec: function (v) { S.autoExec = !!v; renderAll(); },
     toggleVoiceReply: function (v) { S.voiceReply = !!v; if (!v && window.speechSynthesis) window.speechSynthesis.cancel(); renderAll(); },
     setPersona: function (p) { S.persona = p; renderAll(); },
     newSession: function () { createSession('Discussion ' + (S.sessions.length + 1)); renderAll(); },
     switchSession: function (id) { S.activeSessionId = id; renderAll(); },
     onInput: onInput,
+    pickTruck: pickTruck,
     pickSlash: function (idx) { var c = SLASH_CMDS[idx]; if ($('faiSlashMenu')) $('faiSlashMenu').style.display = 'none'; if (c && $('faiInput')) { $('faiInput').value = c.tpl; $('faiInput').focus(); } },
     clearImg: function () { S.pendingImage = null; renderAll(); },
     runFollowUp: function (mi, fi) { var m = currentSession().messages[mi]; var f = m && m.followUps && m.followUps[fi]; if (f && f.q) send(f.q); },
     copyMsg: function (idx) { var m = currentSession().messages[idx]; if (m && m.text && navigator.clipboard) navigator.clipboard.writeText(m.text).then(function () { toast('📋 Copié !', 'info'); }); },
     speakMsg: function (idx) { var m = currentSession().messages[idx]; if (m && m.text) speakText(m.text); },
+    exportTableExcel: exportTableExcel,
+    shareWhatsApp: shareWhatsApp,
     dismissPulse: function () { pulseDismissed = true; if ($('faiPulse')) $('faiPulse').style.display = 'none'; },
     openPulseAudit: function () { pulseDismissed = true; S.open = true; renderAll(); send('Fais un audit urgent de tous les camions en retard de vidange, en carburant critique ou hors-GPS, et génère un Excel prioritaire.'); },
     send: send, sendQuick: function (i) { if (QUICK_PROMPTS[i]) send(QUICK_PROMPTS[i].q); },
     runAction: runAction, replayCmd: function (mi, ci) { var m = currentSession().messages[mi]; if (m && m.uiCommands && m.uiCommands[ci]) executeUiCommand(m.uiCommands[ci]); },
     toggleVoice: toggleVoice,
     openWithPrompt: function (prompt) { S.open = true; if ($('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); refreshStatus(); if (prompt) send(prompt); },
-    openSettings: function () { S.open = false; renderAll(); openAppTab('settings'); },
+    openSettings: function () { S.open = false; S.quotaOpen = false; renderAll(); openAppTab('settings'); },
     refreshStatus: refreshStatus
   };
 
   function init() {
-    loadSessions(); ensureDom(); renderAll(); refreshStatus();
+    loadFavs(); loadSessions(); ensureDom(); renderAll(); refreshStatus();
     setTimeout(fetchPulse, 5000);
     setInterval(fetchPulse, 90000);
+    // Auto-sync when app switches Dark/Light theme
+    if (window.MutationObserver) {
+      var obs = new MutationObserver(function () { if (S.theme === 'auto') applyThemeAttrs(); });
+      obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
+      if (document.body) obs.observe(document.body, { attributes: true, attributeFilter: ['data-theme', 'class'] });
+    }
     document.addEventListener('keydown', function (e) {
       if (e.ctrlKey && e.shiftKey && String(e.key || '').toLowerCase() === 'a') { e.preventDefault(); openFromHeader(); }
     });

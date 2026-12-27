@@ -383,7 +383,130 @@ function create(ctx) {
     return null;
   }
 
-  return { getRoadDistanceKm, nearestCityLabel, queryRefuelsByLocation, analyzeRegionVisits, getFullTruckDossier, buildExtraExcel };
+  // 5. Morning Briefing / Daily Executive Digest
+  async function getMorningBriefing(fleet) {
+    const now = Date.now(), yday = new Date(now - 24 * 3600000);
+    const s = (getSettings && getSettings()) || {};
+    const priceL = Number(s.defaultFuelPrice || s.fuelPricePerLiter || 29);
+    const [ref24, openMaint, docs] = await Promise.all([
+      Refuel.find({ timestamp: { $gte: yday } }).lean(),
+      Maintenance.find({ status: 'en_cours' }).limit(40).lean(),
+      VehicleReference ? VehicleReference.find({}).lean() : []
+    ]);
+    const validRef = ref24.filter((r) => (Number(r.addedLiters) || 0) >= 40);
+    const vol24 = validRef.reduce((a, r) => a + Math.round(Number(r.addedLiters) || 0), 0);
+    const expDocs = docs.filter((d) => Math.ceil((new Date(d.expiryDate).getTime() - now) / 86400000) <= 15);
+    const moving = fleet.filter((t) => t.status === 'moving');
+    const available = fleet.filter((t) => t.situation !== 'panne' && t.situation !== 'maintenance');
+    const overdue = fleet.filter((t) => t.vidangeOverdue).sort((a, b) => a.vidangeKmLeft - b.vidangeKmLeft);
+    const critFuel = fleet.filter((t) => t.isCriticalFuel || t.isLowFuel);
+    return {
+      date: new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+      fleetTotal: fleet.length,
+      availabilityPct: fleet.length ? Math.round((available.length / fleet.length) * 100) : 0,
+      moving: moving.length, stopped: fleet.filter((t) => t.status === 'stopped').length,
+      gpsCut: fleet.filter((t) => t.status === 'gps_cut').length,
+      last24hRefuels: validRef.length, last24hGasoilLiters: vol24, last24hCostDA: Math.round(vol24 * priceL),
+      overdueVidangeCount: overdue.length, topOverdueTrucks: overdue.slice(0, 6).map((t) => ({ name: t.name, kmLate: Math.abs(t.vidangeKmLeft), location: t.location })),
+      lowFuelCount: critFuel.length, lowFuelTrucks: critFuel.slice(0, 6).map((t) => ({ name: t.name, fuelL: t.fuelLiters, pct: t.fuelPercent, location: t.location })),
+      openAtelierCount: openMaint.length, openAtelierTrucks: openMaint.slice(0, 8).map((m) => ({ truck: m.truckName, type: m.type, zone: m.location })),
+      expiringDocs15dCount: expDocs.length, expiringDocs: expDocs.slice(0, 8).map((d) => ({ truck: d.truckName, doc: d.refName, expiry: new Date(d.expiryDate).toLocaleDateString('fr-FR') }))
+    };
+  }
+
+  // 6. Smart Best Truck Recommender for a Mission
+  async function recommendBestTruckForMission(fleet, args) {
+    const dest = resolveDestination(args.destination);
+    if (!dest) return { error: `Destination "${args.destination}" introuvable.` };
+    const rt = !!args.roundTrip, mult = rt ? 2 : 1;
+    const scored = fleet.filter((t) => t.lat && t.lng).map((t) => {
+      const distKm = Math.round(haversineKm(t.lat, t.lng, dest.lat, dest.lng) * 1.24 * mult);
+      const neededL = Math.round((distKm / 100) * t.consumptionL100);
+      const surplusL = t.fuelLiters - (neededL + t.securityMargin);
+      let score = 100;
+      const flags = [];
+      if (t.situation === 'panne' || t.situation === 'maintenance') { score -= 55; flags.push(`Indisponible (${t.situation})`); }
+      if (t.status === 'gps_cut') { score -= 30; flags.push('Coupure GPS'); }
+      if (t.vidangeOverdue) { score -= 28; flags.push(`Vidange en retard (${Math.abs(t.vidangeKmLeft)} km)`); }
+      else if (t.vidangeAlert) { score -= 12; flags.push('Vidange proche'); }
+      if (surplusL < 0) { score -= Math.min(25, Math.round(Math.abs(surplusL) / 15)); flags.push(`Besoin +${Math.abs(surplusL)}L`); }
+      score -= Math.min(35, Math.round(distKm / 40));
+      return {
+        truck: t.name, score: Math.max(5, Math.min(100, score)), driver: t.driverName || '—', phone: t.driverPhone || '',
+        location: t.location, status: t.status, distKm, neededL, fuelLiters: t.fuelLiters,
+        toAddL: Math.max(0, -surplusL), flags
+      };
+    }).sort((a, b) => b.score - a.score);
+    return { destination: dest.name, roundTrip: rt, topRecommendations: scored.slice(0, Math.min(8, Number(args.topN) || 5)) };
+  }
+
+  // 7. Side-by-Side Truck Comparator
+  async function compareTrucks(fleet, args) {
+    const days = Math.max(1, Math.min(365, Number(args.days) || 30));
+    const targets = filterTrucksByNames(fleet, args.truckNames).slice(0, 6);
+    if (!targets.length) return { error: 'Précisez au moins 2 camions à comparer (ex: T001, T002).' };
+    const since = new Date(Date.now() - days * 86400000);
+    const s = (getSettings && getSettings()) || {};
+    const priceL = Number(s.defaultFuelPrice || s.fuelPricePerLiter || 29);
+    const ids = targets.map((t) => String(t.deviceId));
+    const [refuels, maints, speeds] = await Promise.all([
+      Refuel.find({ deviceId: { $in: ids }, timestamp: { $gte: since } }).lean(),
+      Maintenance.find({ deviceId: { $in: ids }, date: { $gte: since }, status: { $nin: ['annule', 'annulé', 'cancelled'] } }).lean(),
+      SpeedViolation ? SpeedViolation.find({ deviceId: { $in: ids }, timestamp: { $gte: since } }).lean() : []
+    ]);
+    return {
+      periodDays: days,
+      comparison: targets.map((t) => {
+        const id = String(t.deviceId);
+        const trRef = refuels.filter((r) => String(r.deviceId) === id && (Number(r.addedLiters) || 0) >= 40);
+        const totL = trRef.reduce((a, r) => a + Math.round(Number(r.addedLiters) || 0), 0);
+        const trMaint = maints.filter((m) => String(m.deviceId) === id);
+        const maintCost = trMaint.reduce((a, m) => a + (Number(m.cost) || 0), 0);
+        return {
+          truck: t.name, driver: t.driverName || '—', location: t.location,
+          fuelNowL: t.fuelLiters, autonomyKm: t.autonomyKm, odometer: t.odometer,
+          vidangeKmLeft: t.vidangeKmLeft, refuelCount: trRef.length, totalGasoilL: totL,
+          gasoilCostDA: Math.round(totL * priceL), maintCount: trMaint.length, maintCostDA: maintCost,
+          totalCostDA: Math.round(totL * priceL) + maintCost,
+          speedingCount: speeds.filter((sp) => String(sp.deviceId) === id).length
+        };
+      })
+    };
+  }
+
+  // 8. Fleet Total Cost & ROI Summary (Gasoil + Maintenance + Repair Orders)
+  async function getFleetCostSummary(fleet, args) {
+    const days = Math.max(1, Math.min(365, Number(args.days) || 30));
+    const since = new Date(Date.now() - days * 86400000);
+    const s = (getSettings && getSettings()) || {};
+    const priceL = Number(s.defaultFuelPrice || s.fuelPricePerLiter || 29);
+    const [refuels, maints, orders] = await Promise.all([
+      Refuel.find({ timestamp: { $gte: since } }).lean(),
+      Maintenance.find({ date: { $gte: since }, status: { $nin: ['annule', 'annulé', 'cancelled'] } }).lean(),
+      RepairOrder ? RepairOrder.find({ createdAt: { $gte: since } }).lean() : []
+    ]);
+    const byT = {};
+    const ensure = (k) => { if (!byT[k]) byT[k] = { truck: k, gasoilL: 0, gasoilDA: 0, maintDA: 0, orderDA: 0 }; return byT[k]; };
+    refuels.forEach((r) => { const l = Math.round(Number(r.addedLiters) || 0); if (l >= 40) { const e = ensure(r.truckName || r.deviceId); e.gasoilL += l; e.gasoilDA += Math.round(l * priceL); } });
+    maints.forEach((m) => { const e = ensure(m.truckName || m.deviceId); e.maintDA += Math.round(Number(m.cost) || 0); });
+    orders.forEach((o) => { const e = ensure(o.truckName || o.deviceId); e.orderDA += Math.round(Number(o.estimatedCostDzd) || 0); });
+    const rows = Object.values(byT).map((r) => ({ ...r, totalDA: r.gasoilDA + r.maintDA + r.orderDA })).sort((a, b) => b.totalDA - a.totalDA);
+    return {
+      periodDays: days,
+      totalGasoilL: rows.reduce((a, r) => a + r.gasoilL, 0),
+      totalGasoilDA: rows.reduce((a, r) => a + r.gasoilDA, 0),
+      totalMaintDA: rows.reduce((a, r) => a + r.maintDA, 0),
+      totalOrderDA: rows.reduce((a, r) => a + r.orderDA, 0),
+      grandTotalDA: rows.reduce((a, r) => a + r.totalDA, 0),
+      topCostTrucks: rows.slice(0, 15)
+    };
+  }
+
+  return {
+    getRoadDistanceKm, nearestCityLabel, queryRefuelsByLocation, analyzeRegionVisits,
+    getFullTruckDossier, buildExtraExcel, getMorningBriefing, recommendBestTruckForMission,
+    compareTrucks, getFleetCostSummary
+  };
 }
 
 module.exports = { create };

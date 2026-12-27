@@ -450,28 +450,29 @@
     };
 
     mount.innerHTML = '<div class="vc">' +
-      '<div class="vc-hero">' +
+        '<div class="vc-hero" style="background:linear-gradient(135deg,#0f172a 0%,#1e3a8a 52%,#881337 100%);border:1px solid rgba(244,63,94,.35);color:#fff">' +
         '<div>' +
-          '<div style="font-size:20px;font-weight:800;display:flex;align-items:center;gap:10px">' +
-            '<span style="width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#f59e0b,#ea580c);color:#fff;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(245,158,11,.35)"><i class="fa-solid fa-oil-can"></i></span>' +
-            'Suivi &amp; Planification des Vidanges' +
+          '<div style="font-size:20px;font-weight:900;display:flex;align-items:center;gap:10px;color:#fff">' +
+            '<span style="width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#dc2626,#9f1239);color:#fff;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(220,38,38,.45)"><i class="fa-solid fa-oil-can"></i></span>' +
+            'Vidanges — Planning &amp; Alertes Kilométrage' +
           '</div>' +
+          '<div style="font-size:12px;color:rgba(255,255,255,.82);margin-top:3px">Suivez les échéances km en direct, lancez le Deep Scan GPS ou déclarez vos vidanges.</div>' +
           '<div class="vc-calbar">' +
-            '<span class="vc-chip"><i class="fa-solid fa-sliders" style="color:#f59e0b"></i> Calibration Globale : 1ère <b>' + num(gStart) + ' km</b> · Rotation <b>' + num(gRot) + ' km</b> · Alerte <b>' + num(gAlert) + ' km</b> avant</span>' +
+            '<span class="vc-chip" style="background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff"><i class="fa-solid fa-sliders" style="color:#fbbf24"></i> Calibration Globale : 1ère <b>' + num(gStart) + ' km</b> · Rotation <b>' + num(gRot) + ' km</b> · Alerte <b>' + num(gAlert) + ' km</b> avant</span>' +
             rules.map(function (r) {
               var rc = r.config || {};
-              return '<span class="vc-chip"><i class="fa-solid fa-layer-group" style="color:#38bdf8"></i> Règle <b>' + esc(r.name) + '</b> (' + ((r.truckIds || []).length) + ') : Rot. ' + num(rc.vidangeRotationKm || gRot) + ' / Alerte ' + num(rc.vidangeAlertKm ?? gAlert) + ' km</span>';
+              return '<span class="vc-chip" style="background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff"><i class="fa-solid fa-layer-group" style="color:#38bdf8"></i> Règle <b>' + esc(r.name) + '</b> (' + ((r.truckIds || []).length) + ') : Rot. ' + num(rc.vidangeRotationKm || gRot) + ' / Alerte ' + num(rc.vidangeAlertKm ?? gAlert) + ' km</span>';
             }).join('') +
-            '<button type="button" class="vc-btn" style="padding:4px 10px;font-size:11px" onclick="switchTab(\'settings\')"><i class="fa-solid fa-gear"></i> Modifier Calibration</button>' +
+            '<button type="button" class="vc-btn" style="padding:4px 10px;font-size:11px;background:rgba(255,255,255,.15);color:#fff;border-color:rgba(255,255,255,.28)" onclick="switchTab(\'settings\')"><i class="fa-solid fa-gear"></i> Modifier Calibration</button>' +
           '</div>' +
         '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
-          '<button type="button" class="vc-btn pri" onclick="VidangeCenter.openCreate()"><i class="fa-solid fa-plus"></i> Nouvelle Vidange</button>' +
+          '<button type="button" class="vc-btn" style="background:#dc2626;border-color:#ef4444;color:#fff" onclick="VidangeCenter.openCreate()"><i class="fa-solid fa-plus"></i> Nouvelle Vidange</button>' +
           '<button type="button" class="vc-btn ok" onclick="VidangeCenter.openBatchModal && VidangeCenter.openBatchModal()"><i class="fa-solid fa-layer-group"></i> Saisie en Lot</button>' +
-          '<button type="button" class="vc-btn da" onclick="VidangeCenter.openDeepScanModal ? VidangeCenter.openDeepScanModal() : (window.ui&&ui.openVidangeScanModal&&ui.openVidangeScanModal())"><i class="fa-solid fa-satellite-dish"></i> Deep Scan GPS</button>' +
-          '<button type="button" class="vc-btn" onclick="VidangeCenter.exportExcelPro && VidangeCenter.exportExcelPro()"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel Pro</button>' +
-          '<button type="button" class="vc-btn" onclick="VidangeCenter.exportCsv()"><i class="fa-solid fa-file-csv"></i> CSV</button>' +
-          '<button type="button" class="vc-btn" onclick="VidangeCenter.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
+          '<button type="button" class="vc-btn" style="background:#1e3a8a;border-color:#3b82f6;color:#fff" onclick="VidangeCenter.openDeepScanModal ? VidangeCenter.openDeepScanModal() : (window.ui&&ui.openVidangeScanModal&&ui.openVidangeScanModal())"><i class="fa-solid fa-satellite-dish"></i> Deep Scan GPS</button>' +
+          '<button type="button" class="vc-btn" style="background:#881337;border-color:#be123c;color:#fff" onclick="switchTab(\'maintenanceHistory\')"><i class="fa-solid fa-clock-rotate-left"></i> Historique &amp; DA</button>' +
+          '<button type="button" class="vc-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.28)" onclick="VidangeCenter.exportExcelPro && VidangeCenter.exportExcelPro()"><i class="fa-solid fa-file-excel" style="color:#34d399"></i> Excel Pro</button>' +
+          '<button type="button" class="vc-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.28)" onclick="VidangeCenter.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
         '</div>' +
       '</div>' +
       '<div class="vc-kpis">' +
