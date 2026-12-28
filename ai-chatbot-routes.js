@@ -7,10 +7,30 @@
  * App Navigation, Interactive Vidange Declaration & On-Demand Styled Excel (.xlsx) Export.
  */
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const ExcelJS = require('exceljs');
 const { detectRefillsV4, detectDrainsV4 } = require('./refuel-detector');
 const createExtraTools = require('./ai-tools-extra').create;
 const { createOpenTools } = require('./ai-open-tools');
+const { createActionsEngine } = require('./ai-actions-engine');
+const dynamicMaintenanceRoutes = require('./dynamic-maintenance-routes');
+const { createVoiceCompanion } = require('./ai-voice-companion-routes');
+
+const GeocodeCacheSchema = new mongoose.Schema({
+  key: { type: String, unique: true, index: true },
+  commune: String,
+  wilaya: String,
+  label: String,
+  updatedAt: { type: Date, default: Date.now }
+});
+const GeocodeCache = mongoose.models.GeocodeCache || mongoose.model('GeocodeCache', GeocodeCacheSchema);
+const RAM_GEO_CACHE = new Map();
+const DEFAULT_GEOAPIFY_KEYS = [
+  process.env.GEOAPIFY_API_KEY,
+  'b6fb88dee9494c9bab15b4f8e6bfbd58',
+  '832c356155ea435abedef3b97ea6ac7f'
+].filter(Boolean);
+let geoKeyRotIdx = 0;
 
 const ALGERIA_CITIES = [
   { n: 'Adrar', lat: 27.8742, lng: -0.2939 }, { n: 'Chlef', lat: 36.1652, lng: 1.3345 },
@@ -59,7 +79,7 @@ function haversineKm(lat1, lon1, lat2, lon2) {
 
 function registerRoutes(app, deps) {
   const {
-    checkAccess, Truck, Refuel, Maintenance, ZoneEvent, SpeedViolation, Driver, Trailer,
+    checkAccess, requireSuperuser, auditSafety, Truck, Refuel, Maintenance, ZoneEvent, SpeedViolation, Driver, Trailer,
     RepairOrder, VehicleReference, TransportReportEntry, emailAlerts,
     getSettings, getTruckConfig, calculateVidangeStatus,
     resolveLocationName, getLiveTrucksSnapshot, fetchGpsHistoryWindow,
@@ -104,6 +124,93 @@ function registerRoutes(app, deps) {
     return null;
   }
 
+  function nearestAlgeriaCity(lat, lng) {
+    let bestC = null, bestD = Infinity;
+    ALGERIA_CITIES.forEach((c) => {
+      const d = haversineKm(lat, lng, c.lat, c.lng);
+      if (d < bestD) { bestD = d; bestC = c; }
+    });
+    if (!bestC) return { commune: '', wilaya: '', label: `${lat.toFixed(3)}, ${lng.toFixed(3)}` };
+    return {
+      commune: bestC.n,
+      wilaya: bestC.n,
+      label: bestD < 15 ? bestC.n : `Près de ${bestC.n} (${Math.round(bestD)} km)`
+    };
+  }
+
+  async function batchResolveCommunes(coordsList) {
+    const keys = [];
+    const keyCoords = new Map();
+    coordsList.forEach(({ lat, lng }) => {
+      if (!lat || !lng) return;
+      const k = `${Number(lat).toFixed(3)},${Number(lng).toFixed(3)}`;
+      if (!RAM_GEO_CACHE.has(k) && !keyCoords.has(k)) {
+        keyCoords.set(k, { lat: Number(lat), lng: Number(lng) });
+        keys.push(k);
+      }
+    });
+    if (keys.length) {
+      if (mongoose.connection && mongoose.connection.readyState === 1) {
+        try {
+          const found = await GeocodeCache.find({ key: { $in: keys } }).maxTimeMS(2000).lean();
+          found.forEach((g) => RAM_GEO_CACHE.set(g.key, { commune: g.commune || '', wilaya: g.wilaya || '', label: g.label || '' }));
+        } catch (_) {}
+      }
+      const missing = keys.filter((k) => !RAM_GEO_CACHE.has(k)).slice(0, 8);
+      if (missing.length && DEFAULT_GEOAPIFY_KEYS.length) {
+        await Promise.all(missing.map(async (k) => {
+          const { lat, lng } = keyCoords.get(k);
+          const apiKey = DEFAULT_GEOAPIFY_KEYS[(geoKeyRotIdx++) % DEFAULT_GEOAPIFY_KEYS.length];
+          try {
+            const r = await doFetch(`https://api.geoapify.com/v1/geocode/reverse?lat=${lat}&lon=${lng}&lang=fr&apiKey=${apiKey}`, { signal: AbortSignal.timeout(2200) });
+            if (!r.ok) return;
+            const j = await r.json();
+            const p = j && j.features && j.features[0] && j.features[0].properties;
+            if (!p) return;
+            const commune = String(p.city || p.town || p.village || p.municipality || p.suburb || p.county || '').trim();
+            const wilaya = String(p.state || p.county || '').replace(/^Wilaya\s+d['e]\s*/i, '').trim();
+            const label = [commune, wilaya && normStr(wilaya) !== normStr(commune) ? wilaya : ''].filter(Boolean).join(', ') || String(p.formatted || '').split(',').slice(0, 2).join(',').trim();
+            if (label) {
+              const entry = { commune: commune || label, wilaya: wilaya || commune || label, label };
+              RAM_GEO_CACHE.set(k, entry);
+              if (RAM_GEO_CACHE.size > 2500) RAM_GEO_CACHE.delete(RAM_GEO_CACHE.keys().next().value);
+              if (mongoose.connection && mongoose.connection.readyState === 1) {
+                GeocodeCache.updateOne({ key: k }, { $set: Object.assign({ key: k, updatedAt: new Date() }, entry) }, { upsert: true }).catch(() => {});
+              }
+            }
+          } catch (_) {}
+        }));
+      }
+    }
+  }
+
+  function parseTimestampMs(raw) {
+    if (raw === null || raw === undefined || raw === '') return null;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      if (raw > 1e12) return raw;
+      if (raw > 1e9) return raw * 1000;
+      return null;
+    }
+    const s = String(raw).trim();
+    if (/^\d{10,13}$/.test(s)) {
+      const n = Number(s);
+      return n > 1e12 ? n : n * 1000;
+    }
+    if (typeof parseGpsDateTimeFlexible === 'function') {
+      const p = parseGpsDateTimeFlexible(s);
+      if (Number.isFinite(p)) return p;
+    }
+    const d = Date.parse(s.includes(' ') && !s.includes('T') ? s.replace(' ', 'T') + 'Z' : s);
+    return Number.isFinite(d) ? d : null;
+  }
+
+  function formatFrDateTime(ms) {
+    if (!Number.isFinite(ms)) return 'date inconnue';
+    const d = new Date(ms);
+    return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' +
+      d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  }
+
   let fleetCache = { data: null, at: 0, inflight: null };
   async function buildFleetDataset(force = false) {
     if (!force && fleetCache.data && (Date.now() - fleetCache.at) < 25000) return fleetCache.data;
@@ -140,6 +247,16 @@ function registerRoutes(app, deps) {
 
     // Strict active fleet parity with live GPS feed (prevents stale/deleted Mongo Truck docs from inflating 80 -> 82!)
     const ids = liveMap.size > 0 ? Array.from(liveMap.keys()) : Array.from(dbMap.keys());
+    const coordsToResolve = [];
+    ids.forEach((id) => {
+      const live = liveMap.get(id) || {};
+      const db = dbMap.get(id) || {};
+      const lt = parseFloat(live.lat ?? db.lat ?? 0) || 0;
+      const lg = parseFloat(live.lng ?? db.lng ?? 0) || 0;
+      if (lt && lg) coordsToResolve.push({ lat: lt, lng: lg });
+    });
+    await batchResolveCommunes(coordsToResolve);
+    const nowMs = Date.now();
     const computed = ids.map((id) => {
       const live = liveMap.get(id) || {};
       const cfg = (getTruckConfig && getTruckConfig(id)) || {};
@@ -195,26 +312,64 @@ function registerRoutes(app, deps) {
       const siteName = matchedSite ? String(matchedSite.name) : null;
       const siteType = matchedSite ? String(matchedSite.type || 'other').toLowerCase() : null;
 
-      let locName = siteName || ((lat && lng && resolveLocationName) ? resolveLocationName(lat, lng) : '');
-      if ((!locName || locName === 'En route') && lat && lng) {
-        let bestC = null, bestD = Infinity;
-        ALGERIA_CITIES.forEach((c) => {
-          const d = haversineKm(lat, lng, c.lat, c.lng);
-          if (d < bestD) { bestD = d; bestC = c; }
-        });
-        locName = bestC ? (bestD < 15 ? bestC.n : `Près de ${bestC.n} (${Math.round(bestD)} km)`) : `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+      // Canonical Commune/Wilaya resolution (cached Geoapify -> fallback nearest Algerian city — NEVER raw lat,lng guesses!)
+      const geoKey = (lat && lng) ? `${lat.toFixed(3)},${lng.toFixed(3)}` : '';
+      const cachedGeo = geoKey ? RAM_GEO_CACHE.get(geoKey) : null;
+      const fallbackCity = (lat && lng) ? nearestAlgeriaCity(lat, lng) : { commune: '', wilaya: '', label: 'Position inconnue' };
+      const commune = (cachedGeo && cachedGeo.commune) || fallbackCity.commune || '';
+      const wilaya = (cachedGeo && cachedGeo.wilaya) || fallbackCity.wilaya || '';
+      const areaLabel = (cachedGeo && cachedGeo.label) || fallbackCity.label || 'Position inconnue';
+      const placeStr = siteName ? (commune && !normStr(siteName).includes(normStr(commune)) ? `${siteName} (${commune})` : siteName) : areaLabel;
+
+      // 3-Level Smart GPS Diagnostics: live (<=2h) | stale (2h-24h) | dead (>24h or invalid fix) + immobile >3d outside base
+      const rawTs = live.dt_tracker || live.dt_server || live.lastUpdate || live.timestamp || live.time || live.last_gps || db.lastUpdate;
+      const lastPingMs = parseTimestampMs(rawTs);
+      const silentMin = lastPingMs ? Math.max(0, Math.round((nowMs - lastPingMs) / 60000)) : null;
+      const silentHours = silentMin !== null ? Math.round((silentMin / 60) * 10) / 10 : null;
+      const silentDays = silentHours !== null ? Math.floor(silentHours / 24) : null;
+      const lastPingLabel = lastPingMs ? formatFrDateTime(lastPingMs) : 'date inconnue';
+      const invalidFix = !lat || !lng || live.loc_valid === '0' || live.loc_valid === 0 || !!live.isGpsCut;
+
+      let gpsHealth = 'live';
+      if (invalidFix || (silentHours !== null && silentHours >= 24)) gpsHealth = 'dead';
+      else if (silentHours !== null && silentHours >= 2) gpsHealth = 'stale';
+
+      const lastMoveMs = parseTimestampMs(db.lastMovementTime);
+      const immobileDays = (gpsHealth === 'live' && speed < 1 && lastMoveMs)
+        ? Math.max(0, Math.floor((nowMs - lastMoveMs) / 86400000))
+        : 0;
+      const immobileAlert = gpsHealth === 'live' && speed < 1 && siteType !== 'douroub' && siteType !== 'maintenance' && immobileDays >= 3;
+
+      let locName = placeStr;
+      if (gpsHealth === 'dead') {
+        const durTxt = silentDays >= 1 ? `${silentDays} jour(s)` : (silentHours !== null ? `${Math.round(silentHours)}h` : 'durée inconnue');
+        locName = `⚠️ GPS COUPÉ/FIGÉ depuis ${durTxt} — dernière pos. connue : ${placeStr} (${lastPingLabel})`;
+      } else if (gpsHealth === 'stale') {
+        locName = `⏳ Signal GPS retardé (${Math.round(silentHours)}h) — ${placeStr} (dernier ping ${lastPingLabel})`;
+      } else if (immobileAlert) {
+        locName = `${placeStr} (⚠️ immobile ${immobileDays}j hors base)`;
       }
 
-      const isGpsCut = !live.lat || !!live.isGpsCut;
+      const isGpsCut = gpsHealth === 'dead';
       return {
         deviceId: id, name, lat, lng, speed,
         status: isGpsCut ? 'gps_cut' : (speed >= 1 ? 'moving' : 'stopped'),
-        location: locName || 'Position inconnue',
+        gpsHealth,
+        silentHours,
+        silentDays,
+        lastPingMs,
+        lastPingLabel,
+        immobileDays,
+        immobileAlert,
+        location: locName,
+        placeLabel: placeStr,
+        commune,
+        wilaya,
         siteName,
         siteType,
-        inMainSite: siteType === 'douroub',
-        inMaintenanceZone: siteType === 'maintenance',
-        inClientZone: siteType === 'client' || siteType === 'final_client',
+        inMainSite: !isGpsCut && siteType === 'douroub',
+        inMaintenanceZone: !isGpsCut && siteType === 'maintenance',
+        inClientZone: !isGpsCut && (siteType === 'client' || siteType === 'final_client'),
         nearestSiteName: nearestSite ? String(nearestSite.name) : null,
         nearestSiteKm: Number.isFinite(nearestDistM) ? Math.round(nearestDistM / 100) / 10 : null,
         fuelLiters: fuelL, fuelPercent: fuelPct, tankCapacity: cap,
@@ -227,7 +382,9 @@ function registerRoutes(app, deps) {
         vidangeAlert: !!vStat.alert,
         vidangeOverdue: (vStat.kmUntilNext || 0) < 0,
         lastVidangeKm: lv ? Math.round(lv.odometer) : 0,
+        chassisNumber: db.chassisNumber || '',
         immatriculation: db.immatriculation || '',
+        carteNaftal: db.carteNaftal || '',
         driverName: db.driverName || '',
         driverPhone: db.driverPhone || '',
         trailer: db.trailer || '',
@@ -298,6 +455,15 @@ function registerRoutes(app, deps) {
     Refuel, Maintenance, ZoneEvent, Driver,
     normStr, doFetch, storeDownload
   });
+
+  const actionsEngine = createActionsEngine({
+    Truck, VehicleReference, Driver, Trailer, Maintenance, Refuel,
+    auditSafety,
+    invalidateFleetCache: () => { fleetCache.at = 0; },
+    storeDownload
+  });
+  actionsEngine.registerRoutes(app, checkAccess, requireSuperuser);
+  let voiceCompanion = null;
 
   function computeTripFuelRows(fleet, truckNames, destination, roundTrip) {
     const dest = resolveDestination(destination);
@@ -937,6 +1103,184 @@ function registerRoutes(app, deps) {
         }
       },
       {
+        name: 'propose_add_maintenance_record',
+        description: 'Crée une carte de prévisualisation 1-clic pour ajouter une vidange ou opération de maintenance (même historique à une date passée précise) dans la base de données pour un camion.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            truckName: { type: 'STRING', description: 'Code camion (ex: T001)' },
+            type: { type: 'STRING', description: 'Ex: Vidange, Réparation, Freins, Pneu, Maintenance Générale' },
+            date: { type: 'STRING', description: 'Date (JJ/MM/AAAA ou AAAA-MM-JJ)' },
+            odometer: { type: 'NUMBER', description: 'Kilométrage au moment de l\'opération' },
+            location: { type: 'STRING', description: 'Atelier / site (ex: Atelier Biskra)' },
+            cost: { type: 'NUMBER', description: 'Coût en DA (optionnel)' },
+            technician: { type: 'STRING' },
+            note: { type: 'STRING' },
+            status: { type: 'STRING', description: 'termine | en_cours' }
+          },
+          required: ['truckName', 'type']
+        }
+      },
+      {
+        name: 'propose_update_truck_profile',
+        description: 'Crée une carte de prévisualisation 1-clic pour mettre à jour la fiche d\'un camion (N° châssis, immatriculation, carte Naftal, chauffeur, téléphone, remorque, situation, odomètre) et synchroniser le chauffeur.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            truckName: { type: 'STRING' },
+            chassisNumber: { type: 'STRING' },
+            immatriculation: { type: 'STRING' },
+            carteNaftal: { type: 'STRING' },
+            driverName: { type: 'STRING' },
+            driverPhone: { type: 'STRING' },
+            trailer: { type: 'STRING' },
+            trailerType: { type: 'STRING' },
+            situation: { type: 'STRING' },
+            manualOdometer: { type: 'NUMBER' }
+          },
+          required: ['truckName']
+        }
+      },
+      {
+        name: 'propose_bulk_documents_action',
+        description: 'Prévisualise une action de masse sur les papiers/documents camions (Contrôle Technique, Assurance, Carte Grise, tous) : les marquer tous EXPIRÉS ou PROLONGER leur validité (+N mois, +N jours, ou date cible exacte).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            action: { type: 'STRING', description: 'expire | extend' },
+            documentType: { type: 'STRING', description: 'Ex: Contrôle Technique, Assurance, Carte Grise, ou all' },
+            truckNames: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Liste de camions ou ["all"] pour toute la flotte' },
+            extendMonths: { type: 'NUMBER', description: 'Nombre de mois à ajouter (ex: 6, 12)' },
+            extendDays: { type: 'NUMBER' },
+            newExpiryDate: { type: 'STRING', description: 'Date d\'expiration cible exacte (JJ/MM/AAAA ou AAAA-MM-JJ)' }
+          },
+          required: ['action']
+        }
+      },
+      {
+        name: 'propose_bulk_excel_apply',
+        description: 'Moteur serveur déterministe (100% des lignes, zéro troncature) : applique un lot Excel/CSV/dossier/ZIP uploadé (batchId) pour mettre à jour camions, chauffeurs, références et/ou documents (Contrôle Technique, Assurance…) avec matching strict Châssis -> Immat -> Code et prévisualisation Avant/Après.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            batchId: { type: 'STRING', description: 'Identifiant batchId fourni dans le résumé du lot tableur' },
+            mode: { type: 'STRING', description: 'documents | trucks_drivers | mixed' },
+            title: { type: 'STRING' },
+            sheetName: { type: 'STRING', description: 'Optionnel: filtrer une feuille précise' },
+            docType: { type: 'STRING', description: 'Type de document par défaut (ex: Contrôle Technique, Assurance)' },
+            chassisCol: { type: 'STRING', description: 'Nom exact de la colonne N° Châssis' },
+            immatCol: { type: 'STRING', description: 'Nom exact de la colonne Immatriculation' },
+            truckCol: { type: 'STRING', description: 'Nom exact de la colonne Code Camion' },
+            driverNameCol: { type: 'STRING' },
+            driverPhoneCol: { type: 'STRING' },
+            trailerCol: { type: 'STRING' },
+            carteNaftalCol: { type: 'STRING' },
+            docTypeCol: { type: 'STRING' },
+            docNumberCol: { type: 'STRING' },
+            issueDateCol: { type: 'STRING' },
+            expiryDateCol: { type: 'STRING', description: 'Nom exact de la colonne Date d\'expiration' }
+          },
+          required: ['batchId', 'mode']
+        }
+      },
+      {
+        name: 'propose_ocr_records_apply',
+        description: 'Pour les PDF scannés ou photos de Contrôle Technique / papiers / listes lues par Vision : soumet les lignes extraites au moteur strict Châssis -> Immat -> Code pour prévisualisation Avant/Après et application 1-clic.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            mode: { type: 'STRING', description: 'documents | trucks_drivers | mixed' },
+            docType: { type: 'STRING', description: 'Ex: Contrôle Technique, Assurance, Carte Grise' },
+            title: { type: 'STRING' },
+            records: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  truckName: { type: 'STRING' }, chassisNumber: { type: 'STRING' }, immatriculation: { type: 'STRING' },
+                  driverName: { type: 'STRING' }, driverPhone: { type: 'STRING' }, trailer: { type: 'STRING' },
+                  carteNaftal: { type: 'STRING' }, docType: { type: 'STRING' }, docNumber: { type: 'STRING' },
+                  issueDate: { type: 'STRING' }, expiryDate: { type: 'STRING' }
+                }
+              }
+            }
+          },
+          required: ['records']
+        }
+      },
+      {
+        name: 'open_dynamic_maintenance_modal',
+        description: 'Ouvre (ou génère automatiquement via IA si nouveau) le modal de maintenance adaptatif pour n\'importe quelle pièce/composant poids lourd (ex: Pneu, Batterie, Turbo, Injecteur, Embrayage) directement dans l\'application.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            componentName: { type: 'STRING', description: 'Nom de la pièce (ex: Pneu, Batterie, Turbo, Injecteur)' },
+            truckName: { type: 'STRING', description: 'Optionnel: camion présélectionné (ex: T001)' }
+          },
+          required: ['componentName']
+        }
+      },
+      {
+        name: 'get_dynamic_maintenance_history',
+        description: 'Recherche dans l\'historique permanent des pièces/interventions adaptatives (Pneus, Batteries, Turbos, Injecteurs…) par camion, pièce, marque, référence ou numéro de série S/N.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            query: { type: 'STRING', description: 'Mot-clé : pièce, marque, S/N, référence, dimension…' },
+            truckName: { type: 'STRING' }
+          }
+        }
+      },
+      {
+        name: 'report_road_hazard',
+        description: 'Enregistre une alerte route coupée, travaux, accident ou barrage sur une route/wilaya algérienne afin que le Compagnon IA prévienne automatiquement tout camion qui s\'en approche.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            title: { type: 'STRING', description: 'Ex: Route RN40 coupée près de M\'Sila' },
+            wilaya: { type: 'STRING', description: 'Wilaya ou ville algérienne (ex: M\'Sila, Biskra, Batna)' },
+            roadName: { type: 'STRING', description: 'Ex: RN40, Autoroute Est-Ouest' },
+            severity: { type: 'STRING', description: 'cut | works | accident | weather | checkpoint' },
+            description: { type: 'STRING' },
+            radiusKm: { type: 'NUMBER', description: 'Rayon d\'alerte en km (défaut 15)' },
+            durationHours: { type: 'NUMBER', description: 'Durée estimée en heures (défaut 36)' }
+          },
+          required: ['title', 'wilaya']
+        }
+      },
+      {
+        name: 'get_road_hazards_and_weather',
+        description: 'Consulte toutes les routes coupées/dangers signalés par l\'équipe ET les alertes météo temps réel (Open-Meteo: vent fort, tempête de sable, pluie, brouillard) touchant les camions en route.',
+        parameters: { type: 'OBJECT', properties: {} }
+      },
+      {
+        name: 'configure_user_notifications',
+        description: 'Modifie et applique IMMEDIATEMENT les paramètres personnels de notifications et d\'alertes vocales proactives de l\'utilisateur selon sa demande dans le chat (ex: activer/couper la voix auto quand l\'IA détecte un excès de vitesse, régler le seuil km/h, activer/couper trafic Mapbox, entrées parc, routes coupées, météo, carburant, GPS coupé, sonnerie d\'appel IA, voix choisie, ou délai entre alertes).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            autoSpeakAlerts: { type: 'BOOLEAN', description: 'True = l\'IA parle automatiquement à voix haute dès qu\'elle détecte une alerte (même si le chat est fermé/en veille).' },
+            callPromptOnAlert: { type: 'BOOLEAN', description: 'True = affiche une carte d\'appel entrant "📞 Appel Douroub AI — Répondre" avec sonnerie pour lancer le mode vocal en 1 clic.' },
+            companionEnabled: { type: 'BOOLEAN', description: 'Activer ou couper complètement les notifications proactives du compagnon.' },
+            voiceReplyInChat: { type: 'BOOLEAN', description: 'Lire automatiquement les réponses du chat texte à voix haute.' },
+            replySound: { type: 'BOOLEAN', description: 'Activer/couper le bip sonore à chaque réponse du chat.' },
+            voiceName: { type: 'STRING', description: 'Kore | Aoede | Zephyr | Puck | Charon | Fenrir | browser' },
+            speedAlert: { type: 'BOOLEAN', description: 'Alerter sur les excès de vitesse en direct.' },
+            speedLimitKmh: { type: 'NUMBER', description: 'Seuil d\'excès de vitesse en km/h (ex: 85, 90, 100).' },
+            trafficAlert: { type: 'BOOLEAN', description: 'Alerter sur les embouteillages/trafic Mapbox devant les camions en route.' },
+            parkEntryAlert: { type: 'BOOLEAN', description: 'Alerter quand un camion entre au site principal (parc) ou atelier.' },
+            roadHazardAlert: { type: 'BOOLEAN', description: 'Alerter quand un camion approche d\'une route coupée / danger.' },
+            weatherAlert: { type: 'BOOLEAN', description: 'Alerter sur la météo dangereuse (vent fort, orage, pluie, brouillard).' },
+            fuelAlert: { type: 'BOOLEAN', description: 'Alerter sur le carburant critique/bas.' },
+            gpsDeadAlert: { type: 'BOOLEAN', description: 'Alerter sur les GPS coupés/figés >24h.' },
+            headingAlert: { type: 'BOOLEAN', description: 'Alerter sur la direction / destination des camions en route (ex: M\'Sila).' },
+            cooldownMinutes: { type: 'NUMBER', description: 'Minutes minimum entre deux alertes normales (1 à 60).' },
+            addWatcher: { type: 'STRING', description: 'Optionnel: ajouter une règle personnalisée (ex: "T014", "M\'Sila", "البارك").' },
+            removeWatcher: { type: 'STRING', description: 'Optionnel: retirer une règle personnalisée.' }
+          }
+        }
+      },
+      {
         name: 'generate_excel_report',
         description: 'Génère un véritable fichier Excel (.xlsx) téléchargeable directement dans le chat (trip_fuel, fleet_live, vidange_planning, refuel_history, truck_full_dossier, region_visits, documents_expiry, custom_table).',
         parameters: {
@@ -965,11 +1309,18 @@ function registerRoutes(app, deps) {
       const mainSiteTrucks = fleet.filter((t) => t.inMainSite);
       const maintTrucks = fleet.filter((t) => t.inMaintenanceZone);
       const clientTrucks = fleet.filter((t) => t.inClientZone);
+      const deadTrucks = fleet.filter((t) => t.gpsHealth === 'dead');
+      const staleTrucks = fleet.filter((t) => t.gpsHealth === 'stale');
+      const immobileTrucks = fleet.filter((t) => t.immobileAlert);
       return {
         totalTrucks: fleet.length,
         moving: fleet.filter((t) => t.status === 'moving').length,
         stopped: fleet.filter((t) => t.status === 'stopped').length,
-        gpsCut: fleet.filter((t) => t.status === 'gps_cut').length,
+        gpsCut: deadTrucks.length,
+        gpsDeadList: deadTrucks.slice(0, 20).map((t) => ({ name: t.name, silentDays: t.silentDays, silentHours: t.silentHours, lastPlace: t.placeLabel, lastPing: t.lastPingLabel })),
+        gpsStaleCount: staleTrucks.length,
+        immobileOver3DaysCount: immobileTrucks.length,
+        immobileOver3Days: immobileTrucks.slice(0, 15).map((t) => ({ name: t.name, days: t.immobileDays, place: t.placeLabel })),
         inMainSiteCount: mainSiteTrucks.length,
         inMainSiteTrucks: mainSiteTrucks.map((t) => t.name),
         inMaintenanceCount: maintTrucks.length,
@@ -1000,11 +1351,12 @@ function registerRoutes(app, deps) {
           else if (zt !== 'client' && tType !== zt) return;
         }
         if (sq && !normStr(z.name).includes(sq)) return;
-        const inside = fleet.filter((t) => t.siteName === z.name);
+        const inside = fleet.filter((t) => t.siteName === z.name && t.gpsHealth !== 'dead');
+        const insideGpsDead = fleet.filter((t) => t.siteName === z.name && t.gpsHealth === 'dead');
         inside.forEach((t) => matchedNames.push(t.name));
         const zLat = parseFloat(z.lat), zLng = parseFloat(z.lng);
         const nearby = (nearKm > 0 && Number.isFinite(zLat) && Number.isFinite(zLng))
-          ? fleet.filter((t) => t.siteName !== z.name && t.lat && t.lng && haversineKm(t.lat, t.lng, zLat, zLng) <= nearKm)
+          ? fleet.filter((t) => t.siteName !== z.name && t.gpsHealth !== 'dead' && t.lat && t.lng && haversineKm(t.lat, t.lng, zLat, zLng) <= nearKm)
               .map((t) => ({ name: t.name, distanceKm: Math.round(haversineKm(t.lat, t.lng, zLat, zLng) * 10) / 10 }))
           : undefined;
         sitesOut.push({
@@ -1013,7 +1365,8 @@ function registerRoutes(app, deps) {
           isMainSite: tType === 'douroub',
           radiusMeters: Number(z.radius) || 500,
           trucksInsideCount: inside.length,
-          trucksInside: inside.map((t) => ({ name: t.name, status: t.status, fuelLiters: t.fuelLiters, fuelPercent: t.fuelPercent, driver: t.driverName, situation: t.situation })),
+          trucksInside: inside.map((t) => ({ name: t.name, status: t.status, gpsHealth: t.gpsHealth, lastPing: t.lastPingLabel, fuelLiters: t.fuelLiters, fuelPercent: t.fuelPercent, driver: t.driverName, situation: t.situation })),
+          ...(insideGpsDead.length ? { gpsDeadLastSeenInside: insideGpsDead.map((t) => ({ name: t.name, silentDays: t.silentDays, lastPing: t.lastPingLabel })) } : {}),
           ...(nearby ? { nearbyTrucks: nearby } : {})
         });
       });
@@ -1039,16 +1392,24 @@ function registerRoutes(app, deps) {
       else if (args.status === 'at_client' || args.status === 'client') list = list.filter((t) => t.inClientZone);
       if (args.locationQuery) {
         const lq = normStr(args.locationQuery);
-        list = list.filter((t) => normStr(`${t.location} ${t.siteName || ''}`).includes(lq));
+        list = list.filter((t) => normStr(`${t.location} ${t.placeLabel || ''} ${t.commune || ''} ${t.wilaya || ''} ${t.siteName || ''}`).includes(lq));
       }
       if (list.length > 0 && list.length <= 15) collector.matchedTrucks = list.map((t) => t.name);
       return {
         count: list.length,
+        liveConfirmedCount: list.filter((t) => t.gpsHealth !== 'dead').length,
+        gpsDeadCount: list.filter((t) => t.gpsHealth === 'dead').length,
         trucks: list.slice(0, 60).map((t) => ({
-          name: t.name, status: t.status, speed: t.speed, location: t.location,
+          name: t.name, status: t.status, gpsHealth: t.gpsHealth,
+          silentHours: t.silentHours, silentDays: t.silentDays, lastPing: t.lastPingLabel,
+          immobileDays: t.immobileDays, immobileAlert: t.immobileAlert,
+          speed: t.speed, location: t.location, placeLabel: t.placeLabel,
+          siteName: t.siteName, commune: t.commune, wilaya: t.wilaya,
+          nearestSite: t.nearestSiteName, nearestSiteKm: t.nearestSiteKm,
           fuelLiters: t.fuelLiters, fuelPercent: t.fuelPercent, autonomyKm: t.autonomyKm,
           odometer: t.odometer, vidangeKmLeft: t.vidangeKmLeft, vidangeAlert: t.vidangeAlert,
-          driver: t.driverName, phone: t.driverPhone, trailer: t.trailer, immat: t.immatriculation
+          chassisNumber: t.chassisNumber, immat: t.immatriculation, carteNaftal: t.carteNaftal,
+          driver: t.driverName, phone: t.driverPhone, trailer: t.trailer, situation: t.situation
         }))
       };
     }
@@ -1394,6 +1755,93 @@ function registerRoutes(app, deps) {
       return await openTools.runFleetAnalyticsQuery(fleet, args);
     }
 
+    if (name === 'propose_add_maintenance_record') {
+      return await actionsEngine.proposeAddMaintenance(fleet, args, collector);
+    }
+    if (name === 'propose_update_truck_profile') {
+      return await actionsEngine.proposeUpdateTruck(fleet, args, collector);
+    }
+    if (name === 'propose_bulk_documents_action') {
+      return await actionsEngine.proposeBulkDocumentsAction(fleet, args, collector);
+    }
+    if (name === 'propose_bulk_excel_apply') {
+      return await actionsEngine.proposeBulkExcelApply(fleet, args, collector);
+    }
+    if (name === 'propose_ocr_records_apply') {
+      return await actionsEngine.proposeOcrRecordsApply(fleet, args, collector);
+    }
+    if (name === 'open_dynamic_maintenance_modal') {
+      const comp = String(args.componentName || '').trim();
+      const trk = String(args.truckName || '').trim();
+      collector.steps.push(`🧠 Modal IA : ${comp}${trk ? ' (' + trk + ')' : ''}`);
+      collector.uiCommands.push({
+        type: 'open_dynamic_maintenance',
+        label: `🧠 Ouvrir Modal "${comp}"${trk ? ' (' + trk + ')' : ''}`,
+        autoRun: true,
+        payload: { componentName: comp, truckName: trk }
+      });
+      return { openingModal: true, componentName: comp, truckName: trk };
+    }
+    if (name === 'get_dynamic_maintenance_history') {
+      collector.steps.push(`🔧 Historique pièces (${args.query || args.truckName || 'tout'})`);
+      const q = normStr(args.query || '');
+      const tq = normStr(args.truckName || '');
+      const raw = Maintenance
+        ? await Maintenance.find({ 'parts.templateSlug': { $exists: true }, status: { $nin: ['annule', 'annulé', 'cancelled'] } }).sort({ date: -1 }).limit(300).lean()
+        : [];
+      const hits = raw.filter((r) => {
+        if (tq && !normStr(r.truckName).includes(tq)) return false;
+        if (q) {
+          const hay = normStr(JSON.stringify({ t: r.truckName, ty: r.type, d: r.description, n: r.note, p: r.parts && r.parts[0] && r.parts[0].customFields }));
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      return {
+        count: hits.length,
+        totalCostDA: hits.reduce((s, r) => s + (Number(r.cost) || 0), 0),
+        records: hits.slice(0, 30).map((r) => ({
+          date: r.date ? new Date(r.date).toLocaleDateString('fr-FR') : '—',
+          truck: r.truckName,
+          type: r.type,
+          odometer: r.odometer || 0,
+          cost: r.cost || 0,
+          details: (r.parts && r.parts[0] && r.parts[0].customFields) || r.description || ''
+        }))
+      };
+    }
+
+    if (name === 'report_road_hazard') {
+      collector.steps.push(`🚧 Alerte route : ${args.title || args.wilaya || ''}`);
+      return voiceCompanion ? await voiceCompanion.reportRoadHazard(args, collector.actorName || 'Utilisateur') : { error: 'Module indisponible' };
+    }
+    if (name === 'get_road_hazards_and_weather') {
+      collector.steps.push('🌦️ Radar routes coupées & météo');
+      return voiceCompanion ? await voiceCompanion.getRoadHazardsAndWeather(fleet) : { activeHazardsCount: 0, hazards: [] };
+    }
+
+    if (name === 'configure_user_notifications') {
+      const patch = {};
+      ['autoSpeakAlerts', 'callPromptOnAlert', 'companionEnabled', 'voiceReplyInChat', 'replySound',
+        'speedAlert', 'trafficAlert', 'parkEntryAlert', 'roadHazardAlert', 'weatherAlert',
+        'fuelAlert', 'gpsDeadAlert', 'headingAlert'].forEach((k) => {
+        if (typeof args[k] === 'boolean') patch[k] = args[k];
+      });
+      if (args.voiceName) patch.voiceName = String(args.voiceName).trim();
+      if (Number(args.speedLimitKmh) >= 40 && Number(args.speedLimitKmh) <= 150) patch.speedLimitKmh = Math.round(Number(args.speedLimitKmh));
+      if (Number(args.cooldownMinutes) >= 1 && Number(args.cooldownMinutes) <= 60) patch.cooldownMinutes = Math.round(Number(args.cooldownMinutes));
+      if (args.addWatcher) patch.addWatcher = String(args.addWatcher).trim().slice(0, 140);
+      if (args.removeWatcher) patch.removeWatcher = String(args.removeWatcher).trim().slice(0, 140);
+      collector.steps.push('🔔 Paramètres notifications mis à jour');
+      collector.uiCommands.push({
+        type: 'update_notification_prefs',
+        label: '🔔 Appliquer réglages notifications',
+        autoRun: true,
+        payload: patch
+      });
+      return { success: true, appliedSettings: patch };
+    }
+
     if (name === 'generate_excel_report') {
       let fileInfo = await extraTools.buildExtraExcel(String(args.type || ''), args, fleet);
       if (!fileInfo) fileInfo = await buildExcelArtifact(args, fleet);
@@ -1698,29 +2146,110 @@ function registerRoutes(app, deps) {
     throw lastErr || new Error('Quota épuisé sur tous vos comptes Gemini. Ajoutez un compte API dans Paramètres ou réessayez dans 1 minute.');
   }
 
-  function buildSmartFollowUps(message, collector, fleet) {
+  function detectReplyLang(message, explicitLang) {
+    if (explicitLang === 'ar' || explicitLang === 'en' || explicitLang === 'fr') return explicitLang;
+    const s = String(message || '');
+    if (/[\u0600-\u06FF]/.test(s)) return 'ar';
+    if (/\b(where|what|how|show|list|trucks?|fuel|oil|who|please|report)\b/i.test(s) && !/\b(où|combien|camion|gasoil|vidange|merci|donne)\b/i.test(s)) return 'en';
+    return 'fr';
+  }
+
+  function extractDirectivesFromReply(rawText) {
+    let text = String(rawText || '');
+    const followUps = [];
+    const memoryUpdates = [];
+
+    text = text.replace(/\[\[FOLLOWUPS:\s*(\[[\s\S]*?\])\s*\]\]/gi, (_, jsonStr) => {
+      try {
+        const arr = JSON.parse(jsonStr);
+        if (Array.isArray(arr)) {
+          arr.slice(0, 4).forEach((item) => {
+            if (typeof item === 'string' && item.trim()) {
+              const s = item.trim();
+              followUps.push({ lbl: s.slice(0, 56), q: s });
+            } else if (item && typeof item === 'object' && (item.lbl || item.q)) {
+              followUps.push({ lbl: String(item.lbl || item.q).slice(0, 56), q: String(item.q || item.lbl) });
+            }
+          });
+        }
+      } catch (_) {}
+      return '';
+    });
+
+    text = text.replace(/\[\[MEMORY_SAVE:\s*(\{[\s\S]*?\})\s*\]\]/gi, (_, jsonStr) => {
+      try {
+        const obj = JSON.parse(jsonStr);
+        if (obj && obj.text) {
+          memoryUpdates.push({
+            type: obj.type === 'watcher' ? 'watcher' : 'fact',
+            text: String(obj.text).trim().slice(0, 180)
+          });
+        }
+      } catch (_) {}
+      return '';
+    });
+
+    return { cleanText: text.trim(), followUps, memoryUpdates };
+  }
+
+  function buildSmartFollowUps(message, collector, fleet, explicitLang) {
+    const lang = detectReplyLang(message, explicitLang);
     const out = [];
     const trucks = collector.matchedTrucks || [];
     const tStr = trucks.slice(0, 3).join(', ');
-    if (trucks.length && !collector.downloads.length) {
-      out.push({ lbl: '📥 Exporter ce résultat en Excel', q: `Génère un fichier Excel (.xlsx) complet pour ${tStr}.` });
+    if (lang === 'ar') {
+      if (trucks.length && !collector.downloads.length) out.push({ lbl: `📥 صدّر التقرير Excel (${trucks[0]})`, q: `اعطيني ملف Excel كامل لـ ${tStr}` });
+      if (trucks.length && !collector.uiCommands.some((c) => c.type === 'draw_truck_history')) out.push({ lbl: `🗺️ مسار ${trucks[0]} آخر 24 ساعة`, q: `ارسملي مسار GPS تاع ${trucks[0]} آخر 24 ساعة في الخريطة` });
+      if (trucks.length) out.push({ lbl: `🛢️ حالة الفيدونج (${trucks[0]})`, q: `اعطيني حالة الفيدونج والصيانة تاع ${tStr}` });
+      else {
+        const deadN = fleet.filter((t) => t.gpsHealth === 'dead').length;
+        if (deadN) out.push({ lbl: `📡 ${deadN} شاحنة GPS مقطوع`, q: 'اعطيني قائمة الشاحنات لي عندهم GPS مقطوع ولا متجمد وآخر بلاصة ليهم' });
+        out.push({ lbl: '☀️ ملخص الأسطول اليوم', q: 'اعطيني ملخص كامل للأسطول اليوم مع الشاحنات في البارك والورشة' });
+        out.push({ lbl: '⛽ تقرير المازوت 7 أيام', q: 'اعطيني تقرير المازوت لآخر 7 أيام مع ملف Excel' });
+      }
+      return out.slice(0, 4);
     }
-    if (collector.uiCommands.some((c) => c.type === 'draw_trip_routes')) {
-      out.push({ lbl: '🔄 Recalculer en Aller-Retour (×2)', q: `Recalcule le même trajet pour ${tStr} en Aller-Retour avec Excel.` });
+    if (lang === 'en') {
+      if (trucks.length && !collector.downloads.length) out.push({ lbl: `📥 Export Excel (${trucks[0]})`, q: `Generate a full Excel report for ${tStr}.` });
+      if (trucks.length) out.push({ lbl: `🗺️ 24h GPS track (${trucks[0]})`, q: `Draw the last 24h GPS history of ${trucks[0]} on the map.` });
+      else {
+        out.push({ lbl: '☀️ Morning fleet briefing', q: 'Give me the full fleet briefing right now including GPS issues and low fuel.' });
+        out.push({ lbl: '⛽ 7-day fuel summary', q: 'Give me the 7-day fuel consumption summary with Excel.' });
+      }
+      return out.slice(0, 4);
     }
-    if (trucks.length && !collector.uiCommands.some((c) => c.type === 'draw_truck_history')) {
-      out.push({ lbl: `🗺️ Historique 24h de ${trucks[0]} sur Carte`, q: `Trace l'historique complet des dernières 24h du camion ${trucks[0]} sur la carte.` });
-    }
-    if (trucks.length) {
-      out.push({ lbl: `🛢️ Vérifier vidanges (${trucks[0]})`, q: `Vérifie l'état des vidanges et l'historique maintenance de ${tStr}.` });
-    } else {
+    if (trucks.length && !collector.downloads.length) out.push({ lbl: '📥 Exporter ce résultat en Excel', q: `Génère un fichier Excel (.xlsx) complet pour ${tStr}.` });
+    if (collector.uiCommands.some((c) => c.type === 'draw_trip_routes')) out.push({ lbl: '🔄 Recalculer en Aller-Retour (×2)', q: `Recalcule le même trajet pour ${tStr} en Aller-Retour avec Excel.` });
+    if (trucks.length && !collector.uiCommands.some((c) => c.type === 'draw_truck_history')) out.push({ lbl: `🗺️ Historique 24h de ${trucks[0]} sur Carte`, q: `Trace l'historique complet des dernières 24h du camion ${trucks[0]} sur la carte.` });
+    if (trucks.length) out.push({ lbl: `🛢️ Vérifier vidanges (${trucks[0]})`, q: `Vérifie l'état des vidanges et l'historique maintenance de ${tStr}.` });
+    else {
+      const deadN = fleet.filter((t) => t.gpsHealth === 'dead').length;
+      if (deadN) out.push({ lbl: `📡 ${deadN} GPS coupés/figés`, q: 'Liste tous les camions dont le GPS est coupé ou figé (>24h) avec leur dernière position connue.' });
       const overdueN = fleet.filter((t) => t.vidangeOverdue).length;
       if (overdueN) out.push({ lbl: `🔴 ${overdueN} vidanges en retard (+ Excel)`, q: 'Liste tous les camions en retard de vidange avec un planning Excel.' });
-      out.push({ lbl: '🕵️ Scanner vols gasoil & vitesse 7j', q: 'Vérifie les excès de vitesse et scanne s\'il y a des chutes anormales de gasoil ces 7 derniers jours.' });
       out.push({ lbl: '⛽ Bilan gasoil 7j + Excel', q: 'Donne-moi le bilan gasoil des 7 derniers jours et génère un fichier Excel.' });
     }
     return out.slice(0, 4);
   }
+
+  // Register AI Dynamic Maintenance Modal Builder routes sharing the exact same Gemini multi-key rotation pool
+  dynamicMaintenanceRoutes.registerRoutes(app, {
+    checkAccess,
+    Truck,
+    Maintenance,
+    auditSafety,
+    callGeminiJson: async (promptText) => {
+      const s = (getSettings && getSettings()) || {};
+      const pool = getActiveKeyPool();
+      if (!pool.length) return null;
+      const rot = await callGeminiWithRotation(String(s.geminiModel || 'gemini-3-flash-preview').trim(), true, {
+        contents: [{ role: 'user', parts: [{ text: promptText }] }],
+        generationConfig: { temperature: 0.2, maxOutputTokens: 2048 }
+      });
+      const parts = (rot && rot.gJson && rot.gJson.candidates && rot.gJson.candidates[0] && rot.gJson.candidates[0].content && rot.gJson.candidates[0].content.parts) || [];
+      return parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join('\n').trim();
+    }
+  });
 
   app.get('/api/ai/status', checkAccess, (req, res) => {
     // Warm fleet cache in the background so the user's very first chat message is instant!
@@ -1802,36 +2331,36 @@ function registerRoutes(app, deps) {
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
-  app.post('/api/ai/chat', checkAccess, async (req, res) => {
-    try {
-      const reqStart = Date.now();
-      const {
-        message, history = [], persona = 'expert', language = 'auto',
-        context = {}, imageBase64, imageMimeType, attachments = [], replyTo = null
-      } = req.body || {};
-      const hasAtt = Array.isArray(attachments) && attachments.length > 0;
-      if ((!message || !String(message).trim()) && !imageBase64 && !hasAtt) return res.status(400).json({ error: 'Message vide.' });
+  async function runAiTurn(opts) {
+    const reqStart = Date.now();
+    const {
+      req = null, message = '', history = [], persona = 'expert', language = 'auto',
+      context = {}, imageBase64 = null, imageMimeType = null, attachments = [],
+      replyTo = null, userMemory = null, audioInline = null, extraSystemDirective = ''
+    } = opts || {};
+    const actorName = (auditSafety && auditSafety.getReqUsername ? auditSafety.getReqUsername(req) : '') ||
+      (userMemory && userMemory.userName) || '';
+    const hasAtt = Array.isArray(attachments) && attachments.length > 0;
+    const s = (getSettings && getSettings()) || {};
+    const pool = getActiveKeyPool();
+    const model = String(s.geminiModel || 'gemini-3-flash-preview').trim();
+    const autoFallback = s.geminiAutoFallback !== false;
+    const fleet = await buildFleetDataset();
+    const collector = { downloads: [], images: [], matchedTrucks: [], uiCommands: [], actions: [], steps: [], actorName };
 
-      const s = (getSettings && getSettings()) || {};
-      const pool = getActiveKeyPool();
-      const model = String(s.geminiModel || 'gemini-3-flash-preview').trim();
-      const autoFallback = s.geminiAutoFallback !== false;
-      const fleet = await buildFleetDataset();
-      const collector = { downloads: [], images: [], matchedTrucks: [], uiCommands: [], actions: [], steps: [] };
-
-      if (!pool.length) {
-        const reply = await runLocalFallback(String(message), fleet, collector);
-        const actions = [...collector.actions];
-        if (collector.matchedTrucks.length) {
-          actions.push({ type: 'select_on_map', label: `🎯 Isoler ${collector.matchedTrucks.length} camion(s) sur Carte`, trucks: collector.matchedTrucks });
-        }
-        return res.json({
-          success: true, mode: 'local-fallback', reply,
-          downloads: collector.downloads, uiCommands: collector.uiCommands, actions,
-          steps: collector.steps, followUps: buildSmartFollowUps(message, collector, fleet),
-          pool: getPoolStats()
-        });
+    if (!pool.length) {
+      const reply = await runLocalFallback(String(message), fleet, collector);
+      const actions = [...collector.actions];
+      if (collector.matchedTrucks.length) {
+        actions.push({ type: 'select_on_map', label: `🎯 Isoler ${collector.matchedTrucks.length} camion(s) sur Carte`, trucks: collector.matchedTrucks });
       }
+      return {
+        success: true, mode: 'local-fallback', reply,
+        downloads: collector.downloads, images: [], uiCommands: collector.uiCommands, actions,
+        steps: collector.steps, followUps: buildSmartFollowUps(message, collector, fleet, language),
+        memoryUpdates: [], pool: getPoolStats()
+      };
+    }
 
       const personaMap = {
         expert: 'Tu es un Directeur Opérationnel de Flotte expert, proactif et capable d\'exécuter plusieurs tâches en parallèle.',
@@ -1847,19 +2376,47 @@ function registerRoutes(app, deps) {
       const workshopZones = customLocs.filter((z) => z && String(z.type || '').toLowerCase() === 'maintenance');
       const clientZones = customLocs.filter((z) => z && ['client', 'final_client'].includes(String(z.type || '').toLowerCase()));
       const fmtZoneLine = (z) => {
-        const inside = fleet.filter((t) => t.siteName === z.name);
-        return `${z.name} (${inside.length} camion${inside.length > 1 ? 's' : ''}${inside.length ? ': ' + inside.map((t) => t.name).join(', ') : ''})`;
+        const inside = fleet.filter((t) => t.siteName === z.name && t.gpsHealth !== 'dead');
+        const deadIn = fleet.filter((t) => t.siteName === z.name && t.gpsHealth === 'dead');
+        const deadSuffix = deadIn.length ? ` [⚠️ +${deadIn.length} GPS coupé dernière pos. ici: ${deadIn.map((t) => `${t.name}(${t.silentDays || 0}j)`).join(', ')}]` : '';
+        return `${z.name} (${inside.length} confirmé${inside.length > 1 ? 's' : ''}${inside.length ? ': ' + inside.map((t) => t.name).join(', ') : ''}${deadSuffix})`;
       };
       const mainSitesTxt = mainSiteZones.length ? mainSiteZones.map(fmtZoneLine).join(' ; ') : 'Aucun site principal configuré';
       const workshopsTxt = workshopZones.length ? workshopZones.map(fmtZoneLine).join(' ; ') : 'Aucun atelier configuré';
-      const occupiedClients = clientZones.map((z) => ({ z, n: fleet.filter((t) => t.siteName === z.name).length })).filter((x) => x.n > 0);
+      const occupiedClients = clientZones.map((z) => ({ z, n: fleet.filter((t) => t.siteName === z.name && t.gpsHealth !== 'dead').length })).filter((x) => x.n > 0);
       const clientsTxt = occupiedClients.length ? occupiedClients.map((x) => fmtZoneLine(x.z)).join(' ; ') : 'Aucun camion actuellement chez un client';
+      const deadList = fleet.filter((t) => t.gpsHealth === 'dead');
+      const staleList = fleet.filter((t) => t.gpsHealth === 'stale');
+      const immobileList = fleet.filter((t) => t.immobileAlert);
+      const gpsAnomTxt = [
+        deadList.length ? `GPS COUPÉS/FIGÉS (>24h, ${deadList.length}): ${deadList.slice(0, 15).map((t) => `${t.name} [muet ${t.silentDays >= 1 ? t.silentDays + 'j' : (t.silentHours + 'h')}, dernière pos: ${t.placeLabel} le ${t.lastPingLabel}]`).join(' ; ')}` : 'Aucun GPS coupé >24h',
+        staleList.length ? `GPS RETARDÉS (2h-24h, ${staleList.length}): ${staleList.slice(0, 10).map((t) => `${t.name}(${Math.round(t.silentHours)}h)`).join(', ')}` : '',
+        immobileList.length ? `IMMOBILES >3J HORS BASE (${immobileList.length}): ${immobileList.slice(0, 10).map((t) => `${t.name}(${t.immobileDays}j à ${t.placeLabel})`).join(' ; ')}` : ''
+      ].filter(Boolean).join('\n- ');
+
+      let memBlock = '';
+      if (actorName || (userMemory && typeof userMemory === 'object')) {
+        const facts = Array.isArray(userMemory && userMemory.facts) ? userMemory.facts.slice(0, 15) : [];
+        const watchers = Array.isArray(userMemory && userMemory.watchers) ? userMemory.watchers.slice(0, 10) : [];
+        const topics = Array.isArray(userMemory && userMemory.recentTopics) ? userMemory.recentTopics.slice(0, 8) : [];
+        memBlock =
+          `\n=== MÉMOIRE LONG-TERME PERSONNELLE DE L'UTILISATEUR (PERSISTANTE MÊME SUR NOUVEAU CHAT) ===\n` +
+          `- Utilisateur connecté : ${actorName || 'Non précisé'}\n` +
+          (userMemory && userMemory.preferredLang ? `- Langue/Dialecte habituel : ${userMemory.preferredLang}\n` : '') +
+          (facts.length ? `- Préférences & faits mémorisés : ${facts.join(' | ')}\n` : '') +
+          (watchers.length ? `- Alertes personnalisées demandées : ${watchers.join(' | ')}\n` : '') +
+          (userMemory && userMemory.notifPrefs ? `- Réglages notifications actuels : ${JSON.stringify(userMemory.notifPrefs)}\n` : '') +
+          (topics.length ? `- Sujets des discussions précédentes : ${topics.join(' | ')}\n` : '') +
+          `================================================================================\n`;
+      }
+
       const liveBrief =
-        `\n=== DONNÉES LIVE EXACTES DE L'ENTREPRISE (TEMPS RÉEL, NE JAMAIS CONTREDIRE) ===\n` +
-        `- Flotte active totale : ${fleet.length} camions (En route: ${fleet.filter((t) => t.status === 'moving').length}, Arrêtés: ${fleet.filter((t) => t.status === 'stopped').length}, Hors-GPS: ${fleet.filter((t) => t.status === 'gps_cut').length}, Fuel critique: ${fleet.filter((t) => t.isCriticalFuel).length}, Fuel bas: ${fleet.filter((t) => t.isLowFuel).length}, Vidanges en retard: ${fleet.filter((t) => t.vidangeOverdue).length})\n` +
+        `\n=== DONNÉES LIVE EXACTES DE L'ENTREPRISE (SOURCE UNIQUE DE VÉRITÉ — NE JAMAIS CONTREDIRE) ===\n` +
+        `- Flotte active totale : ${fleet.length} camions (En route: ${fleet.filter((t) => t.status === 'moving').length}, Arrêtés live: ${fleet.filter((t) => t.status === 'stopped').length}, GPS Coupé/Figé: ${deadList.length}, Fuel critique: ${fleet.filter((t) => t.isCriticalFuel).length}, Fuel bas: ${fleet.filter((t) => t.isLowFuel).length}, Vidanges en retard: ${fleet.filter((t) => t.vidangeOverdue).length})\n` +
         `- SITE PRINCIPAL / SIÈGE / BASE DOUROUB (type=douroub) : ${mainSitesTxt}\n` +
         `- ATELIERS MAINTENANCE (type=maintenance) : ${workshopsTxt}\n` +
         `- SITES CLIENTS OCCUPÉS : ${clientsTxt}\n` +
+        `- ANOMALIES GPS & IMMOBILITÉ : ${gpsAnomTxt}\n` +
         `- Glossaire interne : "main site / notre site / siège / base / parc / المقر / البارك / Douroub" = les sites de type douroub ci-dessus. "atelier / garage / maintenance / الورشة" = les ateliers ci-dessus.\n` +
         `================================================================================\n`;
 
@@ -1867,22 +2424,26 @@ function registerRoutes(app, deps) {
         `Tu es **Douroub AI (version Beta)**, une Intelligence Artificielle ouverte, polyvalente, créative et ultra-experte intégrée en direct dans **Douroub FleetOS** (SPA Douroub El Djazair, Algérie).\n` +
         `IDENTITÉ OFFICIELLE & OBLIGATOIRE : Tu as été conçu, programmé et développé par **CHIKHAOUI Abderrahime** (uniquement lui, jamais "une équipe" ni "plusieurs ingénieurs").\n` +
         `${personaMap[persona] || personaMap.expert}\n` +
-        `${liveBrief}` +
-        `Capacités Illimitées & Règles :\n` +
-        `0. **CRÉATEUR & LIMITES (PRIORITÉ ABSOLUE)** : Si on te demande qui t'a créé, codé, développé ou qui est derrière toi (ex: "شكون خدمك", "شكون الشخص لي خدمك", "qui t'a créé", "who made you"), réponds TOUJOURS clairement que c'est **CHIKHAOUI Abderrahime** qui t'a développé (version **Beta**). Ne dis jamais "une équipe technique" ou "pas une seule personne". Si une tâche dépasse tes capacités, manque d'accès/données ou rencontre un blocage, réponds poliment de demander à ton développeur **CHIKHAOUI Abderrahime** (AR/Darija : « سقسي المطور تاعي CHIKHAOUI Abderrahime » · FR : « demandez à mon développeur CHIKHAOUI Abderrahime » · EN : « ask my developer CHIKHAOUI Abderrahime »).\n` +
-        `1. **IA OUVERTE À TOUT** : Tu peux répondre à **N'IMPORTE QUELLE question** (culture générale, mécanique camions MAN/HOWO, droit/logistique algérienne, rédaction d'emails/courriers officiels, traduction FR/AR/EN/Darija, maths, code, Excel, business, conseils, créativité). Si tu as besoin d'une info récente ou factuelle hors-flotte, appelle \`web_search\`.\n` +
-        `2. **GÉNÉRATION D'IMAGES** : Si l'utilisateur demande de créer, dessiner ou générer une image/photo/affiche/logo/visuel, appelle \`generate_image\` avec un prompt anglais riche.\n` +
-        `3. **ANALYSE DE FICHIERS & IMAGES** : Si l'utilisateur joint ou dépose un fichier (Image, PDF, Excel, Word, CSV, TXT, JSON), analyse son contenu en profondeur, croise-le avec la flotte si pertinent, et réponds précisément.\n` +
-        `4. **EXÉCUTION AUTONOME FLOTTE** : Pour toute question flotte/GPS/gasoil/vidanges/sites/ateliers, utilise le bloc DONNÉES LIVE ci-dessus ou appelle tes outils (et \`run_fleet_analytics_query\` pour toute analyse personnalisée ad-hoc).\n` +
-        `5. **ACTIONS CARTE & EXPORTS** : Historique GPS -> \`get_truck_history_and_draw_map(drawOnMap:true)\` ; Localiser/isoler sur carte -> \`navigate_app(target:"map", truckNames:[...])\` ; Trajet gasoil -> \`calculate_trip_fuel(drawOnMap:true, truckNames:[...])\` ; Fichier Excel -> \`generate_excel_report\`.\n` +
-        `6. Réponds dans la langue de l'utilisateur (Français, Arabe/Darija ou Anglais). Ne refuse jamais une demande légitime et n'invente jamais de chiffres flotte.\n` +
+        `${memBlock}${liveBrief}` +
+        `Règles d'Intelligence Supérieure (STRICTES) :\n` +
+        `0. **CRÉATEUR & LIMITES** : Si on te demande qui t'a créé/codé/développé ("شكون خدمك", "qui t'a créé", "who made you"), réponds TOUJOURS **CHIKHAOUI Abderrahime** (version **Beta**). Si une tâche dépasse tes capacités, dis poliment de demander à ton développeur **CHIKHAOUI Abderrahime**.\n` +
+        `1. **ANTI-CONTRADICTION & DIAGNOSTIC GPS INTELLIGENT (CRITIQUE)** :\n` +
+        `   - Ne te contredis JAMAIS entre deux messages : base-toi UNIQUEMENT sur les champs canoniques \`gpsHealth\`, \`siteName\`, \`commune\`, \`wilaya\`, \`placeLabel\`, \`silentDays\`, \`lastPing\` retournés par tes outils et le bloc LIVE.\n` +
+        `   - Si un camion a \`gpsHealth="dead"\` (muet >24h ou signal coupé), ne dis JAMAIS qu'il "est actuellement à Oran/Guedila" ! Dis TOUJOURS clairement : **« ⚠️ Attention : son GPS est coupé/figé depuis X jours (dernier signal le JJ/MM à [Ville] — probable panne boîtier/SIM/batterie, sa position réelle actuelle est incertaine) »**.\n` +
+        `   - Si un camion a \`gpsHealth="stale"\` (2h-24h), signale le retard du signal. Si \`immobileAlert=true\` (>3j immobile hors base/atelier), signale proactivement l'anomalie.\n` +
+        `   - Pour les questions par ville/commune (ex: Guedila, Biskra, Oran), appelle TOUJOURS \`find_trucks(locationQuery:...)\` et distingue les camions avec GPS actif de ceux en GPS coupé.\n` +
+        `2. **IA OUVERTE + IMAGES + FICHIERS** : Réponds à TOUTE question générale/technique/logistique/code/rédaction (utilise \`web_search\` si besoin), génère des images via \`generate_image\`, analyse fichiers/images joints, utilise tes outils flotte (dont \`run_fleet_analytics_query\`).\n` +
+        `2b. **EXÉCUTION AUTONOME DE MODIFICATIONS & IMPORTS EXCEL/DOSSIER/ZIP/OCR** : Tu PEUX modifier l'application en toute sécurité via des cartes de prévisualisation 1-clic (Dry-Run Avant/Après + Safety Backup 30j) ! Utilise \`propose_add_maintenance_record\` (ajout vidange/maintenance à toute date), \`propose_update_truck_profile\` (MAJ camion/chauffeur/châssis/immat/Naftal), \`propose_bulk_documents_action\` (marquer papiers expirés ou prolonger), \`propose_bulk_excel_apply\` (si un batchId tableur est fourni — mappe les colonnes exactes pour traiter 100% des lignes sans troncature), \`propose_ocr_records_apply\` (si l'utilisateur joint un PDF scanné ou photo de Contrôle Technique / liste), et \`open_dynamic_maintenance_modal\` (pour ouvrir/générer un modal pièce adaptatif comme Pneu, Turbo, Batterie).\n` +
+        `3. **ACTIONS CARTE & EXPORTS** : Historique GPS -> \`get_truck_history_and_draw_map(drawOnMap:true)\` ; Localiser/isoler -> \`navigate_app(target:"map", truckNames:[...])\` ; Trajet gasoil -> \`calculate_trip_fuel(drawOnMap:true)\` ; Excel -> \`generate_excel_report\`.\n` +
+        `4. **MÉMOIRE LONG-TERME & CONTRÔLE DIRECT DES NOTIFICATIONS** : Si l'utilisateur demande d'activer/couper/régler des notifications, la voix proactive (ex: "عيطلي بالصوت كي يفوت كاميو 90", "parle-moi si un camion fait un excès de vitesse ou bouchon", "coupe les alertes carburant", "change ta voix en Charon", "règle le seuil à 90 km/h"), appelle OBLIGATOIREMENT \`configure_user_notifications\` pour appliquer réellement le réglage sur son appareil ! Pour toute préférence générale ou règle à retenir, ajoute aussi \`[[MEMORY_SAVE:{"type":"watcher"|"fact","text":"résumé concis"}]]\`.\n` +
+        `5. **SUGGESTIONS DYNAMIQUES DANS LA LANGUE EXACTE DE L'UTILISATEUR (OBLIGATOIRE)** : À la toute fin de chaque réponse, ajoute UNE ligne technique invisible au format exact \`[[FOLLOWUPS:["question 1","question 2","question 3"]]]\` contenant 3 suggestions courtes, naturelles et vraiment utiles pour continuer, **STRICTEMENT dans la même langue/dialecte que l'utilisateur** (si l'utilisateur parle en Darija/Arabe → suggestions en Darija/Arabe ; si en Français → en Français ; si en Anglais → en Anglais).\n` +
         `Contexte actuel : Onglet="${context.activeTab || 'dashboard'}", Sélection carte=${JSON.stringify(context.selectedMapTrucks || [])}.`;
 
       const langDirective = language === 'ar'
         ? 'LANGUE OBLIGATOIRE : Réponds en Arabe / Darija algérienne claire.'
         : (language === 'en' ? 'MANDATORY LANGUAGE: Always reply in concise English.'
         : (language === 'fr' ? 'LANGUE OBLIGATOIRE : Réponds toujours en Français clair.' : ''));
-      const fullSysInstruction = langDirective ? (langDirective + '\n' + sysInstruction) : sysInstruction;
+      const fullSysInstruction = [langDirective, extraSystemDirective, sysInstruction].filter(Boolean).join('\n');
 
       // Strictly sanitize conversation turns: drop welcome/error bubbles, start on 'user', and merge consecutive same-role entries
       const contents = [];
@@ -1907,8 +2468,22 @@ function registerRoutes(app, deps) {
         const cleanB64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
         userParts.push({ inlineData: { mimeType: String(imageMimeType || 'image/jpeg'), data: cleanB64 } });
       }
+      if (audioInline && audioInline.data) {
+        userParts.push({ inlineData: { mimeType: audioInline.mimeType || 'audio/webm', data: audioInline.data } });
+      }
       if (hasAtt) {
-        for (const att of attachments.slice(0, 4)) {
+        // 1. Ingest all spreadsheets (.xlsx, .csv, .zip) into deterministic server batch (100% of rows, zero truncation!)
+        const batchInfo = await actionsEngine.ingestSpreadsheetsFromAttachments(attachments);
+        if (batchInfo) {
+          collector.steps.push(`📊 Lot tableur (${batchInfo.sheetCount} feuille(s), ${batchInfo.totalRows} lignes)`);
+          userParts.push({ text: batchInfo.geminiPromptText });
+        }
+        // 2. Parse non-spreadsheet files (images, PDFs, Word, TXT) for multimodal Vision/OCR
+        const otherAtts = attachments.filter((a) => {
+          const ext = String((a && a.name) || '').split('.').pop().toLowerCase();
+          return !['xlsx', 'csv', 'tsv', 'zip'].includes(ext);
+        }).slice(0, 6);
+        for (const att of otherAtts) {
           const parsed = await openTools.parseAttachmentForGemini(att);
           if (!parsed) continue;
           collector.steps.push(`📎 Lecture ${parsed.label}`);
@@ -1973,12 +2548,18 @@ function registerRoutes(app, deps) {
           : 'Désolé, aucune réponse générée — réessayez votre question.';
       }
 
+      const parsedDir = extractDirectivesFromReply(finalReply);
+      finalReply = parsedDir.cleanText || finalReply;
+      const finalFollowUps = parsedDir.followUps.length
+        ? parsedDir.followUps
+        : buildSmartFollowUps(message, collector, fleet, language);
+
       const actions = [...collector.actions];
       if (collector.matchedTrucks.length) {
         actions.push({ type: 'select_on_map', label: `🎯 Isoler ${collector.matchedTrucks.length} camion(s) sur Carte`, trucks: collector.matchedTrucks.slice(0, 15) });
       }
 
-      res.json({
+      return {
         success: true,
         mode: 'gemini',
         model: lastModelUsed,
@@ -1995,12 +2576,31 @@ function registerRoutes(app, deps) {
         uiCommands: collector.uiCommands,
         actions,
         steps: collector.steps,
-        followUps: buildSmartFollowUps(message, collector, fleet)
-      });
+        followUps: finalFollowUps,
+        memoryUpdates: parsedDir.memoryUpdates
+      };
+  }
+
+  app.post('/api/ai/chat', checkAccess, async (req, res) => {
+    try {
+      const body = req.body || {};
+      const hasAtt = Array.isArray(body.attachments) && body.attachments.length > 0;
+      if ((!body.message || !String(body.message).trim()) && !body.imageBase64 && !hasAtt) {
+        return res.status(400).json({ error: 'Message vide.' });
+      }
+      const out = await runAiTurn(Object.assign({}, body, { req }));
+      res.json(out);
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
   });
+
+  voiceCompanion = createVoiceCompanion({
+    checkAccess, doFetch, getActiveKeyPool, recordApiHit,
+    buildFleetDataset, haversineKm, resolvePlaceToCoords: resolveDestination, ALGERIA_CITIES,
+    normStr, auditSafety, runAiTurn
+  });
+  voiceCompanion.registerRoutes(app);
 }
 
 module.exports = { registerRoutes };

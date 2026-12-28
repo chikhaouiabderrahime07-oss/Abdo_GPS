@@ -1,0 +1,19 @@
+{
+  "name": "Douroub FleetOS — Flotte & AI",
+  "short_name": "Douroub",
+  "description": "Supervision GPS, Carburant, Maintenance & Copilote Douroub AI — SPA Douroub El Djazair",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    {
+      "src": "/icon-douroub.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

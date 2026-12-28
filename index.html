@@ -2,9 +2,16 @@
 <html lang="fr" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Douroub FleetOS — Douroub El Djazair</title>
   <meta name="description" content="Système avancé de supervision de flotte — SPA Douroub El Djazair. Monitoring GPS, carburant, maintenance prédictive.">
+  <meta name="theme-color" content="#1d4ed8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Douroub">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icon-douroub.svg">
+  <link rel="apple-touch-icon" href="icon-douroub.svg">
   
   <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -30,6 +37,7 @@
   
   <!-- V4.0 Unified Theme -->
   <link rel="stylesheet" href="theme.css?v=13">
+  <link rel="stylesheet" href="mobile-adaptive.css?v=1">
 
   <!-- V4.0 Compatibility: Map legacy class names to new theme -->
   <style>
@@ -935,9 +943,15 @@
             <i class="fa-solid fa-shield-halved"></i>
         </div>
         <h2 style="margin: 0 0 10px 0; font-family: var(--font-sans); color: var(--text-primary, #0f172a);">Accès Restreint</h2>
-        <p style="color: var(--text-muted, #64748b); font-size: 13px; margin-bottom: 20px;">Système Sécurisé Douroub El Djazair</p>
-        
-        <input type="password" id="accessCodeInput" placeholder="Code d'accès..." 
+        <p style="color: var(--text-muted, #64748b); font-size: 13px; margin-bottom: 16px;">Système Sécurisé Douroub El Djazair</p>
+        <div id="loginUpdateNotice" style="display:none;background:rgba(2,132,199,.1);border:1px solid rgba(2,132,199,.3);color:#0369a1;font-size:11.5px;font-weight:700;padding:8px 10px;border-radius:8px;margin-bottom:14px;">
+          🔐 Nouvelle sécurité Audit : veuillez saisir votre Nom &amp; Prénom ainsi que le mot de passe d'accès.
+        </div>
+
+        <input type="text" id="loginUsernameInput" placeholder="Votre Nom &amp; Prénom (ex: Abderrahime)..." autocomplete="name"
+               style="padding: 11px 12px; width: 100%; border-radius: 8px; border: 1px solid var(--border-strong, #cbd5e1); background: var(--bg-deep, #f8fafc); color: var(--text-primary, #0f172a); font-size: 15px; text-align: center; margin-bottom: 11px; box-sizing: border-box; outline: none; font-weight: 600;">
+
+        <input type="password" id="accessCodeInput" placeholder="Mot de passe d'accès..." 
                style="padding: 12px; width: 100%; border-radius: 8px; border: 1px solid var(--border-strong, #cbd5e1); background: var(--bg-deep, #f8fafc); color: var(--text-primary, #0f172a); font-size: 18px; text-align: center; margin-bottom: 15px; box-sizing: border-box; outline: none;">
         
         <button onclick="attemptLogin()" id="btnLogin"
@@ -949,8 +963,49 @@
 </div>
 
 <script>
-    // 1. CHECK LOCAL STORAGE ON LOAD
+    // 1. FORCE RE-LOGIN ONCE FOR MANDATORY USERNAME + GLOBAL x-fleet-user HEADER
+    const FLEET_AUTH_VERSION = 'v2_username';
+    (function enforceUsernameAuthVersion() {
+      const prevVer = localStorage.getItem('fleetAuthVersion');
+      const prevUser = (localStorage.getItem('fleetUsername') || '').trim();
+      if (prevVer !== FLEET_AUTH_VERSION || prevUser.length < 3) {
+        if (localStorage.getItem('fleetAccessCode')) {
+          const notice = document.getElementById('loginUpdateNotice');
+          if (notice) notice.style.display = 'block';
+        }
+        localStorage.removeItem('fleetAccessCode');
+        localStorage.removeItem('fleetAuthVersion');
+        sessionStorage.removeItem('fleetSuperuserToken');
+      }
+      if (prevUser) {
+        const uInp = document.getElementById('loginUsernameInput');
+        if (uInp) uInp.value = prevUser;
+      }
+      // Attach x-fleet-user automatically to every /api/ fetch across the entire app
+      if (typeof window.fetch === 'function' && !window.__fleetUserFetchPatched) {
+        window.__fleetUserFetchPatched = true;
+        const origFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+          try {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+            if (/\/api\//i.test(url)) {
+              const uname = (localStorage.getItem('fleetUsername') || '').trim();
+              if (uname) {
+                init = init ? Object.assign({}, init) : {};
+                if (init.headers instanceof Headers) {
+                  if (!init.headers.has('x-fleet-user')) init.headers.set('x-fleet-user', encodeURIComponent(uname));
+                } else {
+                  init.headers = Object.assign({}, init.headers || {}, { 'x-fleet-user': encodeURIComponent(uname) });
+                }
+              }
+            }
+          } catch (_) {}
+          return origFetch(input, init);
+        };
+      }
+    })();
     const storedCode = localStorage.getItem('fleetAccessCode');
+    const storedUser = (localStorage.getItem('fleetUsername') || '').trim();
 
     // THEME INITIALIZATION (Forced White/Light theme at every start)
     document.documentElement.setAttribute('data-theme', 'light');
@@ -1090,27 +1145,56 @@
       }
     });
 
+    function updateHeaderUserBadge() {
+        const badge = document.getElementById('headerUserPill');
+        const lbl = document.getElementById('headerUserName');
+        const u = (localStorage.getItem('fleetUsername') || '').trim();
+        if (lbl) lbl.textContent = u || 'Invité';
+        if (badge) badge.style.display = u ? 'inline-flex' : 'none';
+    }
+
+    function logoutFleetUser() {
+        if (!window.confirm('Se déconnecter et changer d\'utilisateur ?')) return;
+        localStorage.removeItem('fleetAccessCode');
+        localStorage.removeItem('fleetAuthVersion');
+        sessionStorage.removeItem('fleetSuperuserToken');
+        location.reload();
+    }
+
     function attemptLogin() {
+        const uname = (document.getElementById('loginUsernameInput')?.value || '').trim();
         const code = document.getElementById('accessCodeInput').value.trim();
         const btn = document.getElementById('btnLogin');
         const err = document.getElementById('loginError');
-        
-        if (!code) return;
+
+        if (uname.length < 3) {
+            err.textContent = '⚠️ Veuillez saisir votre Nom & Prénom (min. 3 caractères)';
+            err.style.display = 'block';
+            document.getElementById('loginUsernameInput')?.focus();
+            return;
+        }
+        if (!code) {
+            err.textContent = '⚠️ Veuillez saisir le mot de passe d\'accès';
+            err.style.display = 'block';
+            document.getElementById('accessCodeInput')?.focus();
+            return;
+        }
 
         btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Vérification...';
         btn.disabled = true;
         err.style.display = 'none';
 
-        // Test the code against a lightweight endpoint
-        fetch('/api/settings', { headers: { 'x-access-code': code } })
+        fetch('/api/settings', { headers: { 'x-access-code': code, 'x-fleet-user': encodeURIComponent(uname) } })
             .then(res => {
                 if (res.ok) {
-                    // SUCCESS: Save code & Unlock
+                    localStorage.setItem('fleetUsername', uname);
                     localStorage.setItem('fleetAccessCode', code);
+                    localStorage.setItem('fleetAuthVersion', FLEET_AUTH_VERSION);
+                    updateHeaderUserBadge();
                     document.getElementById('loginOverlay').style.display = 'none';
-                    if (!storedCode) location.reload(); // Refresh to load data
+                    if (!storedCode) location.reload();
                 } else {
-                    // FAIL
+                    err.textContent = '⛔ Mot de passe invalide';
                     err.style.display = 'block';
                     btn.innerHTML = '<i class="fa-solid fa-unlock"></i> Déverrouiller';
                     btn.disabled = false;
@@ -1123,15 +1207,18 @@
             });
     }
 
-    // 3. IF CODE EXISTS, HIDE OVERLAY TEMPORARILY (UI.js will verify it deeply)
-    if (storedCode) {
+    // 3. IF BOTH USERNAME & CODE EXIST UNDER v2_username, HIDE OVERLAY
+    if (storedCode && storedUser.length >= 3 && localStorage.getItem('fleetAuthVersion') === FLEET_AUTH_VERSION) {
         document.getElementById('loginOverlay').style.display = 'none';
     }
-    
-    // Allow "Enter" key to submit
+
+    document.getElementById('loginUsernameInput').addEventListener('keypress', function (e) {
+        if (e.key === 'Enter') document.getElementById('accessCodeInput').focus();
+    });
     document.getElementById('accessCodeInput').addEventListener('keypress', function (e) {
         if (e.key === 'Enter') attemptLogin();
     });
+    setTimeout(updateHeaderUserBadge, 60);
 </script>
   <header class="main-header">
     <div class="abdo-logo-box" onclick="triggerAbdoLogo(this)" title="Douroub FleetOS — Smart Fleet Platform">
@@ -1168,6 +1255,13 @@
       </div>
       <!-- Search dropdown -->
       <div id="headerSearchDropdown" style="display:none;position:fixed;top:58px;right:220px;z-index:9999;background:var(--bg-card,#fff);border:1.5px solid var(--border,#e2e8f0);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,0.2);width:340px;max-height:400px;overflow-y:auto;"></div>
+
+      <!-- Active User Pill + Switch/Logout -->
+      <button id="headerUserPill" type="button" onclick="logoutFleetUser()" title="Utilisateur connecté — Cliquer pour se déconnecter" style="display:none;height:34px;padding:0 11px;border-radius:18px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text-primary);font-size:11.5px;font-weight:700;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;">
+        <i class="fa-solid fa-user-check" style="color:#0284c7;"></i>
+        <span id="headerUserName"></span>
+        <i class="fa-solid fa-right-from-bracket" style="font-size:10px;color:#ef4444;margin-left:2px;"></i>
+      </button>
 
       <!-- AI Copilot Top Button (always accessible even when bottom launcher is hidden) -->
       <button id="headerAiBtn" type="button" onclick="if(window.FleetAIChat)window.FleetAIChat.openFromHeader()" title="Ouvrir / Afficher Douroub AI (Ctrl+Shift+A)" style="height:36px;padding:0 12px;border-radius:18px;border:1px solid rgba(168,85,247,0.45);background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;font-size:11.5px;font-weight:800;display:inline-flex;align-items:center;gap:6px;cursor:pointer;box-shadow:0 4px 12px rgba(124,58,237,0.32);white-space:nowrap;">
@@ -3346,14 +3440,18 @@ window.addEventListener('unhandledrejection', function(e) {
     <script src="maintenance-atelier-plus.js?v=1"></script>
     <script src="vidange-center.js?v=8"></script>
     <script src="vidange-smart-ui.js?v=3"></script>
-    <script src="maintenance-hub.js?v=12"></script>
+    <script src="maintenance-hub.js?v=13"></script>
+    <script src="dynamic-maintenance-ui.js?v=1"></script>
     <script src="email-alerts-ui.js?v=7"></script>
   <script src="atelier-export.js?v=1"></script>
-  <script src="superuser-gate-ui.js?v=3"></script>
+  <script src="superuser-gate-ui.js?v=4"></script>
+  <script src="audit-safety-ui.js?v=1"></script>
   <script src="gasoil-reports-plus.js?v=1"></script>
   <script src="fuel-center.js?v=1"></script>
-  <script src="algeria-map-plus.js?v=3"></script>
-  <script src="ai-chatbot-ui.js?v=12"></script>
+  <script src="algeria-map-plus.js?v=4"></script>
+  <script src="ai-chatbot-ui.js?v=16"></script>
+  <script src="ai-voice-orb-ui.js?v=2"></script>
+  <script src="mobile-nav-ui.js?v=1"></script>
   <script src="notif-onboard-ui.js?v=1"></script>
 
   <script>

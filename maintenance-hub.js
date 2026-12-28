@@ -370,6 +370,7 @@
           '<div><h3><i class="fa-solid fa-clock-rotate-left"></i> Historique Complet — Maintenance, Vidanges &amp; DA (.docx)</h3>' +
           '<p>Consultez toutes les opérations passées, filtrez par camion/site/date et téléchargez vos Demandes de Service (.docx).</p></div>' +
           '<div class="mh-acts">' +
+            '<button class="mh-btn" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border-color:transparent" onclick="MaintenanceHub.go(\'ai_parts\')"><i class="fa-solid fa-brain"></i> Pièces &amp; Modales IA</button>' +
             '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="ui.openVidangeScanModal()"><i class="fa-solid fa-satellite-dish"></i> Scan GPS</button>' +
             '<button class="mh-btn" style="background:#dc2626;color:#fff;border-color:#dc2626" onclick="MaintenanceHub.newVidange()"><i class="fa-solid fa-plus"></i> Ajouter Opération</button>' +
             '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="MaintenanceHub.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
@@ -379,6 +380,7 @@
           '<div><h3><i class="fa-solid fa-screwdriver-wrench"></i> Maintenance — Validations Garage Externe</h3>' +
           '<p>Validez les entrées atelier détectées par GPS, consultez la fiche d\'un camion ou basculez vers Atelier Biskra ci-dessus.</p></div>' +
           '<div class="mh-acts">' +
+            '<button class="mh-btn" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border-color:transparent" onclick="MaintenanceHub.go(\'ai_parts\')"><i class="fa-solid fa-brain"></i> Pièces &amp; Modales IA</button>' +
             '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="ui.openVidangeScanModal()"><i class="fa-solid fa-satellite-dish"></i> Scan GPS</button>' +
             '<button class="mh-btn" style="background:#9f1239;color:#fff;border-color:#be123c" onclick="MaintenanceHub.newVidange()"><i class="fa-solid fa-plus"></i> Nouvelle Intervention</button>' +
             '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="MaintenanceHub.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
@@ -393,16 +395,21 @@
       '</div><div class="mh-tabs">' +
       tab('pending', 'fa-inbox', 'À valider', c.pending, c.pending > 0) +
       tab('history', 'fa-clock-rotate-left', 'Historique & DA (.docx)', c.readyDa, false, 'grenat') +
+      tab('ai_parts', 'fa-brain', 'Pièces & Modales IA', 0, false) +
       tab('truck', 'fa-truck', 'Fiche camion') +
       tab('todo', 'fa-oil-can', 'État Flotte') +
       '</div>';
     if (S.error) h += '<div class="mh-insight bad">Erreur de chargement : ' + esc(S.error) + '</div>';
     if (S.view === 'todo') h += viewTodo();
     else if (S.view === 'pending') h += viewPending();
+    else if (S.view === 'ai_parts') h += '<div id="dynMaintMount" style="margin-top:6px"></div>';
     else if (S.view === 'truck') h += viewTruck();
     else h += viewHistory();
     h += '</div>';
     el.innerHTML = h;
+    if (S.view === 'ai_parts' && window.DynamicMaintenanceUI && DynamicMaintenanceUI.mount) {
+      DynamicMaintenanceUI.mount();
+    }
   }
 
   function activeVidangeFor(devId) {

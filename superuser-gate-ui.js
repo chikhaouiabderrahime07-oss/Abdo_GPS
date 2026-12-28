@@ -34,7 +34,7 @@
   window.fetch = function (input, init) {
     try {
       var url = typeof input === 'string' ? input : (input && input.url) || '';
-      var isProtected = /\/api\/(settings|superuser|email-alerts|keys)/i.test(url);
+      var isProtected = /\/api\/(settings|superuser|email-alerts|keys|audit|ai\/actions)/i.test(url);
       if (isProtected) {
         var tok = getSuToken();
         if (tok) {
@@ -50,7 +50,7 @@
     return _origFetch(input, init).then(function (resp) {
       if (resp && resp.status === 403) {
         var urlStr = typeof input === 'string' ? input : (input && input.url) || '';
-        if (/\/api\/(settings|superuser|email-alerts|keys)/i.test(urlStr) && !/verify-code/i.test(urlStr)) {
+        if (/\/api\/(settings|superuser|email-alerts|keys|audit)/i.test(urlStr) && !/verify-code/i.test(urlStr)) {
           resp.clone().json().then(function (j) {
             if (j && j.code === 'SUPERUSER_REQUIRED') {
               S.unlocked = false;

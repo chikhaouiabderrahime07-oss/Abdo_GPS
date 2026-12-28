@@ -155,6 +155,7 @@
       pill('low_fuel', '<i class="fa-solid fa-gas-pump" style="color:#f59e0b"></i> ' + lowF.length + ' Fuel Bas') +
       pill('vidange', '<i class="fa-solid fa-oil-can" style="color:#ef4444"></i> ' + vid.length + ' Vidange') +
       (cut.length ? pill('gps_cut', '<i class="fa-solid fa-wifi" style="color:#94a3b8"></i> ' + cut.length + ' Hors-GPS') : '') +
+      '<button type="button" class="amp-pill' + (S.trafficOn ? ' on' : '') + '" style="border-color:rgba(245,158,11,.5);color:' + (S.trafficOn ? '#fff' : '#fbbf24') + '" onclick="MapPlus.toggleTraffic()" title="Afficher / masquer le trafic routier Mapbox en direct"><i class="fa-solid fa-traffic-light"></i> Trafic Live</button>' +
       '<button type="button" class="amp-pill" style="border-color:rgba(16,185,129,.45);color:#34d399" onclick="MapPlus.openReportsModal()"><i class="fa-solid fa-file-chart-column"></i> Multi-Rapports</button>';
   }
 
@@ -879,8 +880,61 @@
     }, 5000);
   }
 
+  function applyTrafficLayer() {
+    var am = window.AlgeriaMap;
+    var map = am && am.map;
+    if (!map) return;
+    var SRC = 'mapbox-live-traffic-src';
+    var LYR = 'mapbox-live-traffic-layer';
+    try {
+      if (!S.trafficOn) {
+        if (map.getLayer(LYR)) map.setLayoutProperty(LYR, 'visibility', 'none');
+        return;
+      }
+      if (!map.getSource(SRC)) {
+        map.addSource(SRC, { type: 'vector', url: 'mapbox://mapbox.mapbox-traffic-v1' });
+      }
+      if (!map.getLayer(LYR)) {
+        map.addLayer({
+          id: LYR,
+          type: 'line',
+          source: SRC,
+          'source-layer': 'traffic',
+          layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'visible' },
+          paint: {
+            'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.6, 12, 3.6, 16, 6],
+            'line-opacity': 0.85,
+            'line-color': ['match', ['get', 'congestion'],
+              'low', '#22c55e',
+              'moderate', '#f59e0b',
+              'heavy', '#ea580c',
+              'severe', '#dc2626',
+              '#38bdf8'
+            ]
+          }
+        });
+      } else {
+        map.setLayoutProperty(LYR, 'visibility', 'visible');
+      }
+    } catch (_) {}
+  }
+
+  function toggleTraffic() {
+    S.trafficOn = !S.trafficOn;
+    var am = window.AlgeriaMap;
+    var map = am && am.map;
+    if (map && !map.__ampTrafficStyledHook) {
+      map.__ampTrafficStyledHook = true;
+      map.on('style.load', function () { if (S.trafficOn) setTimeout(applyTrafficLayer, 200); });
+    }
+    applyTrafficLayer();
+    updateHud();
+    toast(S.trafficOn ? '🚦 Trafic Live Mapbox activé (Vert = fluide · Orange/Rouge = bouchon)' : '🚦 Trafic Live masqué', 'info');
+  }
+
   window.MapPlus = {
     toggleTruck: toggleTruck,
+    toggleTraffic: toggleTraffic,
     selectPreset: selectPreset,
     clearSelection: clearSelection,
     fitSelected: fitSelected,

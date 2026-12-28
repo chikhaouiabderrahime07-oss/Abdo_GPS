@@ -17,6 +17,16 @@
   var LANG_KEY = 'douroub_ai_lang';
   var FAVS_KEY = 'douroub_ai_favs_v1';
   var SOUND_KEY = 'douroub_ai_sound';
+  var MEMORY_KEY = 'douroub_ai_memory_v1';
+
+  var QUICK_PROMPTS_AR = [
+    { ic: '☀️', lbl: 'ملخص اليوم', q: 'اعطيني ملخص كامل للأسطول اليوم : الشاحنات في البارك، الورشة، المازوت، والـ GPS المقطوع.' },
+    { ic: '🏭', lbl: 'شاحنات البارك والورشة', q: 'شحال كاين من شاحنة ضك في المقر الرئيسي والورشات؟ اعطيني القائمة.' },
+    { ic: '📡', lbl: 'مشاكل GPS', q: 'شكون الشاحنات لي عندهم GPS مقطوع ولا متوقفين أكثر من 3 أيام برا؟' },
+    { ic: '🎯', lbl: 'أحسن شاحنة لبسكرة', q: 'واش هي أحسن شاحنة واجدة تروح لمهمة لبسكرة ضك؟ رتبهم حسب المازوت والفيدونج.' },
+    { ic: '💰', lbl: 'تكاليف آخر 30 يوم', q: 'اعطيني تقرير تكاليف المازوت والصيانة في آخر 30 يوم في جدول.' },
+    { ic: '🎨', lbl: 'صنع صورة', q: 'اصنعلي صورة احترافية لشاحنة MAN حديثة في طريق جزائري عند الغروب.' }
+  ];
 
   var THEMES = [
     { id: 'auto', label: '🔄 Auto (App)', swatch: 'linear-gradient(135deg,#0f172a 50%,#f8fafc 50%)' },
@@ -88,7 +98,9 @@
     quotaOpen: false,
     favsOpen: false,
     historyOpen: false,
+    memoryOpen: false,
     historySearch: '',
+    memory: { preferredLang: '', facts: [], watchers: [], recentTopics: [] },
     editingMsgIdx: null,
     autoExec: true,
     voiceReply: false,
@@ -169,6 +181,73 @@
   }
   function saveFavs() {
     try { localStorage.setItem(FAVS_KEY, JSON.stringify(S.favs.slice(0, 20))); } catch (_) {}
+  }
+
+  function loadMemory() {
+    try {
+      var raw = localStorage.getItem(MEMORY_KEY);
+      if (raw) {
+        var p = JSON.parse(raw);
+        if (p && typeof p === 'object') {
+          S.memory = {
+            preferredLang: String(p.preferredLang || ''),
+            facts: Array.isArray(p.facts) ? p.facts.slice(0, 30) : [],
+            watchers: Array.isArray(p.watchers) ? p.watchers.slice(0, 20) : [],
+            recentTopics: Array.isArray(p.recentTopics) ? p.recentTopics.slice(0, 12) : []
+          };
+          return;
+        }
+      }
+    } catch (_) {}
+    S.memory = { preferredLang: '', facts: [], watchers: [], recentTopics: [] };
+  }
+
+  function saveMemory() {
+    try { localStorage.setItem(MEMORY_KEY, JSON.stringify(S.memory)); } catch (_) {}
+  }
+
+  function applyMemoryUpdates(updates) {
+    if (!Array.isArray(updates) || !updates.length) return;
+    var added = [];
+    updates.forEach(function (u) {
+      if (!u || !u.text) return;
+      var txt = String(u.text).trim().slice(0, 180);
+      if (!txt) return;
+      var arr = u.type === 'watcher' ? S.memory.watchers : S.memory.facts;
+      if (!arr.some(function (x) { return String(x).toLowerCase() === txt.toLowerCase(); })) {
+        arr.unshift(txt);
+        if (arr.length > 25) arr.length = 25;
+        added.push(txt);
+      }
+    });
+    if (added.length) {
+      saveMemory();
+      toast('🧠 Mémorisé : ' + added[0].slice(0, 50), 'success');
+    }
+  }
+
+  function rememberTopicFromMessage(txt) {
+    var clean = String(txt || '').trim();
+    if (clean.length < 6) return;
+    if (/[\u0600-\u06FF]/.test(clean)) S.memory.preferredLang = 'ar';
+    else if (/\b(where|what|how|show|list|trucks?|fuel)\b/i.test(clean) && !/\b(où|combien|camion|gasoil)\b/i.test(clean)) S.memory.preferredLang = 'en';
+    else S.memory.preferredLang = 'fr';
+    var short = clean.slice(0, 75);
+    S.memory.recentTopics = [short].concat((S.memory.recentTopics || []).filter(function (x) { return x !== short; })).slice(0, 10);
+    saveMemory();
+  }
+
+  function buildUserMemoryPayload() {
+    var np = (window.FleetVoiceOrb && typeof window.FleetVoiceOrb.getNotifPrefs === 'function')
+      ? window.FleetVoiceOrb.getNotifPrefs() : null;
+    return {
+      userName: (localStorage.getItem('fleetUsername') || '').trim(),
+      preferredLang: S.memory.preferredLang || (S.language !== 'auto' ? S.language : ''),
+      facts: (S.memory.facts || []).slice(0, 15),
+      watchers: (S.memory.watchers || []).slice(0, 10),
+      recentTopics: (S.memory.recentTopics || []).slice(0, 8),
+      notifPrefs: np
+    };
   }
 
   function createSession(title) {
@@ -349,6 +428,31 @@
       });
       return;
     }
+    if (cmd.type === 'update_notification_prefs' && cmd.payload) {
+      var patch = cmd.payload;
+      if (typeof patch.voiceReplyInChat === 'boolean') S.voiceReply = patch.voiceReplyInChat;
+      if (typeof patch.replySound === 'boolean') { S.replySound = patch.replySound; localStorage.setItem(SOUND_KEY, S.replySound ? '1' : '0'); }
+      if (patch.addWatcher) applyMemoryUpdates([{ type: 'watcher', text: patch.addWatcher }]);
+      if (patch.removeWatcher) {
+        var rm = String(patch.removeWatcher).toLowerCase();
+        S.memory.watchers = (S.memory.watchers || []).filter(function (w) { return String(w).toLowerCase().indexOf(rm) < 0; });
+        saveMemory();
+      }
+      if (window.FleetVoiceOrb && typeof window.FleetVoiceOrb.applyNotifPrefs === 'function') {
+        window.FleetVoiceOrb.applyNotifPrefs(patch);
+      }
+      renderAll();
+      toast('🔔 Préférences notifications & voix mises à jour par Douroub AI !', 'success');
+      return;
+    }
+    if (cmd.type === 'open_dynamic_maintenance' && cmd.payload && cmd.payload.componentName) {
+      if (window.DynamicMaintenanceUI && DynamicMaintenanceUI.open) {
+        DynamicMaintenanceUI.open(cmd.payload.componentName, cmd.payload.truckName || '');
+      } else {
+        toast('Ouvrez Maintenance → Pièces & Modales IA.', 'info');
+      }
+      return;
+    }
     if (cmd.type === 'navigate' && cmd.payload) {
       openAppTab(cmd.payload.target);
       if (cmd.payload.target === 'map' && cmd.payload.trucks && cmd.payload.trucks.length) {
@@ -388,32 +492,39 @@
       '#faiFabBtn{background:none;border:none;color:var(--fai-txt);font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;padding:4px 4px;font-family:inherit}',
       '#faiHideFabBtn{width:24px;height:24px;border-radius:50%;border:none;background:var(--fai-chip-bg);color:var(--fai-muted);font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}',
       '#faiHideFabBtn:hover{background:rgba(239,68,68,.25);color:#ef4444}',
-      '#faiDrawer{position:fixed;right:16px;bottom:62px;z-index:99810;width:416px;max-width:calc(100vw - 24px);height:575px;max-height:calc(100vh - 88px);background:var(--fai-surf);color:var(--fai-txt);border:1px solid var(--fai-brd);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.55);display:none;flex-direction:column;overflow:hidden;transition:width .2s,height .2s}',
-      '#faiDrawer.wide{width:900px;height:84vh;bottom:20px;right:20px}',
-      '.fai-head{padding:9px 12px;background:var(--fai-head);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid rgba(255,255,255,.14)}',
-      '.fai-hbtn{width:26px;height:26px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.12);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:11.5px;flex-shrink:0}',
+      '#faiDrawer{position:fixed;right:16px;bottom:62px;z-index:99810;width:430px;max-width:calc(100vw - 24px);height:600px;max-height:calc(100vh - 84px);background:var(--fai-surf);color:var(--fai-txt);border:1px solid var(--fai-brd);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.55);display:none;flex-direction:column;overflow:hidden;transition:width .2s,height .2s;box-sizing:border-box}',
+      '#faiDrawer *,#faiDrawer *::before,#faiDrawer *::after{box-sizing:border-box}',
+      '#faiDrawer.wide{width:920px;height:85vh;bottom:20px;right:20px}',
+      '.fai-head{padding:10px 12px;background:var(--fai-head);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid rgba(255,255,255,.14);flex-shrink:0}',
+      '.fai-hbtn{width:27px;height:27px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.12);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:11.5px;flex-shrink:0}',
       '.fai-hbtn:hover,.fai-hbtn.on{background:rgba(255,255,255,.28)}',
-      '.fai-popover{background:var(--fai-pop-bg);border-bottom:1px solid var(--fai-brd);padding:9px 11px;font-size:11px;color:var(--fai-txt);box-shadow:0 8px 24px rgba(0,0,0,.22)}',
+      '.fai-popover{background:var(--fai-pop-bg);border-bottom:1px solid var(--fai-brd);padding:10px 12px;font-size:11px;color:var(--fai-txt);box-shadow:0 8px 24px rgba(0,0,0,.22);max-height:265px;overflow-y:auto;flex-shrink:0}',
+      '.fai-deg-banner{padding:8px 11px;background:linear-gradient(90deg,rgba(217,119,6,.22),rgba(234,88,12,.18));border-bottom:1px solid rgba(245,158,11,.55);color:var(--fai-txt);font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0}',
       '.fai-theme-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}',
       '.fai-tchip{display:flex;align-items:center;gap:6px;padding:5px 7px;border-radius:9px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt);font-size:10.5px;font-weight:700;cursor:pointer}',
       '.fai-tchip.on{border-color:var(--fai-accent-solid);box-shadow:0 0 0 1px var(--fai-accent-solid)}',
       '.fai-swatch{width:14px;height:14px;border-radius:50%;flex-shrink:0;border:1px solid rgba(255,255,255,.35)}',
       '.fai-qbar{height:7px;border-radius:999px;background:var(--fai-brd2);overflow:hidden;margin:5px 0}',
       '.fai-qfill{height:100%;background:var(--fai-accent);transition:width .3s}',
-      '.fai-subbar{display:flex;gap:4px;padding:5px 9px;align-items:center;background:var(--fai-surf2);border-bottom:1px solid var(--fai-brd2);flex-wrap:nowrap}',
-      '.fai-ctrlbar{display:flex;gap:4px;padding:5px 9px;align-items:center;overflow-x:auto;background:var(--fai-surf);border-bottom:1px solid var(--fai-brd2);scrollbar-width:none}',
-      '.fai-pbtn{padding:3px 8px;border-radius:999px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt2);font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}',
+      '.fai-subbar{display:flex;gap:5px;padding:6px 10px;align-items:center;background:var(--fai-surf2);border-bottom:1px solid var(--fai-brd2);flex-wrap:wrap;flex-shrink:0}',
+      '.fai-sub-sel{flex:1 1 135px;min-width:120px;height:27px;padding:0 8px;border-radius:8px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:11px;outline:none}',
+      '.fai-sub-lang{height:27px;padding:0 6px;border-radius:8px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:10.5px;outline:none;flex-shrink:0}',
+      '.fai-ctrlbar{display:flex;gap:5px;padding:6px 10px;align-items:center;overflow-x:auto;background:var(--fai-surf);border-bottom:1px solid var(--fai-brd2);scrollbar-width:none;flex-shrink:0}',
+      '.fai-pbtn{height:26px;padding:0 8px;border-radius:8px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt2);font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:3px;flex-shrink:0}',
       '.fai-pbtn.on{background:var(--fai-accent);border-color:transparent;color:#fff}',
-      '.fai-favbar{display:flex;gap:5px;padding:6px 10px;flex-wrap:wrap;background:var(--fai-surf2);border-bottom:1px solid var(--fai-brd2)}',
+      '.fai-favbar{display:flex;gap:5px;padding:6px 10px;flex-wrap:wrap;background:var(--fai-surf2);border-bottom:1px solid var(--fai-brd2);flex-shrink:0}',
       '.fai-favchip{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;border:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.12);color:var(--fai-txt);font-size:10px;font-weight:700}',
-      '#faiMsgs{flex:1;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;background:var(--fai-bg)}',
-      '.fai-msg{max-width:94%;padding:10px 12px;border-radius:14px;font-size:12px;line-height:1.5;word-break:break-word;animation:faiBubbleIn .22s ease-out}',
+      '#faiMsgs{flex:1 1 auto;min-height:140px;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--fai-bg)}',
+      '.fai-msg{max-width:92%;padding:10px 12px;border-radius:14px;font-size:12.5px;line-height:1.55;word-break:break-word;animation:faiBubbleIn .22s ease-out}',
       '.fai-msg.user{align-self:flex-end;background:var(--fai-user-bg);color:#fff;border-bottom-right-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.18)}',
       '.fai-msg.model{align-self:flex-start;background:var(--fai-ai-bg);border:1px solid var(--fai-brd2);border-left:3.5px solid var(--fai-ai-brd);color:var(--fai-txt);border-bottom-left-radius:4px;box-shadow:0 4px 16px rgba(0,0,0,.14)}',
       '.fai-msg.rtl.model{border-left:1px solid var(--fai-brd2);border-right:3.5px solid var(--fai-ai-brd)}',
-      '.fai-ai-tag{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10px;font-weight:800;color:var(--fai-ai-tag);margin-bottom:5px;letter-spacing:.2px}',
-      '.fai-u-tools{display:inline-flex;align-items:center;gap:5px;margin-left:7px;vertical-align:middle;opacity:.85}',
-      '.fai-msg.rtl .fai-u-tools{margin-left:0;margin-right:7px}',
+      '.fai-ai-tag{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:10.5px;font-weight:800;color:var(--fai-ai-tag);margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid var(--fai-brd2);letter-spacing:.2px}',
+      '.fai-u-bar{display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-top:6px;padding-top:4px;border-top:1px solid rgba(255,255,255,.16);direction:ltr}',
+      '.fai-u-star{background:rgba(255,255,255,.12);border:none;color:rgba(255,255,255,.88);cursor:pointer;font-size:10.5px;padding:2px 6px;border-radius:6px;line-height:1.2;display:inline-flex;align-items:center;justify-content:center}',
+      '.fai-u-star:hover{background:rgba(255,255,255,.26);color:#fde047}',
+      '.fai-meta-pill{display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:6px;background:var(--fai-chip-bg);font-size:9.5px;font-weight:700;white-space:nowrap}',
+      '.fai-mem-chip{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:8px;background:var(--fai-chip-bg);border:1px solid var(--fai-brd2);font-size:10.5px;margin-top:4px}',
       '.fai-edit-bar{padding:6px 10px;background:rgba(245,158,11,.15);border-top:1px solid rgba(245,158,11,.45);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--fai-txt)}',
       '.fai-hist-search{width:100%;padding:6px 9px;border-radius:8px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:11px;outline:none;margin-top:6px;box-sizing:border-box}',
       '.fai-hist-search:focus{border-color:var(--fai-accent-solid)}',
@@ -440,25 +551,24 @@
       '.fai-act-row{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}',
       '.fai-act-chip{padding:4.5px 9px;border-radius:8px;border:1px solid rgba(56,189,248,.45);background:rgba(56,189,248,.14);color:var(--fai-h);font-size:10.5px;font-weight:700;cursor:pointer}',
       '.fai-act-chip.ok{border-color:rgba(16,185,129,.5);background:rgba(16,185,129,.16);color:#10b981}',
-      '.fai-prompts{display:flex;gap:5px;padding:6px 10px;overflow-x:auto;background:var(--fai-surf);border-top:1px solid var(--fai-brd2);scrollbar-width:none}',
-      '.fai-qchip{padding:4px 9px;border-radius:999px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt2);font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}',
+      '.fai-prompts{display:flex;gap:5px;padding:6px 10px;overflow-x:auto;background:var(--fai-surf);border-top:1px solid var(--fai-brd2);scrollbar-width:none;flex-shrink:0}',
+      '.fai-qchip{padding:4px 9px;border-radius:999px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt2);font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0}',
       '.fai-qchip:hover{border-color:var(--fai-accent-solid);color:var(--fai-txt)}',
-      '.fai-foot{padding:8px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd2);display:flex;gap:6px;align-items:center}',
+      '.fai-foot{padding:8px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd2);display:flex;gap:6px;align-items:center;flex-shrink:0}',
       '#faiInput{flex:1;padding:8px 11px;border-radius:10px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:12px;outline:none;font-family:inherit;min-width:0}',
       '#faiInput:focus{border-color:var(--fai-accent-solid)}',
-      '.fai-icon-btn{width:31px;height:31px;border-radius:9px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-size:12px}',
+      '.fai-icon-btn{width:32px;height:32px;border-radius:9px;border:1px solid var(--fai-brd2);background:var(--fai-chip-bg);color:var(--fai-txt);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-size:12px}',
       '.fai-send{background:var(--fai-accent);border:none;color:#fff}',
       '#faiPulse{position:fixed;right:16px;bottom:62px;z-index:99795;max-width:275px;background:var(--fai-pill-bg);backdrop-filter:blur(12px);border:1px solid var(--fai-brd);border-radius:14px;padding:9px 11px;color:var(--fai-txt);box-shadow:0 12px 34px rgba(0,0,0,.45);display:none}',
       '#faiSlashMenu{position:absolute;left:10px;right:10px;bottom:52px;z-index:30;max-height:220px;overflow-y:auto;background:var(--fai-pop-bg);border:1px solid var(--fai-brd);border-radius:11px;padding:5px;display:none;flex-direction:column;gap:2px;box-shadow:0 12px 32px rgba(0,0,0,.45)}',
       '.fai-slash-item{padding:6px 9px;border-radius:7px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--fai-txt)}',
       '.fai-slash-item:hover{background:var(--fai-chip-bg)}',
-      '.fai-follow-row{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px;padding-top:7px;border-top:1px dashed var(--fai-brd2)}',
-      '.fai-fchip{padding:3.5px 8px;border-radius:999px;border:1px solid var(--fai-brd);background:var(--fai-chip-bg);color:var(--fai-txt);font-size:10px;font-weight:700;cursor:pointer}',
-      '.fai-mtools{display:flex;gap:5px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:5px;font-size:9.5px;color:var(--fai-muted)}',
-      '.fai-mtbtn{background:var(--fai-chip-bg);border:1px solid var(--fai-brd2);color:var(--fai-txt2);cursor:pointer;font-size:10px;padding:2px 6px;border-radius:6px;display:inline-flex;align-items:center;gap:3px}',
+      '.fai-follow-row{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;padding-top:7px;border-top:1px dashed var(--fai-brd2)}',
+      '.fai-fchip{padding:4px 9px;border-radius:10px;border:1px solid var(--fai-brd);background:var(--fai-chip-bg);color:var(--fai-txt);font-size:10.5px;font-weight:700;cursor:pointer;text-align:start;line-height:1.35}',
+      '.fai-fchip:hover{background:var(--fai-accent);color:#fff;border-color:transparent}',
+      '.fai-mtools{display:flex;gap:5px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:7px;padding-top:5px;border-top:1px dashed var(--fai-brd2);font-size:9.5px;color:var(--fai-muted)}',
+      '.fai-mtbtn{background:var(--fai-chip-bg);border:1px solid var(--fai-brd2);color:var(--fai-txt2);cursor:pointer;font-size:10px;padding:3px 7px;border-radius:6px;display:inline-flex;align-items:center;gap:3px}',
       '.fai-mtbtn:hover{border-color:var(--fai-accent-solid);color:var(--fai-txt)}',
-      '.fai-u-star{background:none;border:none;color:rgba(255,255,255,.72);cursor:pointer;font-size:11px;margin-left:6px;padding:0}',
-      '.fai-u-star:hover{color:#fde047}',
       '.fai-msg.rtl{direction:rtl;text-align:right;line-height:1.68;font-family:"Segoe UI",Tahoma,Arial,sans-serif}',
       '.fai-msg.rtl .fai-li{padding-left:0;padding-right:6px}',
       '.fai-msg.rtl .fai-quote{border-left:none;border-right:3px solid var(--fai-accent-solid)}',
@@ -475,7 +585,12 @@
       '.fai-files-bar{padding:6px 10px;background:var(--fai-surf2);border-top:1px solid var(--fai-brd);display:flex;gap:6px;flex-wrap:wrap;align-items:center}',
       '.fai-fchip-att{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:8px;background:var(--fai-chip-bg);border:1px solid var(--fai-brd2);font-size:10.5px;color:var(--fai-txt);max-width:190px}',
       '.fai-gen-img-w{margin-top:8px;border-radius:12px;overflow:hidden;border:1px solid var(--fai-brd);background:#000}',
-      '.fai-gen-img-w img{width:100%;max-height:290px;object-fit:cover;display:block;cursor:pointer}'
+      '.fai-gen-img-w img{width:100%;max-height:290px;object-fit:cover;display:block;cursor:pointer}',
+      '.fai-prop-card{margin-top:9px;border-radius:12px;border:1.5px solid var(--fai-ai-brd);background:var(--fai-surf);padding:10px;display:flex;flex-direction:column;gap:7px;font-size:11px;color:var(--fai-txt)}',
+      '.fai-prop-stats{display:flex;gap:5px;flex-wrap:wrap}',
+      '.fai-prop-stat{padding:2px 7px;border-radius:999px;font-size:10px;font-weight:800;background:var(--fai-chip-bg)}',
+      '.fai-prop-unmatched{padding:6px 8px;border-radius:8px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.38);color:#ef4444;font-size:10.5px;max-height:100px;overflow-y:auto}',
+      '.fai-prop-btns{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px}'
     ].join('\n');
     document.head.appendChild(st);
   }
@@ -491,6 +606,7 @@
           '<span>AI</span>' +
           '<span id="faiBadgeDot" style="width:7px;height:7px;border-radius:50%;background:#34d399;display:inline-block"></span>' +
         '</button>' +
+        '<button type="button" title="Mode Vocal Live (Darija / Choix de voix)" onclick="if(window.FleetVoiceOrb)FleetVoiceOrb.open()" style="width:26px;height:26px;border-radius:50%;border:none;background:linear-gradient(135deg,#059669,#0284c7);color:#fff;font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center"><i class="fa-solid fa-headset"></i></button>' +
         '<button id="faiHideFabBtn" type="button" title="Masquer en bas (toujours accessible en haut)" onclick="FleetAIChat.hideBottomWidget()"><i class="fa-solid fa-eye-slash"></i></button>';
       document.body.appendChild(pill);
     }
@@ -522,10 +638,19 @@
     if (!$('faiImgInput')) {
       var fi = document.createElement('input');
       fi.id = 'faiImgInput'; fi.type = 'file'; fi.multiple = true;
-      fi.accept = 'image/*,.pdf,.xlsx,.xls,.csv,.docx,.txt,.md,.json,.xml,.log';
+      fi.accept = 'image/*,.pdf,.xlsx,.xls,.csv,.zip,.docx,.txt,.md,.json,.xml,.log';
       fi.style.display = 'none';
       fi.onchange = function (ev) { if (ev.target && ev.target.files) addFiles(ev.target.files); ev.target.value = ''; };
       document.body.appendChild(fi);
+    }
+    if (!$('faiFolderInput')) {
+      var fo = document.createElement('input');
+      fo.id = 'faiFolderInput'; fo.type = 'file'; fo.multiple = true;
+      fo.setAttribute('webkitdirectory', '');
+      fo.setAttribute('directory', '');
+      fo.style.display = 'none';
+      fo.onchange = function (ev) { if (ev.target && ev.target.files) addFiles(ev.target.files, true); ev.target.value = ''; };
+      document.body.appendChild(fo);
     }
     applyThemeAttrs();
   }
@@ -727,6 +852,77 @@
     '</div>';
   }
 
+  function renderMemoryPopover() {
+    var uname = (localStorage.getItem('fleetUsername') || '').trim() || 'Non défini';
+    var facts = S.memory.facts || [];
+    var watchers = S.memory.watchers || [];
+    return '<div class="fai-popover">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-weight:800">' +
+        '<span>🧠 Mémoire Personnelle (' + esc(uname) + ')</span>' +
+        '<div style="display:flex;gap:4px">' +
+          '<button type="button" class="fai-mtbtn" onclick="FleetAIChat.addMemoryFact()">+ Ajouter</button>' +
+          '<button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.clearMemory()"><i class="fa-solid fa-broom"></i></button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="font-size:10px;color:var(--fai-muted);margin-top:3px">Sauvegardée localement sur votre navigateur — retenue même dans un nouveau chat.</div>' +
+      '<div style="margin-top:6px;font-weight:800;font-size:10.5px;color:var(--fai-h)">🔔 Alertes / Watchers (' + watchers.length + ')</div>' +
+      (watchers.length
+        ? watchers.map(function (w, i) { return '<div class="fai-mem-chip"><span dir="auto">🔔 ' + esc(w) + '</span><button type="button" style="background:none;border:none;color:#ef4444;cursor:pointer" onclick="FleetAIChat.delMemoryWatcher(' + i + ')">×</button></div>'; }).join('')
+        : '<div style="font-size:10px;color:var(--fai-muted);margin-top:2px">Ex: dites au chat « قولي غير كي يدخل كاميو للبارك »</div>') +
+      '<div style="margin-top:7px;font-weight:800;font-size:10.5px;color:var(--fai-ai-tag)">💡 Préférences &amp; Faits (' + facts.length + ')</div>' +
+      (facts.length
+        ? facts.map(function (f, i) { return '<div class="fai-mem-chip"><span dir="auto">• ' + esc(f) + '</span><button type="button" style="background:none;border:none;color:#ef4444;cursor:pointer" onclick="FleetAIChat.delMemoryFact(' + i + ')">×</button></div>'; }).join('')
+        : '<div style="font-size:10px;color:var(--fai-muted);margin-top:2px">Aucune préférence enregistrée.</div>') +
+    '</div>';
+  }
+
+  function renderProposalCard(a, msgIdx, actIdx) {
+    var c = a.counts || {};
+    var prevRows = Array.isArray(a.previewRows) ? a.previewRows : [];
+    var unmRows = Array.isArray(a.unmatchedRows) ? a.unmatchedRows : [];
+    var tblHtml = prevRows.length
+      ? '<div class="fai-tbl-w" style="max-height:155px;overflow-y:auto"><table class="fai-tbl"><thead><tr><th>Camion</th><th>Champ</th><th>Avant</th><th>Après</th></tr></thead><tbody>' +
+        prevRows.slice(0, 15).map(function (r) {
+          return '<tr><td><b>' + esc(r.truck) + '</b></td><td>' + esc(r.field) + '</td><td style="color:var(--fai-muted)">' + esc(r.before) + '</td><td style="color:#10b981;font-weight:700">' + esc(r.after) + '</td></tr>';
+        }).join('') +
+        (a.totalPreviewCount > 15 ? '<tr><td colspan="4" style="text-align:center;color:var(--fai-muted)">… +' + (a.totalPreviewCount - 15) + ' autre(s) ligne(s)</td></tr>' : '') +
+        '</tbody></table></div>'
+      : '';
+    var unmHtml = unmRows.length
+      ? '<div class="fai-prop-unmatched"><b>🔴 ' + (a.totalUnmatchedCount || unmRows.length) + ' ligne(s) non trouvée(s) (ignorées, aucun faux camion créé) :</b>' +
+        unmRows.slice(0, 8).map(function (u) { return '<div>• Ligne ' + (u.rowNum || '?') + ' : <b>' + esc(u.ref) + '</b></div>'; }).join('') +
+        (a.totalUnmatchedCount > 8 ? '<div>… +' + (a.totalUnmatchedCount - 8) + ' autre(s)</div>' : '') + '</div>'
+      : '';
+
+    var footHtml = '';
+    if (a.undone) {
+      footHtml = '<div style="color:#f59e0b;font-weight:800">↩️ Annulé — état précédent restauré avec succès.</div>';
+    } else if (a.applied) {
+      footHtml = '<div class="fai-prop-btns">' +
+        '<span style="color:#10b981;font-weight:800">✅ Appliqué (' + (a.appliedCount || 1) + ') · 💾 Safety backup (30j)</span>' +
+        (a.backupId ? '<button type="button" class="fai-act-chip" style="border-color:#f59e0b;color:#f59e0b" onclick="FleetAIChat.undoProposal(' + msgIdx + ',' + actIdx + ')">↩️ Annuler (1-Clic Undo)</button>' : '') +
+      '</div>';
+    } else {
+      footHtml = '<div class="fai-prop-btns">' +
+        '<button type="button" class="fai-act-chip ok" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;padding:6px 12px" onclick="FleetAIChat.execProposal(' + msgIdx + ',' + actIdx + ')"' + (a.busy ? ' disabled' : '') + '>' +
+          (a.busy ? '<i class="fa-solid fa-circle-notch fa-spin"></i> Application…' : ('✅ Confirmer et Appliquer' + (a.requiresSuperuser ? ' (🔐 Superuser)' : ''))) +
+        '</button>' +
+        '<span style="font-size:9.5px;color:var(--fai-muted)">💾 Safety backup auto 30j avant écriture</span>' +
+      '</div>';
+    }
+
+    return '<div class="fai-prop-card">' +
+      '<div style="font-weight:900;font-size:12px;color:var(--fai-h)">⚡ ' + esc(a.title || 'Prévisualisation Modification') + '</div>' +
+      '<div class="fai-prop-stats">' +
+        '<span class="fai-prop-stat" style="color:#10b981">✅ ' + (c.matched || 0) + ' camion(s)</span>' +
+        (c.updates ? '<span class="fai-prop-stat" style="color:#38bdf8">✏️ ' + c.updates + ' MAJ</span>' : '') +
+        (c.creates ? '<span class="fai-prop-stat" style="color:#a855f7">➕ ' + c.creates + ' créat.</span>' : '') +
+        (c.unmatched ? '<span class="fai-prop-stat" style="color:#ef4444">🔴 ' + c.unmatched + ' non trouvé(s)</span>' : '') +
+      '</div>' +
+      tblHtml + unmHtml + footHtml +
+    '</div>';
+  }
+
   function renderAll() {
     ensureDom();
     applyThemeAttrs();
@@ -762,6 +958,8 @@
           '<div id="faiStatusTxt" style="font-size:10px;color:var(--fai-head-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + statusTxt + '</div></div>' +
         '</div>' +
         '<div style="display:flex;gap:4px">' +
+          '<button class="fai-hbtn" style="background:linear-gradient(135deg,#059669,#0284c7);border-color:rgba(255,255,255,.35)" title="Mode Vocal Live (Parler en Darija / Choix de voix)" onclick="if(window.FleetVoiceOrb)FleetVoiceOrb.open()"><i class="fa-solid fa-headset"></i></button>' +
+          '<button class="fai-hbtn' + (S.memoryOpen ? ' on' : '') + '" title="Mémoire personnelle (retenue même en nouveau chat)" onclick="FleetAIChat.toggleMemory()"><i class="fa-solid fa-brain"></i></button>' +
           '<button class="fai-hbtn' + (S.quotaOpen ? ' on' : '') + '" title="Quotas &amp; Limites API" onclick="FleetAIChat.toggleQuota()"><i class="fa-solid fa-gauge-high"></i></button>' +
           '<button class="fai-hbtn' + (S.themeMenuOpen ? ' on' : '') + '" title="Changer le thème du chat" onclick="FleetAIChat.toggleThemeMenu()"><i class="fa-solid fa-palette"></i></button>' +
           '<button class="fai-hbtn" title="Clés API (Paramètres)" onclick="FleetAIChat.openSettings()"><i class="fa-solid fa-key"></i></button>' +
@@ -774,9 +972,10 @@
       '<div id="faiQuotaMount">' + (S.quotaOpen ? renderQuotaPopover(pool) : '') + '</div>' +
       (S.themeMenuOpen ? renderThemePopover() : '') +
       (S.historyOpen ? renderHistoryPopover() : '') +
+      (S.memoryOpen ? renderMemoryPopover() : '') +
       '<div class="fai-subbar">' +
         '<button type="button" class="fai-pbtn' + (S.historyOpen ? ' on' : '') + '" onclick="FleetAIChat.toggleHistory()" title="Historique complet &amp; gestion des discussions">🕘</button>' +
-        '<select onchange="FleetAIChat.switchSession(this.value)" style="flex:1;min-width:0;padding:4px 7px;border-radius:7px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:10.5px;outline:none">' +
+        '<select class="fai-sub-sel" onchange="FleetAIChat.switchSession(this.value)">' +
           S.sessions.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sess.id ? ' selected' : '') + '>💬 ' + esc(s.title) + '</option>'; }).join('') +
         '</select>' +
         '<button type="button" class="fai-pbtn" onclick="FleetAIChat.newSession()" title="Nouveau chat">+</button>' +
@@ -784,7 +983,7 @@
         '<button type="button" class="fai-pbtn" style="color:#ef4444" onclick="FleetAIChat.deleteSession(\'' + esc(sess.id) + '\')" title="Supprimer cette discussion">🗑️</button>' +
         '<button type="button" class="fai-pbtn' + (S.replySound ? ' on' : '') + '" onclick="FleetAIChat.toggleReplySound()" title="Son de notification quand l\'IA répond">' + (S.replySound ? '🔔' : '🔕') + '</button>' +
         '<button type="button" class="fai-pbtn' + (S.favsOpen ? ' on' : '') + '" onclick="FleetAIChat.toggleFavs()" title="Prompts favoris épinglés">⭐' + S.favs.length + '</button>' +
-        '<select onchange="FleetAIChat.setLanguage(this.value)" title="Langue des réponses" style="padding:3px 4px;border-radius:7px;border:1px solid var(--fai-brd2);background:var(--fai-inp-bg);color:var(--fai-txt);font-size:10px;outline:none">' +
+        '<select class="fai-sub-lang" onchange="FleetAIChat.setLanguage(this.value)" title="Langue des réponses">' +
           LANGS.map(function (l) { return '<option value="' + l.id + '"' + (S.language === l.id ? ' selected' : '') + '>' + l.label + '</option>'; }).join('') +
         '</select>' +
       '</div>' +
@@ -818,14 +1017,18 @@
           var cmdBtns = (m.uiCommands || []).filter(function (c) { return !c.expired; }).map(function (c, ci) {
             return '<button type="button" class="fai-act-chip ok" onclick="FleetAIChat.replayCmd(' + idx + ',' + ci + ')">' + esc(c.label || 'Carte') + '</button>';
           }).join('');
+          var propCardsHtml = (m.actions || []).map(function (a, ai) {
+            return (a && a.type === 'ai_proposal') ? renderProposalCard(a, idx, ai) : '';
+          }).join('');
           var actBtns = (m.actions || []).map(function (a, ai) {
+            if (!a || a.type === 'ai_proposal') return '';
             var cls = (a.type === 'declare_vidange' || a.type === 'log_refuel' || a.type === 'download_pdf') ? 'fai-act-chip ok' : 'fai-act-chip';
             return '<button type="button" class="' + cls + '" onclick="FleetAIChat.runAction(' + idx + ',' + ai + ')">' + esc(a.label) + '</button>';
           }).join('');
-          var rowHtml = (cmdBtns || actBtns) ? '<div class="fai-act-row">' + cmdBtns + actBtns + '</div>' : '';
+          var rowHtml = propCardsHtml + ((cmdBtns || actBtns) ? '<div class="fai-act-row">' + cmdBtns + actBtns + '</div>' : '');
           var isLast = idx === sess.messages.length - 1;
           var followHtml = (isLast && m.role === 'model' && m.followUps && m.followUps.length)
-            ? '<div class="fai-follow-row">' + m.followUps.map(function (f, fi) { return '<button type="button" class="fai-fchip" onclick="FleetAIChat.runFollowUp(' + idx + ',' + fi + ')">' + esc(f.lbl) + '</button>'; }).join('') + '</div>' : '';
+            ? '<div class="fai-follow-row">' + m.followUps.map(function (f, fi) { return '<button type="button" class="fai-fchip" dir="auto" onclick="FleetAIChat.runFollowUp(' + idx + ',' + fi + ')">' + esc(f.lbl) + '</button>'; }).join('') + '</div>' : '';
 
           var genImgsHtml = (m.images || []).map(function (im) {
             var fullSrc = baseUrl() + esc(im.imageUrl || im.downloadUrl);
@@ -848,22 +1051,22 @@
 
           if (m.role === 'user') {
             var isFav = S.favs.some(function (f) { return f.q === m.text; });
-            return '<div class="fai-msg user' + rtlCls + '"' + dirAttr + '>' + quoteHtml + imgHtml + attChipsHtml + '<span>' + esc(m.text) + '</span>' +
-              '<span class="fai-u-tools">' +
-                '<button type="button" class="fai-u-star" style="margin:0" title="Modifier et relancer" onclick="FleetAIChat.editMsg(' + idx + ')">✏️</button>' +
-                '<button type="button" class="fai-u-star" style="margin:0" title="Répondre à ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')">↩</button>' +
-                '<button type="button" class="fai-u-star" style="margin:0" title="' + (isFav ? 'Déjà dans vos favoris' : 'Épingler dans les favoris') + '" onclick="FleetAIChat.pinMsg(' + idx + ')">' + (isFav ? '★' : '☆') + '</button>' +
-                '<button type="button" class="fai-u-star" style="margin:0" title="Supprimer ce message" onclick="FleetAIChat.deleteMsg(' + idx + ')">×</button>' +
-              '</span></div>';
+            return '<div class="fai-msg user' + rtlCls + '"' + dirAttr + '>' + quoteHtml + imgHtml + attChipsHtml + '<div dir="auto">' + esc(m.text) + '</div>' +
+              '<div class="fai-u-bar">' +
+                '<button type="button" class="fai-u-star" title="Modifier et relancer" onclick="FleetAIChat.editMsg(' + idx + ')">✏️</button>' +
+                '<button type="button" class="fai-u-star" title="Répondre à ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')">↩</button>' +
+                '<button type="button" class="fai-u-star" title="' + (isFav ? 'Déjà dans vos favoris' : 'Épingler dans les favoris') + '" onclick="FleetAIChat.pinMsg(' + idx + ')">' + (isFav ? '★' : '☆') + '</button>' +
+                '<button type="button" class="fai-u-star" title="Supprimer ce message" onclick="FleetAIChat.deleteMsg(' + idx + ')">×</button>' +
+              '</div></div>';
           }
 
           var hasTable = !!extractMarkdownTable(m.text);
-          var aiTagHtml = '<div class="fai-ai-tag"><span>🤖 Douroub AI' + (m.isWelcome ? ' · Bienvenue' : '') + '</span>' +
-            (m.ts ? '<span style="font-weight:600;opacity:.72">' + esc(formatRelTime(m.ts)) + '</span>' : '') + '</div>';
+          var aiTagHtml = '<div class="fai-ai-tag"><span>🤖 Douroub AI' + (m.isWelcome ? ' · Beta' : '') + '</span>' +
+            (m.ts ? '<span style="font-weight:600;opacity:.75;white-space:nowrap">' + esc(formatRelTime(m.ts)) + '</span>' : '') + '</div>';
           var toolsBar = '<div class="fai-mtools">' +
-            (m.tier === 'basic' ? '<span style="color:#f59e0b;font-weight:800">⚠️ Modèle basique</span>' : (m.modelUsed ? '<span style="color:#10b981;font-weight:700">🧠 Smart</span>' : '')) +
-            (m.latencyMs ? '<span>⚡ ' + (m.latencyMs / 1000).toFixed(1) + 's</span>' : '') +
-            (m.keyLabel ? '<span>🔑 ' + esc(m.keyLabel) + '</span>' : '') +
+            (m.tier === 'basic' ? '<span class="fai-meta-pill" style="color:#f59e0b">⚠️ Basique</span>' : (m.modelUsed ? '<span class="fai-meta-pill" style="color:#10b981">🧠 Smart</span>' : '')) +
+            (m.latencyMs ? '<span class="fai-meta-pill">⚡ ' + (m.latencyMs / 1000).toFixed(1) + 's</span>' : '') +
+            (m.keyLabel ? '<span class="fai-meta-pill">🔑 ' + esc(m.keyLabel) + '</span>' : '') +
             '<button type="button" class="fai-mtbtn" title="Répondre / Suivi ciblé sur ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')"><i class="fa-solid fa-reply"></i> Répondre</button>' +
             (isLast && idx > 0 && !m.isWelcome ? '<button type="button" class="fai-mtbtn" title="Régénérer la réponse" onclick="FleetAIChat.regenerateLast()"><i class="fa-solid fa-arrows-rotate"></i></button>' : '') +
             (hasTable ? '<button type="button" class="fai-mtbtn" title="Exporter le tableau en Excel (.xlsx)" onclick="FleetAIChat.exportTableExcel(' + idx + ')"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel</button>' : '') +
@@ -886,10 +1089,11 @@
           '<button type="button" onclick="FleetAIChat.removeFile(' + fi + ')" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:0">✕</button></span>';
       }).join('') + '</div>' : '') +
       '<div class="fai-prompts">' +
-        QUICK_PROMPTS.map(function (qp, i) { return '<button type="button" class="fai-qchip" onclick="FleetAIChat.sendQuick(' + i + ')">' + qp.ic + ' ' + esc(qp.lbl) + '</button>'; }).join('') +
+        ((S.language === 'ar' || (S.language === 'auto' && S.memory.preferredLang === 'ar')) ? QUICK_PROMPTS_AR : QUICK_PROMPTS).map(function (qp, i) { return '<button type="button" class="fai-qchip" dir="auto" onclick="FleetAIChat.sendQuick(' + i + ')">' + qp.ic + ' ' + esc(qp.lbl) + '</button>'; }).join('') +
       '</div>' +
       '<div class="fai-foot">' +
-        '<button type="button" class="fai-icon-btn" title="Joindre ou déposer fichiers (Image, PDF, Excel, Word, CSV…)" onclick="document.getElementById(\'faiImgInput\').click()"><i class="fa-solid fa-paperclip"></i></button>' +
+        '<button type="button" class="fai-icon-btn" title="Joindre fichiers (Excel, ZIP, CSV, PDF, Image, Word… max 15)" onclick="document.getElementById(\'faiImgInput\').click()"><i class="fa-solid fa-paperclip"></i></button>' +
+        '<button type="button" class="fai-icon-btn" title="Importer un dossier entier de fichiers Excel/CSV" onclick="document.getElementById(\'faiFolderInput\').click()"><i class="fa-solid fa-folder-open"></i></button>' +
         '<button type="button" id="faiMicBtn" class="fai-icon-btn" style="' + (S.listening ? 'background:#ef4444;color:#fff;border-color:#ef4444' : '') + '" title="Parler à l\'IA (auto-envoi &amp; réponse vocale)" onclick="FleetAIChat.toggleVoice()"><i class="fa-solid fa-microphone"></i></button>' +
         '<input id="faiInput" type="text" dir="' + (S.language === 'ar' ? 'rtl' : 'auto') + '" class="' + (S.language === 'ar' ? 'rtl' : '') + '" placeholder="' + (S.language === 'ar' ? 'اسأل أي شيء، أرفق ملف أو صورة، @شاحنة أو /image…' : 'Demandez tout, déposez fichier/image, @camion ou /image…') + '" oninput="FleetAIChat.onInput(this.value)" onkeydown="if(event.key===\'Enter\')FleetAIChat.send()">' +
         '<button type="button" class="fai-icon-btn fai-send" onclick="FleetAIChat.send()"' + (S.loading ? ' disabled' : '') + '><i class="fa-solid fa-paper-plane"></i></button>' +
@@ -902,19 +1106,97 @@
     else if (nextInp && savedFocus) nextInp.focus();
   }
 
-  function addFiles(fileList) {
-    var arr = Array.prototype.slice.call(fileList || []).slice(0, 4 - S.pendingFiles.length);
-    if (!arr.length) { toast('Maximum 4 fichiers par message.', 'warning'); return; }
+  function addFiles(fileList, isFolder) {
+    var allArr = Array.prototype.slice.call(fileList || []);
+    if (isFolder) {
+      allArr = allArr.filter(function (f) { return /\.(xlsx|xls|csv|tsv|zip|pdf|docx|txt|json|png|jpe?g|webp)$/i.test(f.name || ''); });
+      if (!allArr.length) { toast('Aucun fichier Excel/CSV/PDF/Image trouvé dans ce dossier.', 'warning'); return; }
+    }
+    var arr = allArr.slice(0, 15 - S.pendingFiles.length);
+    if (!arr.length) { toast('Maximum 15 fichiers par envoi (ou compressez en .zip).', 'warning'); return; }
+    var curBytes = S.pendingFiles.reduce(function (s, p) { return s + (p.sizeBytes || 0); }, 0);
     arr.forEach(function (f) {
-      if (f.size > 15 * 1024 * 1024) { toast('Fichier trop lourd (> 15 Mo) : ' + f.name, 'warning'); return; }
+      if (f.size > 10 * 1024 * 1024 || curBytes + f.size > 10 * 1024 * 1024) {
+        toast('Limite totale 10 Mo dépassée pour : ' + f.name, 'warning');
+        return;
+      }
+      curBytes += f.size;
       var rd = new FileReader();
       rd.onload = function () {
         var isImg = (f.type || '').indexOf('image/') === 0 || /\.(png|jpe?g|webp|gif)$/i.test(f.name);
-        S.pendingFiles.push({ name: f.name, mimeType: f.type || 'application/octet-stream', dataBase64: rd.result, isImage: isImg, previewUrl: isImg ? rd.result : '' });
+        S.pendingFiles.push({
+          name: (isFolder && f.webkitRelativePath) ? f.webkitRelativePath : f.name,
+          mimeType: f.type || 'application/octet-stream',
+          dataBase64: rd.result,
+          isImage: isImg,
+          previewUrl: isImg ? rd.result : '',
+          sizeBytes: f.size || 0
+        });
         renderAll();
       };
       rd.readAsDataURL(f);
     });
+  }
+
+  async function execProposal(msgIdx, actIdx) {
+    var msg = currentSession().messages[msgIdx];
+    var act = msg && msg.actions && msg.actions[actIdx];
+    if (!act || !act.proposalId || act.applied || act.busy) return;
+    if (act.requiresSuperuser && !sessionStorage.getItem('fleetSuperuserToken')) {
+      toast('🔐 Validation Superuser requise pour une modification en masse : déverrouillez Paramètres (OTP Email) puis recliquez Confirmer.', 'warning');
+      openAppTab('settings');
+      return;
+    }
+    act.busy = true;
+    renderAll();
+    try {
+      var headers = { 'Content-Type': 'application/json', 'x-access-code': accessCode() };
+      var su = sessionStorage.getItem('fleetSuperuserToken') || '';
+      if (su) headers['x-superuser-token'] = su;
+      var r = await fetch(baseUrl() + '/api/ai/actions/execute/' + encodeURIComponent(act.proposalId), { method: 'POST', headers: headers });
+      var j = await r.json().catch(function () { return {}; });
+      if (r.status === 403 && j.code === 'SUPERUSER_REQUIRED') {
+        act.busy = false; renderAll();
+        toast('🔐 Code Superuser requis dans Paramètres pour valider cette mise à jour en masse.', 'warning');
+        openAppTab('settings');
+        return;
+      }
+      if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      act.busy = false;
+      act.applied = true;
+      act.appliedCount = j.appliedCount || 1;
+      act.backupId = j.backupId || '';
+      saveSessions();
+      renderAll();
+      toast('✅ ' + (j.appliedCount || 1) + ' modification(s) appliquée(s) · Safety backup 30j créé !', 'success');
+      if (window.VidangeCenter && VidangeCenter.syncAll) VidangeCenter.syncAll();
+      if (window.MaintenanceHub && MaintenanceHub.refresh) MaintenanceHub.refresh();
+    } catch (e) {
+      act.busy = false;
+      renderAll();
+      toast('❌ ' + e.message, 'error');
+    }
+  }
+
+  async function undoProposal(msgIdx, actIdx) {
+    var msg = currentSession().messages[msgIdx];
+    var act = msg && msg.actions && msg.actions[actIdx];
+    if (!act || !act.backupId || act.undone) return;
+    if (!window.confirm('Annuler cette modification et restaurer le Safety backup before change ?')) return;
+    try {
+      var headers = { 'Content-Type': 'application/json', 'x-access-code': accessCode() };
+      var su = sessionStorage.getItem('fleetSuperuserToken') || '';
+      if (su) headers['x-superuser-token'] = su;
+      var r = await fetch(baseUrl() + '/api/ai/actions/undo/' + encodeURIComponent(act.backupId), { method: 'POST', headers: headers });
+      var j = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      act.undone = true;
+      saveSessions();
+      renderAll();
+      toast('↩️ Rollback réussi (' + (j.restoredCount || 0) + ' restauré(s), ' + (j.deletedCreatedCount || 0) + ' création(s) annulée(s)) !', 'success');
+    } catch (e) {
+      toast('❌ ' + e.message, 'error');
+    }
   }
 
   async function refreshStatus() {
@@ -950,6 +1232,8 @@
     S.themeMenuOpen = false;
     S.quotaOpen = false;
     S.historyOpen = false;
+    S.memoryOpen = false;
+    if (txt) rememberTopicFromMessage(txt);
 
     var sess = currentSession();
     if (S.editingMsgIdx !== null && S.editingMsgIdx >= 0 && S.editingMsgIdx < sess.messages.length) {
@@ -996,6 +1280,7 @@
         body: JSON.stringify({
           message: txt, history: hist, persona: S.persona,
           language: S.language, replyTo: rep,
+          userMemory: buildUserMemoryPayload(),
           attachments: files.map(function (f) { return { name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64 }; }),
           context: {
             activeTab: activeTabEl ? activeTabEl.id : 'dashboard',
@@ -1011,6 +1296,7 @@
       if (j.tier) S.status.activeTier = j.tier;
       S.status.quotaDegraded = !!j.quotaDegraded;
       S.status.tierReason = j.tierReason || '';
+      if (j.memoryUpdates && j.memoryUpdates.length) applyMemoryUpdates(j.memoryUpdates);
       replyMsg = {
         role: 'model', text: j.reply || 'Tâches exécutées.',
         downloads: j.downloads || [], images: j.images || [], actions: j.actions || [],
@@ -1243,14 +1529,28 @@
   function toggleFabHidden() { S.fabHidden = !S.fabHidden; localStorage.setItem(HIDDEN_KEY, S.fabHidden ? '1' : '0'); renderAll(); }
 
   window.FleetAIChat = {
-    toggle: toggle, close: function () { S.open = false; S.themeMenuOpen = false; S.quotaOpen = false; S.historyOpen = false; renderAll(); },
+    toggle: toggle, close: function () { S.open = false; S.themeMenuOpen = false; S.quotaOpen = false; S.historyOpen = false; S.memoryOpen = false; renderAll(); },
     openFromHeader: openFromHeader, openFromToast: openFromToast, dismissReplyToast: dismissReplyToast,
     hideBottomWidget: hideBottomWidget, toggleFabHidden: toggleFabHidden,
     toggleWide: function () { S.wide = !S.wide; renderAll(); },
-    toggleThemeMenu: function () { S.themeMenuOpen = !S.themeMenuOpen; if (S.themeMenuOpen) { S.quotaOpen = false; S.historyOpen = false; } renderAll(); },
+    toggleThemeMenu: function () { S.themeMenuOpen = !S.themeMenuOpen; if (S.themeMenuOpen) { S.quotaOpen = false; S.historyOpen = false; S.memoryOpen = false; } renderAll(); },
     setTheme: function (th) { S.theme = th || 'auto'; localStorage.setItem(THEME_KEY, S.theme); S.themeMenuOpen = false; renderAll(); toast('🎨 Thème AI : ' + th, 'info'); },
-    toggleQuota: function () { S.quotaOpen = !S.quotaOpen; if (S.quotaOpen) { S.themeMenuOpen = false; S.historyOpen = false; refreshStatus(); } renderAll(); },
-    toggleHistory: function () { S.historyOpen = !S.historyOpen; if (S.historyOpen) { S.themeMenuOpen = false; S.quotaOpen = false; } renderAll(); if (S.historyOpen) setTimeout(function () { var h = $('faiHistSearch'); if (h) h.focus(); }, 40); },
+    toggleQuota: function () { S.quotaOpen = !S.quotaOpen; if (S.quotaOpen) { S.themeMenuOpen = false; S.historyOpen = false; S.memoryOpen = false; refreshStatus(); } renderAll(); },
+    toggleHistory: function () { S.historyOpen = !S.historyOpen; if (S.historyOpen) { S.themeMenuOpen = false; S.quotaOpen = false; S.memoryOpen = false; } renderAll(); if (S.historyOpen) setTimeout(function () { var h = $('faiHistSearch'); if (h) h.focus(); }, 40); },
+    toggleMemory: function () { S.memoryOpen = !S.memoryOpen; if (S.memoryOpen) { S.themeMenuOpen = false; S.quotaOpen = false; S.historyOpen = false; } renderAll(); },
+    addMemoryFact: function () {
+      var v = window.prompt('Préférence ou règle à retenir dans tous vos chats (ex: « Je gère les camions de Biskra » ou « Préviens-moi quand un camion entre au parc ») :');
+      if (!v || !v.trim()) return;
+      var isW = /préviens|notifi|alerte|قولي|خبرني|علمني|warn|notify/i.test(v);
+      applyMemoryUpdates([{ type: isW ? 'watcher' : 'fact', text: v.trim() }]);
+      renderAll();
+    },
+    delMemoryFact: function (i) { S.memory.facts.splice(i, 1); saveMemory(); renderAll(); },
+    delMemoryWatcher: function (i) { S.memory.watchers.splice(i, 1); saveMemory(); renderAll(); },
+    clearMemory: function () {
+      if (!window.confirm('Effacer toute votre mémoire personnelle IA sur ce navigateur ?')) return;
+      S.memory = { preferredLang: '', facts: [], watchers: [], recentTopics: [] }; saveMemory(); renderAll(); toast('🧹 Mémoire IA effacée.', 'info');
+    },
     setHistorySearch: function (q) { S.historySearch = String(q || ''); var list = $('faiHistList'); if (list) list.innerHTML = renderHistoryListHtml(); },
     toggleReplySound: function () { S.replySound = !S.replySound; localStorage.setItem(SOUND_KEY, S.replySound ? '1' : '0'); renderAll(); if (S.replySound) playReplySound(); toast(S.replySound ? '🔔 Son de réponse activé' : '🔕 Son de réponse désactivé', 'info'); },
     cancelSend: function () { if (S._abortCtrl) { try { S._abortCtrl.abort(); } catch (_) {} S._abortCtrl = null; } if (S._elapsedTimer) { clearInterval(S._elapsedTimer); S._elapsedTimer = null; } S.loading = false; renderAll(); },
@@ -1351,16 +1651,43 @@
     shareWhatsApp: shareWhatsApp,
     dismissPulse: function () { pulseDismissed = true; if ($('faiPulse')) $('faiPulse').style.display = 'none'; },
     openPulseAudit: function () { pulseDismissed = true; S.open = true; renderAll(); send('Fais un audit urgent de tous les camions en retard de vidange, en carburant critique ou hors-GPS, et génère un Excel prioritaire.'); },
-    send: send, sendQuick: function (i) { if (QUICK_PROMPTS[i]) send(QUICK_PROMPTS[i].q); },
-    runAction: runAction, replayCmd: function (mi, ci) { var m = currentSession().messages[mi]; if (m && m.uiCommands && m.uiCommands[ci]) executeUiCommand(m.uiCommands[ci]); },
+    send: send, sendQuick: function (i) {
+      var list = (S.language === 'ar' || (S.language === 'auto' && S.memory.preferredLang === 'ar')) ? QUICK_PROMPTS_AR : QUICK_PROMPTS;
+      if (list[i]) send(list[i].q);
+    },
+    runAction: runAction, execProposal: execProposal, undoProposal: undoProposal,
+    replayCmd: function (mi, ci) { var m = currentSession().messages[mi]; if (m && m.uiCommands && m.uiCommands[ci]) executeUiCommand(m.uiCommands[ci]); },
     toggleVoice: toggleVoice,
+    appendVoiceExchange: function (userText, j) {
+      var sess = currentSession();
+      if (userText) {
+        rememberTopicFromMessage(userText);
+        if (!sess.messages.some(function (m) { return m.role === 'user'; })) sess.title = userText.slice(0, 30) + (userText.length > 30 ? '…' : '');
+        sess.messages.push({ role: 'user', text: '🎙️ ' + userText, ts: Date.now() });
+      }
+      if (j && j.memoryUpdates && j.memoryUpdates.length) applyMemoryUpdates(j.memoryUpdates);
+      var replyMsg = {
+        role: 'model', text: (j && j.reply) || 'OK',
+        downloads: (j && j.downloads) || [], images: (j && j.images) || [], actions: (j && j.actions) || [],
+        uiCommands: (j && j.uiCommands) || [], steps: (j && j.steps) || [], followUps: (j && j.followUps) || [],
+        keyLabel: (j && j.keyLabel) || '', modelUsed: (j && j.model) || '', tier: (j && j.tier) || 'smart',
+        latencyMs: (j && j.latencyMs) || 0, ts: Date.now()
+      };
+      sess.messages.push(replyMsg);
+      sess.updatedAt = Date.now();
+      saveSessions();
+      if (S.open) renderAll();
+      if (S.autoExec && replyMsg.uiCommands.length) {
+        replyMsg.uiCommands.forEach(function (cmd) { if (cmd && cmd.autoRun) executeUiCommand(cmd); });
+      }
+    },
     openWithPrompt: function (prompt) { S.open = true; clearUnread(); if ($('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); refreshStatus(); if (prompt) send(prompt); },
     openSettings: function () { S.open = false; S.quotaOpen = false; S.historyOpen = false; renderAll(); openAppTab('settings'); },
     refreshStatus: refreshStatus
   };
 
   function init() {
-    loadFavs(); loadSessions(); ensureDom(); renderAll(); refreshStatus();
+    loadFavs(); loadMemory(); loadSessions(); ensureDom(); renderAll(); refreshStatus();
     setTimeout(fetchPulse, 5000);
     setInterval(fetchPulse, 90000);
     document.addEventListener('visibilitychange', function () {

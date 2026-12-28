@@ -3713,6 +3713,18 @@ const superuserAuth = require('./superuser-auth').create({
 superuserAuth.registerRoutes(app, checkAccess);
 emailAlerts.registerRoutes(app, checkAccess, superuserAuth.requireSuperuser);
 
+// --- 30-DAY SAFETY BACKUPS & SETTINGS-ONLY AUDIT SYSTEM — see audit-safety.js ---
+const auditSafety = require('./audit-safety').createAuditSafety({
+  modelsMap: {
+    Truck, Maintenance, VehicleReference, Driver, Trailer, Refuel, Settings, RepairOrder,
+    MaintenanceArticle, FleetAssignmentHistory, TransportReportEntry, ZoneEvent
+  },
+  reloadSettingsInMemory: loadSettings,
+  emailAlerts
+});
+auditSafety.registerRoutes(app, checkAccess, superuserAuth.requireSuperuser);
+app.use(auditSafety.auditMutationMiddleware);
+
 // Live trucks helper shared by Vidange Deep Scan & Gemini AI Chatbot
 async function getLiveTrucksSnapshot() {
   if (typeof lastValidTrucksData !== 'undefined' && lastValidTrucksData) {
@@ -3751,7 +3763,8 @@ require('./vidange-smart-routes').registerRoutes(app, {
 
 // --- GEMINI AI FLEET CHATBOT + ON-DEMAND EXCEL — see ai-chatbot-routes.js ---
 require('./ai-chatbot-routes').registerRoutes(app, {
-  checkAccess, Truck, Refuel, Maintenance, ZoneEvent, SpeedViolation, Driver, Trailer,
+  checkAccess, requireSuperuser: superuserAuth.requireSuperuser, auditSafety,
+  Truck, Refuel, Maintenance, ZoneEvent, SpeedViolation, Driver, Trailer,
   RepairOrder, VehicleReference, TransportReportEntry, emailAlerts,
   getSettings: () => SYSTEM_SETTINGS,
   getTruckConfig, calculateVidangeStatus, resolveLocationName, calculateDistance,
