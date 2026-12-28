@@ -61,7 +61,7 @@
           '<button type="button" onclick="MobileNavUI.closeMore()" style="border:none;background:rgba(15,23,42,.08);width:32px;height:32px;border-radius:10px;font-weight:900;cursor:pointer">✕</button>' +
         '</div>' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">' +
-          '<button type="button" onclick="MobileNavUI.openVoice()" style="padding:11px;border-radius:12px;border:none;background:linear-gradient(135deg,#059669,#0284c7);color:#fff;font-weight:900;font-size:12.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px"><i class="fa-solid fa-headset"></i> Vocal Live (Darija)</button>' +
+          '<button type="button" onclick="MobileNavUI.openAi()" style="padding:11px;border-radius:12px;border:none;background:linear-gradient(135deg,#4f46e5,#0284c7);color:#fff;font-weight:900;font-size:12.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px"><i class="fa-solid fa-wand-magic-sparkles"></i> Chat Douroub AI</button>' +
           '<button type="button" onclick="MobileNavUI.openHazard()" style="padding:11px;border-radius:12px;border:none;background:linear-gradient(135deg,#d97706,#ea580c);color:#fff;font-weight:900;font-size:12.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px"><i class="fa-solid fa-triangle-exclamation"></i> Route Coupée</button>' +
         '</div>' +
         pwaBanner +
@@ -82,7 +82,7 @@
         '<button type="button" class="mbn-btn active" data-mbn="dashboard" onclick="MobileNavUI.go(\'dashboard\')"><i class="fa-solid fa-truck"></i><span>Flotte</span></button>' +
         '<button type="button" class="mbn-btn" data-mbn="byWilaya" onclick="MobileNavUI.go(\'byWilaya\')"><i class="fa-solid fa-map-location-dot"></i><span>Carte</span></button>' +
         '<button type="button" class="mbn-btn" onclick="MobileNavUI.openAi()"><span class="mbn-ai-pill"><i class="fa-solid fa-wand-magic-sparkles"></i></span><span style="color:#4f46e5">Douroub AI</span></button>' +
-        '<button type="button" class="mbn-btn" onclick="MobileNavUI.openVoice()"><i class="fa-solid fa-headset" style="color:#059669"></i><span>Vocal Live</span></button>' +
+        '<button type="button" class="mbn-btn" data-mbn="vidangePageSection" onclick="MobileNavUI.go(\'vidangePageSection\')"><i class="fa-solid fa-oil-can" style="color:#dc2626"></i><span>Vidange</span></button>' +
         '<button type="button" class="mbn-btn" onclick="MobileNavUI.openMore()"><i class="fa-solid fa-bars"></i><span>Menu</span></button>';
       document.body.appendChild(nav);
     }
@@ -99,8 +99,7 @@
     openMore: openMore,
     closeMore: closeMore,
     openAi: function () { closeMore(); if (window.FleetAIChat && FleetAIChat.openFromHeader) FleetAIChat.openFromHeader(); },
-    openVoice: function () { closeMore(); if (window.FleetVoiceOrb && FleetVoiceOrb.open) FleetVoiceOrb.open(); },
-    openHazard: function () { closeMore(); if (window.FleetVoiceOrb && FleetVoiceOrb.openHazardModal) FleetVoiceOrb.openHazardModal(); },
+    openHazard: function () { closeMore(); if (window.FleetCompanion && FleetCompanion.openHazardModal) FleetCompanion.openHazardModal(); },
     installPwa: async function () {
       if (!deferredInstallPrompt) return;
       deferredInstallPrompt.prompt();

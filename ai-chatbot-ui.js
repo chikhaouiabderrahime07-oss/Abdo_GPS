@@ -99,14 +99,14 @@
     favsOpen: false,
     historyOpen: false,
     memoryOpen: false,
+    chatSearchOpen: false,
+    chatSearchQuery: '',
     historySearch: '',
     memory: { preferredLang: '', facts: [], watchers: [], recentTopics: [] },
     editingMsgIdx: null,
     autoExec: true,
-    voiceReply: false,
     replySound: localStorage.getItem(SOUND_KEY) !== '0',
     unreadCount: 0,
-    listening: false,
     loading: false,
     _elapsedSec: 0,
     _elapsedTimer: null,
@@ -238,15 +238,15 @@
   }
 
   function buildUserMemoryPayload() {
-    var np = (window.FleetVoiceOrb && typeof window.FleetVoiceOrb.getNotifPrefs === 'function')
-      ? window.FleetVoiceOrb.getNotifPrefs() : null;
+    var fc = window.FleetCompanion;
     return {
       userName: (localStorage.getItem('fleetUsername') || '').trim(),
       preferredLang: S.memory.preferredLang || (S.language !== 'auto' ? S.language : ''),
       facts: (S.memory.facts || []).slice(0, 15),
       watchers: (S.memory.watchers || []).slice(0, 10),
       recentTopics: (S.memory.recentTopics || []).slice(0, 8),
-      notifPrefs: np
+      notifPrefs: (fc && fc.getNotifPrefs) ? fc.getNotifPrefs() : null,
+      interestProfile: (fc && fc.getInterestProfile) ? fc.getInterestProfile() : null
     };
   }
 
@@ -430,7 +430,6 @@
     }
     if (cmd.type === 'update_notification_prefs' && cmd.payload) {
       var patch = cmd.payload;
-      if (typeof patch.voiceReplyInChat === 'boolean') S.voiceReply = patch.voiceReplyInChat;
       if (typeof patch.replySound === 'boolean') { S.replySound = patch.replySound; localStorage.setItem(SOUND_KEY, S.replySound ? '1' : '0'); }
       if (patch.addWatcher) applyMemoryUpdates([{ type: 'watcher', text: patch.addWatcher }]);
       if (patch.removeWatcher) {
@@ -438,11 +437,11 @@
         S.memory.watchers = (S.memory.watchers || []).filter(function (w) { return String(w).toLowerCase().indexOf(rm) < 0; });
         saveMemory();
       }
-      if (window.FleetVoiceOrb && typeof window.FleetVoiceOrb.applyNotifPrefs === 'function') {
-        window.FleetVoiceOrb.applyNotifPrefs(patch);
+      if (window.FleetCompanion && typeof window.FleetCompanion.applyNotifPrefs === 'function') {
+        window.FleetCompanion.applyNotifPrefs(patch);
       }
       renderAll();
-      toast('🔔 Préférences notifications & voix mises à jour par Douroub AI !', 'success');
+      toast('🔔 Préférences & centres d\'intérêt mis à jour par Douroub AI !', 'success');
       return;
     }
     if (cmd.type === 'open_dynamic_maintenance' && cmd.payload && cmd.payload.componentName) {
@@ -606,7 +605,6 @@
           '<span>AI</span>' +
           '<span id="faiBadgeDot" style="width:7px;height:7px;border-radius:50%;background:#34d399;display:inline-block"></span>' +
         '</button>' +
-        '<button type="button" title="Mode Vocal Live (Darija / Choix de voix)" onclick="if(window.FleetVoiceOrb)FleetVoiceOrb.open()" style="width:26px;height:26px;border-radius:50%;border:none;background:linear-gradient(135deg,#059669,#0284c7);color:#fff;font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center"><i class="fa-solid fa-headset"></i></button>' +
         '<button id="faiHideFabBtn" type="button" title="Masquer en bas (toujours accessible en haut)" onclick="FleetAIChat.hideBottomWidget()"><i class="fa-solid fa-eye-slash"></i></button>';
       document.body.appendChild(pill);
     }
@@ -852,24 +850,91 @@
     '</div>';
   }
 
+  function getAdaptiveQuickPrompts() {
+    var isAr = S.language === 'ar' || (S.language === 'auto' && S.memory.preferredLang === 'ar');
+    var baseList = (isAr ? QUICK_PROMPTS_AR : QUICK_PROMPTS).slice();
+    var fc = window.FleetCompanion;
+    if (!fc || !fc.getInterestProfile) return baseList;
+    var prof = fc.getInterestProfile();
+    var custom = [];
+    var topTrucks = Object.keys(prof.trackedTrucks || {}).sort(function (a, b) { return prof.trackedTrucks[b] - prof.trackedTrucks[a]; });
+    if (topTrucks.length && prof.trackedTrucks[topTrucks[0]] >= 20) {
+      var tk = topTrucks[0].toUpperCase();
+      custom.push({
+        ic: '🎯',
+        lbl: isAr ? ('حالة ' + tk) : ('État ' + tk),
+        q: isAr ? ('اعطيني الحالة الكاملة تاع ' + tk + ' ضك (البلاصة، المازوت، الفيدونج).') : ('Donne-moi le bilan complet en direct de ' + tk + ' (position, GPS, carburant, vidange).')
+      });
+    }
+    var topPlaces = Object.keys(prof.trackedPlaces || {}).sort(function (a, b) { return prof.trackedPlaces[b] - prof.trackedPlaces[a]; });
+    if (topPlaces.length && prof.trackedPlaces[topPlaces[0]] >= 20) {
+      var pl = topPlaces[0].charAt(0).toUpperCase() + topPlaces[0].slice(1);
+      custom.push({
+        ic: '📍',
+        lbl: isAr ? ('شاحنات ' + pl) : ('Camions ' + pl),
+        q: isAr ? ('شكون الشاحنات لي راهم في ولا قرب ' + pl + ' ضك؟') : ('Quels camions sont actuellement à ou près de ' + pl + ' ?')
+      });
+    }
+    return custom.concat(baseList).slice(0, 8);
+  }
+
+  function exportChatTranscript() {
+    var sess = currentSession();
+    var lines = ['# Douroub AI — ' + (sess.title || 'Discussion'), 'Date : ' + new Date().toLocaleString('fr-FR'), ''];
+    (sess.messages || []).forEach(function (m) {
+      if (m.isWelcome) return;
+      lines.push('### ' + (m.role === 'user' ? '👤 Utilisateur' : '🤖 Douroub AI') + (m.ts ? (' (' + formatRelTime(m.ts) + ')') : ''));
+      lines.push(String(m.text || ''));
+      lines.push('');
+    });
+    var blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'Douroub_AI_' + String(sess.title || 'Chat').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) + '.md';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast('💾 Conversation exportée en Markdown !', 'success');
+  }
+
   function renderMemoryPopover() {
     var uname = (localStorage.getItem('fleetUsername') || '').trim() || 'Non défini';
     var facts = S.memory.facts || [];
     var watchers = S.memory.watchers || [];
+    var fc = window.FleetCompanion;
+    var prof = (fc && fc.getInterestProfile) ? fc.getInterestProfile() : { topicScores: {}, mutedTopics: [], trackedTrucks: {} };
+    var prefs = (fc && fc.getNotifPrefs) ? fc.getNotifPrefs() : {};
+    var meta = (fc && fc.TOPIC_META) || {};
+    var topicsHtml = Object.keys(meta).map(function (tk) {
+      var m = meta[tk];
+      var exp = prefs[m.prefKey];
+      var sc = Math.round(prof.topicScores[tk] || 0);
+      var isMuted = exp === false || (prof.mutedTopics || []).indexOf(tk) >= 0;
+      var badge = exp === true ? '<span style="color:#10b981;font-weight:800">ON</span>'
+        : (isMuted ? '<span style="color:#ef4444;font-weight:800">OFF</span>'
+        : ('<span style="color:#38bdf8;font-weight:700">Auto (' + sc + '%)</span>'));
+      return '<button type="button" class="fai-mtbtn" style="justify-content:space-between;padding:4px 7px;width:100%" title="Cliquer pour basculer Auto IA / Toujours ON / Coupé" onclick="FleetAIChat.toggleTopicPref(\'' + tk + '\')">' +
+        '<span>' + esc(m.label) + '</span>' + badge + '</button>';
+    }).join('');
+    var topTrk = Object.keys(prof.trackedTrucks || {}).sort(function (a, b) { return prof.trackedTrucks[b] - prof.trackedTrucks[a]; }).slice(0, 6);
+
     return '<div class="fai-popover">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-weight:800">' +
-        '<span>🧠 Mémoire Personnelle (' + esc(uname) + ')</span>' +
+        '<span>🧠 Mémoire &amp; Intérêts IA (' + esc(uname) + ')</span>' +
         '<div style="display:flex;gap:4px">' +
-          '<button type="button" class="fai-mtbtn" onclick="FleetAIChat.addMemoryFact()">+ Ajouter</button>' +
-          '<button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.clearMemory()"><i class="fa-solid fa-broom"></i></button>' +
+          '<button type="button" class="fai-mtbtn" onclick="FleetAIChat.addMemoryFact()">+ Règle</button>' +
+          '<button type="button" class="fai-mtbtn" style="color:#ef4444" title="Réinitialiser mémoire & intérêts" onclick="FleetAIChat.clearMemory()"><i class="fa-solid fa-broom"></i></button>' +
         '</div>' +
       '</div>' +
-      '<div style="font-size:10px;color:var(--fai-muted);margin-top:3px">Sauvegardée localement sur votre navigateur — retenue même dans un nouveau chat.</div>' +
-      '<div style="margin-top:6px;font-weight:800;font-size:10.5px;color:var(--fai-h)">🔔 Alertes / Watchers (' + watchers.length + ')</div>' +
+      '<div style="font-size:10px;color:var(--fai-muted);margin-top:3px">L\'IA apprend automatiquement de vos chats : en mode <b>Auto</b>, elle ne notifie QUE ce qui vous intéresse (cliquez pour forcer ON/OFF, ou dites-le dans le chat).</div>' +
+      '<div style="margin-top:7px;font-weight:800;font-size:10.5px;color:var(--fai-h)">🎯 Alertes &amp; Apprentissage (cliquer = Auto / ON / OFF)</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:4px">' + topicsHtml + '</div>' +
+      (topTrk.length ? ('<div style="margin-top:6px;font-size:10px;color:var(--fai-txt2)"><b>🚛 Camions suivis :</b> ' + topTrk.map(function (t) { return esc(t.toUpperCase()); }).join(', ') + '</div>') : '') +
+      '<div style="margin-top:7px;font-weight:800;font-size:10.5px;color:var(--fai-h)">🔔 Règles personnalisées (' + watchers.length + ')</div>' +
       (watchers.length
         ? watchers.map(function (w, i) { return '<div class="fai-mem-chip"><span dir="auto">🔔 ' + esc(w) + '</span><button type="button" style="background:none;border:none;color:#ef4444;cursor:pointer" onclick="FleetAIChat.delMemoryWatcher(' + i + ')">×</button></div>'; }).join('')
-        : '<div style="font-size:10px;color:var(--fai-muted);margin-top:2px">Ex: dites au chat « قولي غير كي يدخل كاميو للبارك »</div>') +
-      '<div style="margin-top:7px;font-weight:800;font-size:10.5px;color:var(--fai-ai-tag)">💡 Préférences &amp; Faits (' + facts.length + ')</div>' +
+        : '<div style="font-size:10px;color:var(--fai-muted);margin-top:2px">Ex: dites « قولي غير كي يدخل كاميو للبارك » ou « Coupe les alertes GPS »</div>') +
+      '<div style="margin-top:7px;font-weight:800;font-size:10.5px;color:var(--fai-ai-tag)">💡 Préférences retenues (' + facts.length + ')</div>' +
       (facts.length
         ? facts.map(function (f, i) { return '<div class="fai-mem-chip"><span dir="auto">• ' + esc(f) + '</span><button type="button" style="background:none;border:none;color:#ef4444;cursor:pointer" onclick="FleetAIChat.delMemoryFact(' + i + ')">×</button></div>'; }).join('')
         : '<div style="font-size:10px;color:var(--fai-muted);margin-top:2px">Aucune préférence enregistrée.</div>') +
@@ -958,8 +1023,8 @@
           '<div id="faiStatusTxt" style="font-size:10px;color:var(--fai-head-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + statusTxt + '</div></div>' +
         '</div>' +
         '<div style="display:flex;gap:4px">' +
-          '<button class="fai-hbtn" style="background:linear-gradient(135deg,#059669,#0284c7);border-color:rgba(255,255,255,.35)" title="Mode Vocal Live (Parler en Darija / Choix de voix)" onclick="if(window.FleetVoiceOrb)FleetVoiceOrb.open()"><i class="fa-solid fa-headset"></i></button>' +
-          '<button class="fai-hbtn' + (S.memoryOpen ? ' on' : '') + '" title="Mémoire personnelle (retenue même en nouveau chat)" onclick="FleetAIChat.toggleMemory()"><i class="fa-solid fa-brain"></i></button>' +
+          '<button class="fai-hbtn' + (S.chatSearchOpen ? ' on' : '') + '" title="Rechercher dans ce chat" onclick="FleetAIChat.toggleChatSearch()"><i class="fa-solid fa-magnifying-glass"></i></button>' +
+          '<button class="fai-hbtn' + (S.memoryOpen ? ' on' : '') + '" title="Mémoire &amp; Intérêts appris par l\'IA" onclick="FleetAIChat.toggleMemory()"><i class="fa-solid fa-brain"></i></button>' +
           '<button class="fai-hbtn' + (S.quotaOpen ? ' on' : '') + '" title="Quotas &amp; Limites API" onclick="FleetAIChat.toggleQuota()"><i class="fa-solid fa-gauge-high"></i></button>' +
           '<button class="fai-hbtn' + (S.themeMenuOpen ? ' on' : '') + '" title="Changer le thème du chat" onclick="FleetAIChat.toggleThemeMenu()"><i class="fa-solid fa-palette"></i></button>' +
           '<button class="fai-hbtn" title="Clés API (Paramètres)" onclick="FleetAIChat.openSettings()"><i class="fa-solid fa-key"></i></button>' +
@@ -973,6 +1038,7 @@
       (S.themeMenuOpen ? renderThemePopover() : '') +
       (S.historyOpen ? renderHistoryPopover() : '') +
       (S.memoryOpen ? renderMemoryPopover() : '') +
+      (S.chatSearchOpen ? '<div class="fai-popover" style="padding:7px 10px"><input id="faiChatSearchInp" class="fai-hist-search" style="margin-top:0" type="text" value="' + esc(S.chatSearchQuery) + '" placeholder="🔍 Filtrer les messages de cette discussion…" oninput="FleetAIChat.setChatSearch(this.value)"></div>' : '') +
       '<div class="fai-subbar">' +
         '<button type="button" class="fai-pbtn' + (S.historyOpen ? ' on' : '') + '" onclick="FleetAIChat.toggleHistory()" title="Historique complet &amp; gestion des discussions">🕘</button>' +
         '<select class="fai-sub-sel" onchange="FleetAIChat.switchSession(this.value)">' +
@@ -981,7 +1047,8 @@
         '<button type="button" class="fai-pbtn" onclick="FleetAIChat.newSession()" title="Nouveau chat">+</button>' +
         '<button type="button" class="fai-pbtn" onclick="FleetAIChat.renameSession(\'' + esc(sess.id) + '\')" title="Renommer cette discussion">✏️</button>' +
         '<button type="button" class="fai-pbtn" style="color:#ef4444" onclick="FleetAIChat.deleteSession(\'' + esc(sess.id) + '\')" title="Supprimer cette discussion">🗑️</button>' +
-        '<button type="button" class="fai-pbtn' + (S.replySound ? ' on' : '') + '" onclick="FleetAIChat.toggleReplySound()" title="Son de notification quand l\'IA répond">' + (S.replySound ? '🔔' : '🔕') + '</button>' +
+        '<button type="button" class="fai-pbtn" onclick="FleetAIChat.exportChat()" title="Exporter toute la discussion (.md)">💾</button>' +
+        '<button type="button" class="fai-pbtn' + (S.replySound ? ' on' : '') + '" onclick="FleetAIChat.toggleReplySound()" title="Bip sonore quand l\'IA répond">' + (S.replySound ? '🔔' : '🔕') + '</button>' +
         '<button type="button" class="fai-pbtn' + (S.favsOpen ? ' on' : '') + '" onclick="FleetAIChat.toggleFavs()" title="Prompts favoris épinglés">⭐' + S.favs.length + '</button>' +
         '<select class="fai-sub-lang" onchange="FleetAIChat.setLanguage(this.value)" title="Langue des réponses">' +
           LANGS.map(function (l) { return '<option value="' + l.id + '"' + (S.language === l.id ? ' selected' : '') + '>' + l.label + '</option>'; }).join('') +
@@ -991,7 +1058,7 @@
         PERSONAS.map(function (p) { return '<button type="button" class="fai-pbtn' + (S.persona === p.id ? ' on' : '') + '" onclick="FleetAIChat.setPersona(\'' + p.id + '\')">' + p.label + '</button>'; }).join('') +
         '<span style="flex:1"></span>' +
         '<label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;color:' + (S.autoExec ? '#10b981' : 'var(--fai-muted)') + ';cursor:pointer;white-space:nowrap" title="Tracer automatiquement sur carte"><input type="checkbox" ' + (S.autoExec ? 'checked' : '') + ' onchange="FleetAIChat.toggleAutoExec(this.checked)" style="accent-color:#10b981">🗺️</label>' +
-        '<label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;color:' + (S.voiceReply ? '#0ea5e9' : 'var(--fai-muted)') + ';cursor:pointer;white-space:nowrap" title="Réponse vocale automatique"><input type="checkbox" ' + (S.voiceReply ? 'checked' : '') + ' onchange="FleetAIChat.toggleVoiceReply(this.checked)" style="accent-color:#0ea5e9">🔊</label>' +
+        '<button type="button" class="fai-pbtn" title="Signaler une route coupée / danger" onclick="if(window.FleetCompanion)FleetCompanion.openHazardModal()">🚧</button>' +
       '</div>' +
       (S.favsOpen ? (
         '<div class="fai-favbar">' +
@@ -1006,6 +1073,10 @@
       ) : '') +
       '<div id="faiMsgs">' +
         sess.messages.map(function (m, idx) {
+          if (S.chatSearchOpen && S.chatSearchQuery) {
+            var qLow = String(S.chatSearchQuery).toLowerCase();
+            if (String(m.text || '').toLowerCase().indexOf(qLow) < 0) return '';
+          }
           var stepsHtml = (m.steps && m.steps.length) ? '<div class="fai-steps">' + m.steps.map(function (st) { return '<span class="fai-step">✓ ' + esc(st) + '</span>'; }).join('') + '</div>' : '';
           var imgHtml = m.imgPreview ? '<img src="' + m.imgPreview + '" style="max-width:160px;max-height:110px;border-radius:8px;margin-bottom:6px;display:block;border:1px solid rgba(255,255,255,.2)">' : '';
           var dlHtml = (m.downloads || []).map(function (dl) {
@@ -1072,7 +1143,6 @@
             (hasTable ? '<button type="button" class="fai-mtbtn" title="Exporter le tableau en Excel (.xlsx)" onclick="FleetAIChat.exportTableExcel(' + idx + ')"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel</button>' : '') +
             '<button type="button" class="fai-mtbtn" title="Partager sur WhatsApp" onclick="FleetAIChat.shareWhatsApp(' + idx + ')"><i class="fa-brands fa-whatsapp" style="color:#22c55e"></i></button>' +
             '<button type="button" class="fai-mtbtn" title="Copier" onclick="FleetAIChat.copyMsg(' + idx + ')"><i class="fa-regular fa-copy"></i></button>' +
-            '<button type="button" class="fai-mtbtn" title="Écouter" onclick="FleetAIChat.speakMsg(' + idx + ')"><i class="fa-solid fa-volume-high"></i></button>' +
             (!m.isWelcome ? '<button type="button" class="fai-mtbtn" style="color:#ef4444" title="Supprimer cette réponse" onclick="FleetAIChat.deleteMsg(' + idx + ')"><i class="fa-regular fa-trash-can"></i></button>' : '') +
           '</div>';
           return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + aiTagHtml + stepsHtml + imgHtml + renderMarkdown(m.text) + genImgsHtml + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
@@ -1089,12 +1159,11 @@
           '<button type="button" onclick="FleetAIChat.removeFile(' + fi + ')" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:0">✕</button></span>';
       }).join('') + '</div>' : '') +
       '<div class="fai-prompts">' +
-        ((S.language === 'ar' || (S.language === 'auto' && S.memory.preferredLang === 'ar')) ? QUICK_PROMPTS_AR : QUICK_PROMPTS).map(function (qp, i) { return '<button type="button" class="fai-qchip" dir="auto" onclick="FleetAIChat.sendQuick(' + i + ')">' + qp.ic + ' ' + esc(qp.lbl) + '</button>'; }).join('') +
+        getAdaptiveQuickPrompts().map(function (qp, i) { return '<button type="button" class="fai-qchip" dir="auto" onclick="FleetAIChat.sendQuick(' + i + ')">' + qp.ic + ' ' + esc(qp.lbl) + '</button>'; }).join('') +
       '</div>' +
       '<div class="fai-foot">' +
         '<button type="button" class="fai-icon-btn" title="Joindre fichiers (Excel, ZIP, CSV, PDF, Image, Word… max 15)" onclick="document.getElementById(\'faiImgInput\').click()"><i class="fa-solid fa-paperclip"></i></button>' +
         '<button type="button" class="fai-icon-btn" title="Importer un dossier entier de fichiers Excel/CSV" onclick="document.getElementById(\'faiFolderInput\').click()"><i class="fa-solid fa-folder-open"></i></button>' +
-        '<button type="button" id="faiMicBtn" class="fai-icon-btn" style="' + (S.listening ? 'background:#ef4444;color:#fff;border-color:#ef4444' : '') + '" title="Parler à l\'IA (auto-envoi &amp; réponse vocale)" onclick="FleetAIChat.toggleVoice()"><i class="fa-solid fa-microphone"></i></button>' +
         '<input id="faiInput" type="text" dir="' + (S.language === 'ar' ? 'rtl' : 'auto') + '" class="' + (S.language === 'ar' ? 'rtl' : '') + '" placeholder="' + (S.language === 'ar' ? 'اسأل أي شيء، أرفق ملف أو صورة، @شاحنة أو /image…' : 'Demandez tout, déposez fichier/image, @camion ou /image…') + '" oninput="FleetAIChat.onInput(this.value)" onkeydown="if(event.key===\'Enter\')FleetAIChat.send()">' +
         '<button type="button" class="fai-icon-btn fai-send" onclick="FleetAIChat.send()"' + (S.loading ? ' disabled' : '') + '><i class="fa-solid fa-paper-plane"></i></button>' +
       '</div>';
@@ -1207,18 +1276,7 @@
     updateStatusUi();
   }
 
-  function speakText(text) {
-    if (!text || !window.speechSynthesis) return;
-    window.speechSynthesis.cancel();
-    var clean = String(text).replace(/[#*`|>_-]+/g, ' ').replace(/\s+/g, ' ').slice(0, 750);
-    var u = new SpeechSynthesisUtterance(clean);
-    if (S.language === 'ar') u.lang = 'ar-DZ';
-    else if (S.language === 'en') u.lang = 'en-US';
-    else u.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-DZ' : 'fr-FR';
-    window.speechSynthesis.speak(u);
-  }
-
-  async function send(customText, fromVoice) {
+  async function send(customText) {
     if (S.loading) return;
     var inp = $('faiInput');
     var txt = (customText !== undefined ? customText : (inp ? inp.value : '')).trim();
@@ -1233,7 +1291,12 @@
     S.quotaOpen = false;
     S.historyOpen = false;
     S.memoryOpen = false;
-    if (txt) rememberTopicFromMessage(txt);
+    if (txt) {
+      rememberTopicFromMessage(txt);
+      if (window.FleetCompanion && typeof window.FleetCompanion.learnFromChatMessage === 'function') {
+        window.FleetCompanion.learnFromChatMessage(txt);
+      }
+    }
 
     var sess = currentSession();
     if (S.editingMsgIdx !== null && S.editingMsgIdx >= 0 && S.editingMsgIdx < sess.messages.length) {
@@ -1333,7 +1396,6 @@
           } catch (_) {}
         }
       }
-      if (S.voiceReply || fromVoice) speakText(replyMsg.text);
       if (S.autoExec && replyMsg.uiCommands.length) {
         replyMsg.uiCommands.forEach(function (cmd) { if (cmd && cmd.autoRun) executeUiCommand(cmd); });
       }
@@ -1416,24 +1478,6 @@
         toast('📧 Email envoyé à ' + act.to + ' !', 'success');
       }
     } catch (e) { toast('❌ ' + e.message, 'error'); }
-  }
-
-  function toggleVoice() {
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { toast('Micro vocal non supporté sur ce navigateur.', 'warning'); return; }
-    var rec = new SR();
-    rec.lang = S.language === 'ar' ? 'ar-DZ' : (S.language === 'en' ? 'en-US' : 'fr-FR');
-    S.listening = true;
-    renderAll();
-    rec.onresult = function (ev) {
-      var tr = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
-      S.listening = false;
-      if (tr) send(tr, true);
-      else renderAll();
-    };
-    rec.onerror = function () { S.listening = false; renderAll(); };
-    rec.onend = function () { S.listening = false; renderAll(); };
-    rec.start();
   }
 
   function getLiveTruckList() {
@@ -1537,7 +1581,11 @@
     setTheme: function (th) { S.theme = th || 'auto'; localStorage.setItem(THEME_KEY, S.theme); S.themeMenuOpen = false; renderAll(); toast('🎨 Thème AI : ' + th, 'info'); },
     toggleQuota: function () { S.quotaOpen = !S.quotaOpen; if (S.quotaOpen) { S.themeMenuOpen = false; S.historyOpen = false; S.memoryOpen = false; refreshStatus(); } renderAll(); },
     toggleHistory: function () { S.historyOpen = !S.historyOpen; if (S.historyOpen) { S.themeMenuOpen = false; S.quotaOpen = false; S.memoryOpen = false; } renderAll(); if (S.historyOpen) setTimeout(function () { var h = $('faiHistSearch'); if (h) h.focus(); }, 40); },
-    toggleMemory: function () { S.memoryOpen = !S.memoryOpen; if (S.memoryOpen) { S.themeMenuOpen = false; S.quotaOpen = false; S.historyOpen = false; } renderAll(); },
+    toggleMemory: function () { S.memoryOpen = !S.memoryOpen; if (S.memoryOpen) { S.themeMenuOpen = false; S.quotaOpen = false; S.historyOpen = false; S.chatSearchOpen = false; } renderAll(); },
+    toggleChatSearch: function () { S.chatSearchOpen = !S.chatSearchOpen; if (S.chatSearchOpen) { S.themeMenuOpen = false; S.quotaOpen = false; S.historyOpen = false; S.memoryOpen = false; } else { S.chatSearchQuery = ''; } renderAll(); if (S.chatSearchOpen) setTimeout(function () { var el = $('faiChatSearchInp'); if (el) el.focus(); }, 40); },
+    setChatSearch: function (q) { S.chatSearchQuery = String(q || ''); renderAll(); setTimeout(function () { var el = $('faiChatSearchInp'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 0); },
+    exportChat: exportChatTranscript,
+    toggleTopicPref: function (topic) { if (window.FleetCompanion && FleetCompanion.toggleTopicPref) FleetCompanion.toggleTopicPref(topic); renderAll(); },
     addMemoryFact: function () {
       var v = window.prompt('Préférence ou règle à retenir dans tous vos chats (ex: « Je gère les camions de Biskra » ou « Préviens-moi quand un camion entre au parc ») :');
       if (!v || !v.trim()) return;
@@ -1548,8 +1596,10 @@
     delMemoryFact: function (i) { S.memory.facts.splice(i, 1); saveMemory(); renderAll(); },
     delMemoryWatcher: function (i) { S.memory.watchers.splice(i, 1); saveMemory(); renderAll(); },
     clearMemory: function () {
-      if (!window.confirm('Effacer toute votre mémoire personnelle IA sur ce navigateur ?')) return;
-      S.memory = { preferredLang: '', facts: [], watchers: [], recentTopics: [] }; saveMemory(); renderAll(); toast('🧹 Mémoire IA effacée.', 'info');
+      if (!window.confirm('Effacer toute votre mémoire & centres d\'intérêt IA sur ce navigateur ?')) return;
+      S.memory = { preferredLang: '', facts: [], watchers: [], recentTopics: [] }; saveMemory();
+      if (window.FleetCompanion && FleetCompanion.resetInterests) FleetCompanion.resetInterests();
+      renderAll(); toast('🧹 Mémoire & intérêts IA réinitialisés.', 'info');
     },
     setHistorySearch: function (q) { S.historySearch = String(q || ''); var list = $('faiHistList'); if (list) list.innerHTML = renderHistoryListHtml(); },
     toggleReplySound: function () { S.replySound = !S.replySound; localStorage.setItem(SOUND_KEY, S.replySound ? '1' : '0'); renderAll(); if (S.replySound) playReplySound(); toast(S.replySound ? '🔔 Son de réponse activé' : '🔕 Son de réponse désactivé', 'info'); },
@@ -1574,7 +1624,6 @@
       saveFavs(); renderAll();
     },
     toggleAutoExec: function (v) { S.autoExec = !!v; renderAll(); },
-    toggleVoiceReply: function (v) { S.voiceReply = !!v; if (!v && window.speechSynthesis) window.speechSynthesis.cancel(); renderAll(); },
     setPersona: function (p) { S.persona = p; renderAll(); },
     newSession: function () { S.editingMsgIdx = null; S.historyOpen = false; createSession('Discussion ' + (S.sessions.length + 1)); renderAll(); },
     switchSession: function (id) { S.activeSessionId = id; S.editingMsgIdx = null; S.historyOpen = false; renderAll(); },
@@ -1646,41 +1695,16 @@
     },
     runFollowUp: function (mi, fi) { var m = currentSession().messages[mi]; var f = m && m.followUps && m.followUps[fi]; if (f && f.q) send(f.q); },
     copyMsg: function (idx) { var m = currentSession().messages[idx]; if (m && m.text && navigator.clipboard) navigator.clipboard.writeText(m.text).then(function () { toast('📋 Copié !', 'info'); }); },
-    speakMsg: function (idx) { var m = currentSession().messages[idx]; if (m && m.text) speakText(m.text); },
     exportTableExcel: exportTableExcel,
     shareWhatsApp: shareWhatsApp,
     dismissPulse: function () { pulseDismissed = true; if ($('faiPulse')) $('faiPulse').style.display = 'none'; },
     openPulseAudit: function () { pulseDismissed = true; S.open = true; renderAll(); send('Fais un audit urgent de tous les camions en retard de vidange, en carburant critique ou hors-GPS, et génère un Excel prioritaire.'); },
     send: send, sendQuick: function (i) {
-      var list = (S.language === 'ar' || (S.language === 'auto' && S.memory.preferredLang === 'ar')) ? QUICK_PROMPTS_AR : QUICK_PROMPTS;
+      var list = getAdaptiveQuickPrompts();
       if (list[i]) send(list[i].q);
     },
     runAction: runAction, execProposal: execProposal, undoProposal: undoProposal,
     replayCmd: function (mi, ci) { var m = currentSession().messages[mi]; if (m && m.uiCommands && m.uiCommands[ci]) executeUiCommand(m.uiCommands[ci]); },
-    toggleVoice: toggleVoice,
-    appendVoiceExchange: function (userText, j) {
-      var sess = currentSession();
-      if (userText) {
-        rememberTopicFromMessage(userText);
-        if (!sess.messages.some(function (m) { return m.role === 'user'; })) sess.title = userText.slice(0, 30) + (userText.length > 30 ? '…' : '');
-        sess.messages.push({ role: 'user', text: '🎙️ ' + userText, ts: Date.now() });
-      }
-      if (j && j.memoryUpdates && j.memoryUpdates.length) applyMemoryUpdates(j.memoryUpdates);
-      var replyMsg = {
-        role: 'model', text: (j && j.reply) || 'OK',
-        downloads: (j && j.downloads) || [], images: (j && j.images) || [], actions: (j && j.actions) || [],
-        uiCommands: (j && j.uiCommands) || [], steps: (j && j.steps) || [], followUps: (j && j.followUps) || [],
-        keyLabel: (j && j.keyLabel) || '', modelUsed: (j && j.model) || '', tier: (j && j.tier) || 'smart',
-        latencyMs: (j && j.latencyMs) || 0, ts: Date.now()
-      };
-      sess.messages.push(replyMsg);
-      sess.updatedAt = Date.now();
-      saveSessions();
-      if (S.open) renderAll();
-      if (S.autoExec && replyMsg.uiCommands.length) {
-        replyMsg.uiCommands.forEach(function (cmd) { if (cmd && cmd.autoRun) executeUiCommand(cmd); });
-      }
-    },
     openWithPrompt: function (prompt) { S.open = true; clearUnread(); if ($('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); refreshStatus(); if (prompt) send(prompt); },
     openSettings: function () { S.open = false; S.quotaOpen = false; S.historyOpen = false; renderAll(); openAppTab('settings'); },
     refreshStatus: refreshStatus

@@ -14,7 +14,8 @@ const createExtraTools = require('./ai-tools-extra').create;
 const { createOpenTools } = require('./ai-open-tools');
 const { createActionsEngine } = require('./ai-actions-engine');
 const dynamicMaintenanceRoutes = require('./dynamic-maintenance-routes');
-const { createVoiceCompanion } = require('./ai-voice-companion-routes');
+const { createCompanion } = require('./ai-companion-routes');
+const { createOmniEngines } = require('./ai-omni-engines');
 
 const GeocodeCacheSchema = new mongoose.Schema({
   key: { type: String, unique: true, index: true },
@@ -463,6 +464,13 @@ function registerRoutes(app, deps) {
     storeDownload
   });
   actionsEngine.registerRoutes(app, checkAccess, requireSuperuser);
+  const omniEngines = createOmniEngines({
+    Truck, Refuel, Maintenance, ZoneEvent, SpeedViolation, Driver, Trailer,
+    RepairOrder, VehicleReference, TransportReportEntry,
+    filterTrucksByNames, haversineKm, resolveDestination, normStr,
+    fetchGpsHistoryWindow, normalizeGpsHistoryMessages, parseGpsDateTimeFlexible,
+    storeDownload
+  });
   let voiceCompanion = null;
 
   function computeTripFuelRows(fleet, truckNames, destination, roundTrip) {
@@ -1255,28 +1263,168 @@ function registerRoutes(app, deps) {
       },
       {
         name: 'configure_user_notifications',
-        description: 'Modifie et applique IMMEDIATEMENT les paramètres personnels de notifications et d\'alertes vocales proactives de l\'utilisateur selon sa demande dans le chat (ex: activer/couper la voix auto quand l\'IA détecte un excès de vitesse, régler le seuil km/h, activer/couper trafic Mapbox, entrées parc, routes coupées, météo, carburant, GPS coupé, sonnerie d\'appel IA, voix choisie, ou délai entre alertes).',
+        description: 'Modifie et applique IMMEDIATEMENT les paramètres personnels de notifications intelligentes et centres d\'intérêt de l\'utilisateur selon ses instructions dans le chat (ex: activer/couper alertes vitesse, trafic Mapbox, vidange, carburant, entrées parc, routes coupées, météo, GPS coupé, régler seuil km/h, bloquer un sujet non désiré, ou ajouter une règle personnalisée).',
         parameters: {
           type: 'OBJECT',
           properties: {
-            autoSpeakAlerts: { type: 'BOOLEAN', description: 'True = l\'IA parle automatiquement à voix haute dès qu\'elle détecte une alerte (même si le chat est fermé/en veille).' },
-            callPromptOnAlert: { type: 'BOOLEAN', description: 'True = affiche une carte d\'appel entrant "📞 Appel Douroub AI — Répondre" avec sonnerie pour lancer le mode vocal en 1 clic.' },
-            companionEnabled: { type: 'BOOLEAN', description: 'Activer ou couper complètement les notifications proactives du compagnon.' },
-            voiceReplyInChat: { type: 'BOOLEAN', description: 'Lire automatiquement les réponses du chat texte à voix haute.' },
+            companionEnabled: { type: 'BOOLEAN', description: 'Activer ou couper les notifications proactives.' },
             replySound: { type: 'BOOLEAN', description: 'Activer/couper le bip sonore à chaque réponse du chat.' },
-            voiceName: { type: 'STRING', description: 'Kore | Aoede | Zephyr | Puck | Charon | Fenrir | browser' },
             speedAlert: { type: 'BOOLEAN', description: 'Alerter sur les excès de vitesse en direct.' },
             speedLimitKmh: { type: 'NUMBER', description: 'Seuil d\'excès de vitesse en km/h (ex: 85, 90, 100).' },
-            trafficAlert: { type: 'BOOLEAN', description: 'Alerter sur les embouteillages/trafic Mapbox devant les camions en route.' },
+            trafficAlert: { type: 'BOOLEAN', description: 'Alerter sur les embouteillages Mapbox devant les camions.' },
             parkEntryAlert: { type: 'BOOLEAN', description: 'Alerter quand un camion entre au site principal (parc) ou atelier.' },
-            roadHazardAlert: { type: 'BOOLEAN', description: 'Alerter quand un camion approche d\'une route coupée / danger.' },
-            weatherAlert: { type: 'BOOLEAN', description: 'Alerter sur la météo dangereuse (vent fort, orage, pluie, brouillard).' },
-            fuelAlert: { type: 'BOOLEAN', description: 'Alerter sur le carburant critique/bas.' },
+            roadHazardAlert: { type: 'BOOLEAN', description: 'Alerter quand un camion approche d\'une route coupée.' },
+            weatherAlert: { type: 'BOOLEAN', description: 'Alerter sur la météo dangereuse.' },
+            fuelAlert: { type: 'BOOLEAN', description: 'Alerter sur le carburant critique.' },
+            vidangeAlert: { type: 'BOOLEAN', description: 'Alerter sur les retards de vidange.' },
             gpsDeadAlert: { type: 'BOOLEAN', description: 'Alerter sur les GPS coupés/figés >24h.' },
-            headingAlert: { type: 'BOOLEAN', description: 'Alerter sur la direction / destination des camions en route (ex: M\'Sila).' },
+            headingAlert: { type: 'BOOLEAN', description: 'Alerter sur la direction des camions en route.' },
             cooldownMinutes: { type: 'NUMBER', description: 'Minutes minimum entre deux alertes normales (1 à 60).' },
-            addWatcher: { type: 'STRING', description: 'Optionnel: ajouter une règle personnalisée (ex: "T014", "M\'Sila", "البارك").' },
-            removeWatcher: { type: 'STRING', description: 'Optionnel: retirer une règle personnalisée.' }
+            muteTopic: { type: 'STRING', description: 'Sujet à ne PLUS jamais notifier : speeding | traffic | zone_entry | road_hazard | weather | fuel | vidange | gps_dead | heading' },
+            focusTopic: { type: 'STRING', description: 'Sujet prioritaire à suivre de près : speeding | traffic | zone_entry | road_hazard | weather | fuel | vidange | gps_dead | heading' },
+            addWatcher: { type: 'STRING', description: 'Ajouter une règle personnalisée (ex: "T014", "M\'Sila", "البارك").' },
+            removeWatcher: { type: 'STRING', description: 'Retirer une règle personnalisée.' }
+          }
+        }
+      },
+      {
+        name: 'create_watch_mission',
+        description: 'Crée une MISSION DE SURVEILLANCE AUTONOME EN TEMPS RÉEL sur 1 camion précis (ou toute la flotte) sauvegardée en base (ex: suspicion chauffeur ivre / conduite erratique, excès vitesse seuil custom, conduite nocturne 22h-05h, arrêt prolongé hors base, sortie/entrée de zone, chute gasoil). S\'exécute en continu à 0 quota Gemini.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            truckName: { type: 'STRING', description: 'Code camion (ex: T014) ou ALL' },
+            reason: { type: 'STRING', description: 'Motif (ex: Suspicion chauffeur ivre / conduite dangereuse)' },
+            checks: { type: 'ARRAY', items: { type: 'STRING' }, description: 'erratic_driving | speed_over | harsh_stops | night_driving | prolonged_stop | geofence_leave | geofence_enter | fuel_drop' },
+            speedLimitKmh: { type: 'NUMBER' },
+            maxStopMinutes: { type: 'NUMBER' },
+            nightStartHour: { type: 'NUMBER' },
+            nightEndHour: { type: 'NUMBER' },
+            targetPlace: { type: 'STRING' },
+            radiusKm: { type: 'NUMBER' },
+            durationHours: { type: 'NUMBER' },
+            severity: { type: 'STRING', description: 'critical | high | normal' }
+          },
+          required: ['truckName', 'reason']
+        }
+      },
+      {
+        name: 'manage_watch_missions',
+        description: 'Liste toutes les missions de surveillance actives (avec alertes déclenchées) ou annule/arrête une mission en cours.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            action: { type: 'STRING', description: 'list | cancel' },
+            truckName: { type: 'STRING' },
+            missionId: { type: 'STRING' }
+          }
+        }
+      },
+      {
+        name: 'analyze_driver_behavior_and_safety',
+        description: 'Audit forensique complet du comportement de conduite GPS sur 2h à 7j : score sécurité (0-100), conduite erratique / suspicion ivresse (à-coups vitesse, zig-zags de cap, freinages brusques), conduite nocturne, fatigue (>4h30 sans pause), pointes >85 et >100 km/h.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            truckNames: { type: 'ARRAY', items: { type: 'STRING' } },
+            truckName: { type: 'STRING' },
+            hours: { type: 'NUMBER', description: 'Heures à analyser (défaut 24, max 168)' }
+          }
+        }
+      },
+      {
+        name: 'run_cross_collection_analytics',
+        description: 'Moteur BI universel multi-filtres & comparaison Période A vs Période B sur TOUTES les 10 collections MongoDB (trucks, refuels, maintenance, zone_events, speed_violations, drivers, trailers, vehicle_references, repair_orders, transport_reports). Répond à des centaines de questions analytiques complexes.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            collection: { type: 'STRING', description: 'trucks | refuels | maintenance | zone_events | speed_violations | drivers | trailers | vehicle_references | repair_orders | transport_reports' },
+            days: { type: 'NUMBER' },
+            comparePreviousPeriod: { type: 'BOOLEAN' },
+            filters: { type: 'ARRAY', items: { type: 'OBJECT', properties: { field: { type: 'STRING' }, op: { type: 'STRING' }, value: { type: 'STRING' } } } },
+            groupBy: { type: 'STRING', description: 'Champ de groupement (ou "month" / "dayOfWeek")' },
+            metric: { type: 'STRING', description: 'count | sum | avg' },
+            metricField: { type: 'STRING' },
+            sortDir: { type: 'STRING' },
+            limit: { type: 'NUMBER' }
+          },
+          required: ['collection']
+        }
+      },
+      {
+        name: 'fleet_financial_and_roi_calculator',
+        description: 'Calculateur financier TCO flotte : coûts gasoil + maintenance + atelier par camion, projection annuelle, détection "camions gouffres" (>1.8x moyenne), et simulation sensibilité hausse prix gasoil (+X DA/L).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            days: { type: 'NUMBER' },
+            fuelPriceDA: { type: 'NUMBER' },
+            simulateFuelPriceDeltaDA: { type: 'NUMBER' }
+          }
+        }
+      },
+      {
+        name: 'smart_dispatch_and_route_optimizer',
+        description: 'Dispatcheur intelligent : classe les meilleurs camions prêts (distance, gasoil, vidange, papiers valides) pour 1 mission OU calcule un plan multi-étapes avec arrêts ravitaillement automatiques pour 1 camion.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            destinations: { type: 'ARRAY', items: { type: 'STRING' } },
+            destination: { type: 'STRING' },
+            truckName: { type: 'STRING', description: 'Optionnel: camion précis pour plan multi-étapes' },
+            truckCount: { type: 'NUMBER' }
+          }
+        }
+      },
+      {
+        name: 'predictive_maintenance_and_fleet_health',
+        description: 'Prévision calendaire des prochaines vidanges (dates exactes estimées sur 7-90j), détection des camions à pannes chroniques (>=3 visites/60j), matrice conformité (documents, permis chauffeurs, visites remorques) et Score Santé Flotte (0-100).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            horizonDays: { type: 'NUMBER' },
+            assumedDailyKm: { type: 'NUMBER' }
+          }
+        }
+      },
+      {
+        name: 'fuel_forensics_and_station_auditor',
+        description: 'Audit forensique carburant & anti-fraude : pleins dépassant la capacité réservoir, pleins suspects de nuit (00h-05h), micro-pleins, part station interne vs externe, top consommateurs et top stations.',
+        parameters: {
+          type: 'OBJECT',
+          properties: { days: { type: 'NUMBER' } }
+        }
+      },
+      {
+        name: 'draft_official_company_document',
+        description: 'Rédige et génère un document officiel SPA Douroub El Djazair téléchargeable (PDF + fichier texte) pré-rempli avec les vraies infos camion/châssis/immat/chauffeur : Ordre de Mission, Lettre d\'Avertissement, Demande d\'Explication, PV d\'Incident, Rapport DG, Fiche de Passation.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            docType: { type: 'STRING' },
+            title: { type: 'STRING' },
+            truckName: { type: 'STRING' },
+            content: { type: 'STRING', description: 'Texte complet officiel rédigé par l\'IA' }
+          },
+          required: ['docType', 'content']
+        }
+      },
+      {
+        name: 'universal_math_convert_and_scenario_simulator',
+        description: 'Simulateur logistique & rentabilité what-if : nombre de rotations pour X tonnes avec N camions, budget gasoil + chauffeur + usure, seuil de rentabilité DA/tonne, marge nette estimée.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            scenario: { type: 'STRING' },
+            totalTons: { type: 'NUMBER' },
+            payloadTonsPerTruck: { type: 'NUMBER' },
+            truckCount: { type: 'NUMBER' },
+            oneWayKm: { type: 'NUMBER' },
+            roundTripKm: { type: 'NUMBER' },
+            consumptionL100: { type: 'NUMBER' },
+            fuelPriceDA: { type: 'NUMBER' },
+            revenuePerTonDA: { type: 'NUMBER' },
+            driverCostPerTripDA: { type: 'NUMBER' }
           }
         }
       },
@@ -1822,17 +1970,17 @@ function registerRoutes(app, deps) {
 
     if (name === 'configure_user_notifications') {
       const patch = {};
-      ['autoSpeakAlerts', 'callPromptOnAlert', 'companionEnabled', 'voiceReplyInChat', 'replySound',
-        'speedAlert', 'trafficAlert', 'parkEntryAlert', 'roadHazardAlert', 'weatherAlert',
-        'fuelAlert', 'gpsDeadAlert', 'headingAlert'].forEach((k) => {
+      ['companionEnabled', 'replySound', 'speedAlert', 'trafficAlert', 'parkEntryAlert',
+        'roadHazardAlert', 'weatherAlert', 'fuelAlert', 'vidangeAlert', 'gpsDeadAlert', 'headingAlert'].forEach((k) => {
         if (typeof args[k] === 'boolean') patch[k] = args[k];
       });
-      if (args.voiceName) patch.voiceName = String(args.voiceName).trim();
       if (Number(args.speedLimitKmh) >= 40 && Number(args.speedLimitKmh) <= 150) patch.speedLimitKmh = Math.round(Number(args.speedLimitKmh));
       if (Number(args.cooldownMinutes) >= 1 && Number(args.cooldownMinutes) <= 60) patch.cooldownMinutes = Math.round(Number(args.cooldownMinutes));
+      if (args.muteTopic) patch.muteTopic = String(args.muteTopic).trim();
+      if (args.focusTopic) patch.focusTopic = String(args.focusTopic).trim();
       if (args.addWatcher) patch.addWatcher = String(args.addWatcher).trim().slice(0, 140);
       if (args.removeWatcher) patch.removeWatcher = String(args.removeWatcher).trim().slice(0, 140);
-      collector.steps.push('🔔 Paramètres notifications mis à jour');
+      collector.steps.push('🔔 Préférences & intérêts mis à jour');
       collector.uiCommands.push({
         type: 'update_notification_prefs',
         label: '🔔 Appliquer réglages notifications',
@@ -1840,6 +1988,37 @@ function registerRoutes(app, deps) {
         payload: patch
       });
       return { success: true, appliedSettings: patch };
+    }
+
+    if (name === 'create_watch_mission') {
+      return await omniEngines.createWatchMission(fleet, args, collector.actorName || 'Utilisateur', collector);
+    }
+    if (name === 'manage_watch_missions') {
+      return await omniEngines.manageWatchMissions(args, collector);
+    }
+    if (name === 'analyze_driver_behavior_and_safety') {
+      return await omniEngines.analyzeDriverBehavior(fleet, args, collector);
+    }
+    if (name === 'run_cross_collection_analytics') {
+      return await omniEngines.runCrossCollectionAnalytics(fleet, args, collector);
+    }
+    if (name === 'fleet_financial_and_roi_calculator') {
+      return await omniEngines.fleetFinancialAndRoi(fleet, args, collector);
+    }
+    if (name === 'smart_dispatch_and_route_optimizer') {
+      return await omniEngines.smartDispatchOptimizer(fleet, args, collector);
+    }
+    if (name === 'predictive_maintenance_and_fleet_health') {
+      return await omniEngines.predictiveMaintenanceHealth(fleet, args, collector);
+    }
+    if (name === 'fuel_forensics_and_station_auditor') {
+      return await omniEngines.fuelForensicsAuditor(fleet, args, collector);
+    }
+    if (name === 'draft_official_company_document') {
+      return await omniEngines.draftOfficialDocument(fleet, args, collector);
+    }
+    if (name === 'universal_math_convert_and_scenario_simulator') {
+      return omniEngines.simulateLogisticsScenario(args, collector);
     }
 
     if (name === 'generate_excel_report') {
@@ -2406,6 +2585,7 @@ function registerRoutes(app, deps) {
           (facts.length ? `- Préférences & faits mémorisés : ${facts.join(' | ')}\n` : '') +
           (watchers.length ? `- Alertes personnalisées demandées : ${watchers.join(' | ')}\n` : '') +
           (userMemory && userMemory.notifPrefs ? `- Réglages notifications actuels : ${JSON.stringify(userMemory.notifPrefs)}\n` : '') +
+          (userMemory && userMemory.interestProfile ? `- Centres d'intérêt appris automatiquement : ${JSON.stringify(userMemory.interestProfile)}\n` : '') +
           (topics.length ? `- Sujets des discussions précédentes : ${topics.join(' | ')}\n` : '') +
           `================================================================================\n`;
       }
@@ -2434,8 +2614,9 @@ function registerRoutes(app, deps) {
         `   - Pour les questions par ville/commune (ex: Guedila, Biskra, Oran), appelle TOUJOURS \`find_trucks(locationQuery:...)\` et distingue les camions avec GPS actif de ceux en GPS coupé.\n` +
         `2. **IA OUVERTE + IMAGES + FICHIERS** : Réponds à TOUTE question générale/technique/logistique/code/rédaction (utilise \`web_search\` si besoin), génère des images via \`generate_image\`, analyse fichiers/images joints, utilise tes outils flotte (dont \`run_fleet_analytics_query\`).\n` +
         `2b. **EXÉCUTION AUTONOME DE MODIFICATIONS & IMPORTS EXCEL/DOSSIER/ZIP/OCR** : Tu PEUX modifier l'application en toute sécurité via des cartes de prévisualisation 1-clic (Dry-Run Avant/Après + Safety Backup 30j) ! Utilise \`propose_add_maintenance_record\` (ajout vidange/maintenance à toute date), \`propose_update_truck_profile\` (MAJ camion/chauffeur/châssis/immat/Naftal), \`propose_bulk_documents_action\` (marquer papiers expirés ou prolonger), \`propose_bulk_excel_apply\` (si un batchId tableur est fourni — mappe les colonnes exactes pour traiter 100% des lignes sans troncature), \`propose_ocr_records_apply\` (si l'utilisateur joint un PDF scanné ou photo de Contrôle Technique / liste), et \`open_dynamic_maintenance_modal\` (pour ouvrir/générer un modal pièce adaptatif comme Pneu, Turbo, Batterie).\n` +
+        `2c. **SUPER-MOTEURS AUTONOMES (1000+ SCÉNARIOS)** : Pour TOUTE demande complexe ou imprévue, combine tes 51 outils : \`create_watch_mission\` / \`manage_watch_missions\` (surveillance temps réel chauffeur suspect/ivre, conduite nocturne, vitesse custom, arrêt prolongé, sortie zone), \`analyze_driver_behavior_and_safety\` (audit GPS erratique/fatigue/zig-zag), \`run_cross_collection_analytics\` (requêtes BI & comparaisons Période A vs B sur 10 collections), \`fleet_financial_and_roi_calculator\` (TCO, camions gouffres, hausse prix gasoil), \`smart_dispatch_and_route_optimizer\` (affectation optimale & plan multi-étapes), \`predictive_maintenance_and_fleet_health\` (prévision dates vidanges & conformité), \`fuel_forensics_and_station_auditor\` (anti-fraude pleins nuit/débordement), \`draft_official_company_document\` (Ordre de Mission, Avertissement, PV, Rapport DG en PDF), \`universal_math_convert_and_scenario_simulator\` (rotations tonnage & rentabilité).\n` +
         `3. **ACTIONS CARTE & EXPORTS** : Historique GPS -> \`get_truck_history_and_draw_map(drawOnMap:true)\` ; Localiser/isoler -> \`navigate_app(target:"map", truckNames:[...])\` ; Trajet gasoil -> \`calculate_trip_fuel(drawOnMap:true)\` ; Excel -> \`generate_excel_report\`.\n` +
-        `4. **MÉMOIRE LONG-TERME & CONTRÔLE DIRECT DES NOTIFICATIONS** : Si l'utilisateur demande d'activer/couper/régler des notifications, la voix proactive (ex: "عيطلي بالصوت كي يفوت كاميو 90", "parle-moi si un camion fait un excès de vitesse ou bouchon", "coupe les alertes carburant", "change ta voix en Charon", "règle le seuil à 90 km/h"), appelle OBLIGATOIREMENT \`configure_user_notifications\` pour appliquer réellement le réglage sur son appareil ! Pour toute préférence générale ou règle à retenir, ajoute aussi \`[[MEMORY_SAVE:{"type":"watcher"|"fact","text":"résumé concis"}]]\`.\n` +
+        `4. **MÉMOIRE LONG-TERME & NOTIFICATIONS ADAPTATIVES** : Si l'utilisateur demande d'activer/couper/régler des notifications (ex: "نبهني كي يفوت كاميو 90", "je ne m'intéresse pas aux alertes GPS, garde seulement vidanges et gasoil", "alerte-moi sur le trafic"), appelle OBLIGATOIREMENT \`configure_user_notifications\` pour mettre à jour ses réglages réels et ses centres d'intérêt ! Pour toute préférence générale ou règle à retenir, ajoute aussi \`[[MEMORY_SAVE:{"type":"watcher"|"fact","text":"résumé concis"}]]\`.\n` +
         `5. **SUGGESTIONS DYNAMIQUES DANS LA LANGUE EXACTE DE L'UTILISATEUR (OBLIGATOIRE)** : À la toute fin de chaque réponse, ajoute UNE ligne technique invisible au format exact \`[[FOLLOWUPS:["question 1","question 2","question 3"]]]\` contenant 3 suggestions courtes, naturelles et vraiment utiles pour continuer, **STRICTEMENT dans la même langue/dialecte que l'utilisateur** (si l'utilisateur parle en Darija/Arabe → suggestions en Darija/Arabe ; si en Français → en Français ; si en Anglais → en Anglais).\n` +
         `Contexte actuel : Onglet="${context.activeTab || 'dashboard'}", Sélection carte=${JSON.stringify(context.selectedMapTrucks || [])}.`;
 
@@ -2595,10 +2776,10 @@ function registerRoutes(app, deps) {
     }
   });
 
-  voiceCompanion = createVoiceCompanion({
-    checkAccess, doFetch, getActiveKeyPool, recordApiHit,
-    buildFleetDataset, haversineKm, resolvePlaceToCoords: resolveDestination, ALGERIA_CITIES,
-    normStr, auditSafety, runAiTurn
+  voiceCompanion = createCompanion({
+    checkAccess, doFetch, buildFleetDataset, haversineKm,
+    resolvePlaceToCoords: resolveDestination, ALGERIA_CITIES, normStr, auditSafety,
+    evaluateWatchMissions: omniEngines.evaluateActiveWatchMissions
   });
   voiceCompanion.registerRoutes(app);
 }
