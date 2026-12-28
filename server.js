@@ -9637,7 +9637,7 @@ app.get('/api/zone-operations/powerbi', async (req, res) => {
         });
       }
     }
-    res.json(rows);
+    return sendPowerBIResponse(req, res, rows, 'zone_operations');
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // ============================================================
@@ -9698,19 +9698,57 @@ async function powerbiAuth(req, res) {
   return true;
 }
 
-async function buildZoneFilter(req, zoneParam) {
-  let { start, end, truck, period } = req.query;
-  const filter = {};
-  
+function sendPowerBIResponse(req, res, rows, filenameBase) {
+  const fmt = String((req.query && req.query.format) || 'json').toLowerCase();
+  if (fmt !== 'csv') return res.json(rows);
+  const arr = Array.isArray(rows) ? rows : [rows];
+  const cols = [];
+  const seen = new Set();
+  arr.forEach((r) => {
+    if (!r || typeof r !== 'object') return;
+    Object.keys(r).forEach((k) => { if (!seen.has(k)) { seen.add(k); cols.push(k); } });
+  });
+  const escCsv = (v) => {
+    if (v === null || v === undefined) return '';
+    const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    return /[",\n\r;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const lines = [cols.map(escCsv).join(';')];
+  arr.forEach((r) => lines.push(cols.map((c) => escCsv(r ? r[c] : '')).join(';')));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filenameBase || 'douroub_api'}_${new Date().toISOString().slice(0, 10)}.csv"`);
+  return res.send('\uFEFF' + lines.join('\r\n'));
+}
+
+function resolvePeriodBounds(query) {
+  let { start, end, period } = query || {};
+  const now = new Date();
   if (period === 'today') {
-    const now = new Date();
     start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
     end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).toISOString();
+  } else if (/^\d+d$/i.test(String(period || ''))) {
+    const days = parseInt(period, 10);
+    start = new Date(now.getTime() - (days - 1) * 86400000).toISOString();
+    end = now.toISOString();
   }
+  return { start, end };
+}
+
+async function buildZoneFilter(req, zoneParam) {
+  const { truck, client, finalClient } = req.query;
+  const { start, end } = resolvePeriodBounds(req.query);
+  const filter = {};
 
   const zoneName = zoneParam || req.query.zone;
   if (zoneName) filter.zoneName = { $regex: decodeURIComponent(zoneName).trim(), $options: 'i' };
   if (truck) filter.truckName = { $regex: truck, $options: 'i' };
+  if (client) {
+    const cZones = (SYSTEM_SETTINGS.customLocations || []).filter((z) => z.clientId === client || String(z.name || '').toLowerCase().includes(String(client).toLowerCase())).map((z) => z.name);
+    filter.$or = [{ clientId: client }, { clientName: { $regex: client, $options: 'i' } }, ...(cZones.length ? [{ zoneName: { $in: cZones } }] : [])];
+  }
+  if (finalClient) {
+    filter.$and = [...(filter.$and || []), { $or: [{ finalClientId: finalClient }, { finalClientName: { $regex: finalClient, $options: 'i' } }] }];
+  }
   if (start || end) {
     filter.entryTime = {};
     if (start) filter.entryTime.$gte = new Date(start).getTime();
@@ -9726,28 +9764,29 @@ app.get('/api/zone-events/powerbi', async (req, res) => {
     const filter = await buildZoneFilter(req, null);
     const events = await ZoneEvent.find(filter).sort({ entryTime: -1 }).limit(10000).lean();
     const now = Date.now();
-    res.json(events.map(e => formatZoneEventForPowerBI(e, now)));
+    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_events');
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-// HISTORICAL — specific zone in URL path (e.g. /powerbi/SITE_DED_BISKRA)
+// HISTORICAL — specific zone in URL path
 app.get('/api/zone-events/powerbi/:zone', async (req, res) => {
   if (!(await powerbiAuth(req, res))) return;
   try {
     const filter = await buildZoneFilter(req, req.params.zone);
     const events = await ZoneEvent.find(filter).sort({ entryTime: -1 }).limit(10000).lean();
     const now = Date.now();
-    res.json(events.map(e => formatZoneEventForPowerBI(e, now)));
+    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_events_' + req.params.zone);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-// LIVE — trucks currently inside, with real elapsed chargement time (no zone filter)
+// LIVE — trucks currently inside
 app.get('/api/zone-events/powerbi-live', async (req, res) => {
   if (!(await powerbiAuth(req, res))) return;
   try {
     const filter = { exitTime: null };
     if (req.query.zone) filter.zoneName = { $regex: req.query.zone, $options: 'i' };
+    if (req.query.truck) filter.truckName = { $regex: req.query.truck, $options: 'i' };
     const events = await ZoneEvent.find(filter).sort({ entryTime: -1 }).lean();
     const now = Date.now();
-    res.json(events.map(e => formatZoneEventForPowerBI(e, now)));
+    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_live');
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // LIVE — specific zone in URL path
@@ -9757,27 +9796,253 @@ app.get('/api/zone-events/powerbi-live/:zone', async (req, res) => {
     const filter = { exitTime: null, zoneName: { $regex: decodeURIComponent(req.params.zone).trim(), $options: 'i' } };
     const events = await ZoneEvent.find(filter).sort({ entryTime: -1 }).lean();
     const now = Date.now();
-    res.json(events.map(e => formatZoneEventForPowerBI(e, now)));
+    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_live_' + req.params.zone);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-// INFO — list all available zones (helps building Power BI URLs)
+// INFO — list all available zones + clients + 12 API endpoints
 app.get('/api/zone-events/powerbi-zones', async (req, res) => {
   if (!(await powerbiAuth(req, res))) return;
   try {
     const zones = await ZoneEvent.distinct('zoneName');
+    const customLocs = Array.isArray(SYSTEM_SETTINGS.customLocations) ? SYSTEM_SETTINGS.customLocations : [];
+    const clients = Array.isArray(SYSTEM_SETTINGS.clients) ? SYSTEM_SETTINGS.clients : [];
+    const base = process.env.RENDER_EXTERNAL_URL || 'https://dedgps.site';
+    if (String(req.query.format || '').toLowerCase() === 'csv') {
+      const rows = customLocs.map((z) => {
+        const ctx = resolveZoneClientContext(z.name);
+        return { Zone: z.name, Type: z.type || 'client', Role: z.role || (z.finalClientId ? 'delivery' : 'loading'), Client: ctx.clientName || '', Client_Final: ctx.finalClientName || '', Latitude: z.lat, Longitude: z.lng, Rayon_m: z.radius || 500 };
+      });
+      return sendPowerBIResponse(req, res, rows, 'zones_referentiel');
+    }
     res.json({
-      token: POWERBI_TOKEN,
-      base: process.env.RENDER_EXTERNAL_URL || 'https://dedgps.site',
-      availableZones: zones.sort(),
+      base, availableZones: zones.sort(),
+      configuredZonesCount: customLocs.length, clientsCount: clients.length,
+      zones: customLocs.map((z) => ({ name: z.name, type: z.type || 'client', role: z.role || (z.finalClientId ? 'delivery' : 'loading'), lat: z.lat, lng: z.lng, radius: z.radius || 500, ...resolveZoneClientContext(z.name) })),
       endpoints: {
-        allZones:    `https://dedgps.site/api/zone-events/powerbi?token=${POWERBI_TOKEN}`,
-        byZone:      `https://dedgps.site/api/zone-events/powerbi/ZONE_NAME?token=${POWERBI_TOKEN}`,
-        live:        `https://dedgps.site/api/zone-events/powerbi-live?token=${POWERBI_TOKEN}`,
-        liveByZone:  `https://dedgps.site/api/zone-events/powerbi-live/ZONE_NAME?token=${POWERBI_TOKEN}`,
-        withDates:   `https://dedgps.site/api/zone-events/powerbi/ZONE_NAME?token=${POWERBI_TOKEN}&start=2026-01-01&end=2026-12-31`
+        zoneEvents: `${base}/api/zone-events/powerbi?token=...`,
+        zoneLive: `${base}/api/zone-events/powerbi-live?token=...`,
+        zoneOperations: `${base}/api/zone-operations/powerbi?token=...`,
+        missions: `${base}/api/powerbi/missions?token=...`,
+        missionLegs: `${base}/api/powerbi/missions?mode=legs&token=...`,
+        clients: `${base}/api/powerbi/clients?token=...`,
+        fleet: `${base}/api/powerbi/fleet?token=...`,
+        drivers: `${base}/api/powerbi/drivers?token=...`,
+        maintenance: `${base}/api/powerbi/maintenance?token=...`,
+        refuels: `${base}/api/powerbi/refuels?token=...`,
+        speeding: `${base}/api/powerbi/speeding?token=...`,
+        kpiSummary: `${base}/api/powerbi/kpi-summary?token=...`
       },
-      streaming: POWERBI_PUSH_URL ? '✅ Real-time push configured' : '⚠️ Not configured — set POWERBI_PUSH_URL env var for real-time streaming'
+      streaming: POWERBI_PUSH_URL ? '✅ Real-time push configured' : '⚠️ Not configured'
     });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ════════════════════════════════════════════════════════════════
+// 📊 POWER BI ENTERPRISE API SUITE — 8 ADDITIONAL FEEDS (JSON + CSV)
+// ════════════════════════════════════════════════════════════════
+app.get('/api/powerbi/missions', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const { truck, client, finalClient, status, mode } = req.query;
+    const { start, end } = resolvePeriodBounds(req.query);
+    const filter = { eventType: 'mission_start' };
+    if (truck) filter.truckName = { $regex: truck, $options: 'i' };
+    if (status) filter.status = status;
+    if (client) filter.$or = [{ clientId: client }, { clientName: { $regex: client, $options: 'i' } }];
+    if (finalClient) filter.$and = [{ $or: [{ finalClientId: finalClient }, { finalClientName: { $regex: finalClient, $options: 'i' } }] }];
+    if (start || end) { filter.timestamp = {}; if (start) filter.timestamp.$gte = new Date(start); if (end) filter.timestamp.$lte = new Date(end); }
+    const list = await FleetAssignmentHistory.find(filter).sort({ timestamp: -1 }).limit(5000).lean();
+    if (String(mode || '').toLowerCase() === 'legs') {
+      const legRows = [];
+      list.forEach((m) => {
+        const legs = Array.isArray(m.legs) && m.legs.length ? m.legs : [{ seq: 1, type: 'loading', zoneName: m.origin }, { seq: 2, type: 'delivery', zoneName: m.destination }];
+        legs.forEach((l, idx) => legRows.push({
+          Mission_ID: m.historyId, Ordre: m.orderRef || '', Source: m.isAutoDetected ? 'Auto-GPS' : 'Planifiée',
+          Statut_Mission: m.status, Camion: m.truckName || '', Chauffeur: m.driverName || '', Remorque: m.trailerPlate || '',
+          Etape_Num: l.seq || (idx + 1), Type_Etape: l.type || 'stop', Zone_Etape: l.zoneName || '',
+          Client: l.clientName || m.clientName || '', Client_Final: l.finalClientName || m.finalClientName || '',
+          Entree: l.enteredAt ? new Date(l.enteredAt).toISOString() : '', Sortie: l.exitedAt ? new Date(l.exitedAt).toISOString() : '',
+          Duree_Min: l.dwellMinutes || 0, Odometre: l.odometer || 0, Note: l.note || ''
+        }));
+      });
+      return sendPowerBIResponse(req, res, legRows, 'missions_etapes');
+    }
+    const rows = list.map((m) => ({
+      Mission_ID: m.historyId, Ordre: m.orderRef || '', Source: m.isAutoDetected ? 'Auto-GPS' : 'Planifiée',
+      Statut: m.status, Phase: m.currentPhase || '', Camion: m.truckName || '', Plaque: m.truckPlate || '',
+      Chauffeur: m.driverName || '', Remorque: m.trailerPlate || '', Client: m.clientName || '', Client_Final: m.finalClientName || '',
+      Origine: m.origin || '', Destination: m.destination || '', Fret: m.cargo || '',
+      Nb_Etapes: Array.isArray(m.legs) ? m.legs.length : 2,
+      Parcours_Complet: (Array.isArray(m.legs) && m.legs.length ? m.legs.map((l) => l.finalClientName || l.zoneName).filter(Boolean).join(' -> ') : `${m.origin || ''} -> ${m.destination || ''}`),
+      Date_Debut: m.startDate ? new Date(m.startDate).toISOString() : '', Date_Fin: m.endDate ? new Date(m.endDate).toISOString() : '',
+      Km_Depart: m.startOdometer || 0, Km_Fin: m.endOdometer || 0, Distance_Km: m.distanceKm || m.estimatedDistanceKm || 0,
+      Notes: m.notes || '', Par: m.performedBy || ''
+    }));
+    sendPowerBIResponse(req, res, rows, 'missions');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/clients', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const clients = Array.isArray(SYSTEM_SETTINGS.clients) ? SYSTEM_SETTINGS.clients : [];
+    const zones = Array.isArray(SYSTEM_SETTINGS.customLocations) ? SYSTEM_SETTINGS.customLocations : [];
+    const since30 = Date.now() - 30 * 86400000;
+    const [zEvs, mEvs] = await Promise.all([
+      ZoneEvent.find({ entryTime: { $gte: since30 } }).select('zoneName clientId finalClientId').lean(),
+      FleetAssignmentHistory.find({ eventType: 'mission_start', timestamp: { $gte: new Date(since30) } }).select('clientId finalClientId').lean()
+    ]);
+    const rows = [];
+    clients.forEach((c) => {
+      const cZone = zones.find((z) => z.clientId === c.id && !z.finalClientId);
+      rows.push({
+        Client_ID: c.id, Client_Parent: c.name, Client_Final: '', Niveau: 'Parent', Role: (cZone && cZone.role) || 'loading',
+        Wilaya: c.wilaya || '', Adresse: c.address || '', Telephone: c.phone || '',
+        Zone_GPS: (cZone && cZone.name) || c.name, Latitude: c.lat || (cZone && cZone.lat) || null, Longitude: c.lng || (cZone && cZone.lng) || null,
+        Rayon_m: c.radius || (cZone && cZone.radius) || 500, Has_GPS: Boolean((c.lat && c.lng) || cZone),
+        Visites_30j: zEvs.filter((e) => e.clientId === c.id || (cZone && e.zoneName === cZone.name)).length,
+        Missions_30j: mEvs.filter((m) => m.clientId === c.id).length
+      });
+      (c.finalClients || []).forEach((fc) => {
+        const fZone = zones.find((z) => z.finalClientId === fc.id);
+        rows.push({
+          Client_ID: fc.id, Client_Parent: c.name, Client_Final: fc.name, Niveau: 'Client Final', Role: fc.role || (fZone && fZone.role) || 'delivery',
+          Wilaya: fc.wilaya || c.wilaya || '', Adresse: fc.address || '', Telephone: fc.phone || '',
+          Zone_GPS: (fZone && fZone.name) || fc.name, Latitude: fc.lat || (fZone && fZone.lat) || null, Longitude: fc.lng || (fZone && fZone.lng) || null,
+          Rayon_m: fc.radius || (fZone && fZone.radius) || 500, Has_GPS: Boolean((fc.lat && fc.lng) || fZone),
+          Visites_30j: zEvs.filter((e) => e.finalClientId === fc.id || (fZone && e.zoneName === fZone.name)).length,
+          Missions_30j: mEvs.filter((m) => m.finalClientId === fc.id).length
+        });
+      });
+    });
+    sendPowerBIResponse(req, res, rows, 'clients_correlations');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/fleet', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const [trucks, drivers, trailers] = await Promise.all([Truck.find({}).lean(), Driver.find({}).lean(), Trailer.find({}).lean()]);
+    const drvByDev = new Map(); drivers.forEach((d) => { if (d.assignedTruckDeviceId) drvByDev.set(String(d.assignedTruckDeviceId), d); });
+    const trlByDev = new Map(); trailers.forEach((t) => { if (t.attachedTruckDeviceId) trlByDev.set(String(t.attachedTruckDeviceId), t); });
+    const qTruck = String(req.query.truck || '').trim().toLowerCase();
+    const rows = trucks.filter((t) => !qTruck || String(t.truckName || '').toLowerCase().includes(qTruck)).map((t) => {
+      const d = drvByDev.get(String(t.deviceId));
+      const tr = trlByDev.get(String(t.deviceId));
+      return {
+        Device_ID: t.deviceId, Camion: t.truckName || t.deviceId, Immatriculation: t.immatriculation || '', Chassis: t.chassisNumber || '',
+        Situation: t.situation || 'disponible', Chauffeur: (d && d.name) || t.driverName || '', Tel_Chauffeur: (d && d.phone) || t.driverPhone || '',
+        Statut_Chauffeur: (d && d.situation) || '', Remorque: (tr && tr.immatriculation) || t.trailer || '', Type_Remorque: (tr && tr.type) || t.trailerType || '',
+        Vitesse_kmh: Number(t.speed) || 0, Carburant_L: Math.round(Number(t.lastFuelLiters) || 0), Carburant_Pct: Math.round(Number(t.lastFuelPercent) || 0),
+        Odometre_Km: Math.round(Number(t.odometer || t.manualOdometer) || 0), Zone_Actuelle: t.zone || '',
+        Mission_Active: t.currentMissionId || '', Origine: t.currentOrigin || '', Destination: t.currentDestination || '',
+        Latitude: t.lat || null, Longitude: t.lng || null, Derniere_MAJ: t.lastUpdate ? new Date(t.lastUpdate).toISOString() : ''
+      };
+    });
+    sendPowerBIResponse(req, res, rows, 'flotte_dispo');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/drivers', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    if (String(req.query.includeHistory || '').toLowerCase() === 'true') {
+      const { start, end } = resolvePeriodBounds(req.query);
+      const filter = {};
+      if (req.query.truck) filter.truckName = { $regex: req.query.truck, $options: 'i' };
+      if (start || end) { filter.timestamp = {}; if (start) filter.timestamp.$gte = new Date(start); if (end) filter.timestamp.$lte = new Date(end); }
+      const hist = await FleetAssignmentHistory.find(filter).sort({ timestamp: -1 }).limit(5000).lean();
+      return sendPowerBIResponse(req, res, hist.map((h) => ({
+        Date: h.timestamp ? new Date(h.timestamp).toISOString() : '', Type_Evenement: h.eventType, Entite: h.entityType || '',
+        Chauffeur: h.driverName || '', Camion: h.truckName || '', De_Camion: h.fromTruckName || '', Vers_Camion: h.toTruckName || '',
+        Situation_Avant: h.previousSituation || '', Situation_Apres: h.newSituation || '', Remorque: h.trailerPlate || '',
+        Statut: h.status || '', Notes: h.notes || '', Par: h.performedBy || ''
+      })), 'historique_chauffeurs');
+    }
+    const filter = req.query.situation ? { situation: req.query.situation } : {};
+    const list = await Driver.find(filter).sort({ name: 1 }).lean();
+    sendPowerBIResponse(req, res, list.map((d) => ({
+      Driver_ID: d.driverId, Nom: d.name, Telephone: d.phone || '', Situation: d.situation || 'disponible',
+      Camion_Affecte: d.assignedTruckName || '', Remorque: d.assignedTrailer || '', Permis: d.licenseNumber || '',
+      Categorie: d.licenseCategory || '', Expiration_Permis: d.licenseExpiry ? new Date(d.licenseExpiry).toISOString().slice(0, 10) : '',
+      Notes: d.notes || ''
+    })), 'chauffeurs');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/maintenance', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const { start, end } = resolvePeriodBounds(req.query);
+    const filter = {};
+    if (req.query.truck) filter.truckName = { $regex: req.query.truck, $options: 'i' };
+    if (req.query.type) filter.type = { $regex: req.query.type, $options: 'i' };
+    if (start || end) { filter.date = {}; if (start) filter.date.$gte = new Date(start); if (end) filter.date.$lte = new Date(end); }
+    const list = await Maintenance.find(filter).sort({ date: -1 }).limit(5000).lean();
+    sendPowerBIResponse(req, res, list.map((m) => ({
+      Date: m.date ? new Date(m.date).toISOString() : '', Camion: m.truckName || '', Type: m.type || '',
+      Statut: m.status || '', Odometre: m.odometer || 0, Atelier_Lieu: m.location || '', Cout_DA: m.cost || 0,
+      Technicien: m.technician || '', Auto: m.isAuto ? 'Oui' : 'Non', Verifie: m.verified ? 'Oui' : 'Non', Note: m.note || ''
+    })), 'maintenance_vidanges');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/refuels', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const { start, end } = resolvePeriodBounds(req.query);
+    const filter = {};
+    if (req.query.truck) filter.truckName = { $regex: req.query.truck, $options: 'i' };
+    if (req.query.isInternal === 'true' || req.query.isInternal === 'false') filter.isInternal = req.query.isInternal === 'true';
+    if (start || end) { filter.timestamp = {}; if (start) filter.timestamp.$gte = new Date(start); if (end) filter.timestamp.$lte = new Date(end); }
+    const list = await Refuel.find(filter).sort({ timestamp: -1 }).limit(5000).lean();
+    sendPowerBIResponse(req, res, list.map((r) => ({
+      Date: r.timestamp ? new Date(r.timestamp).toISOString() : '', Camion: r.truckName || '',
+      Litres_Ajoutes: Math.round(Number(r.addedLiters) || 0), Avant_L: Math.round(Number(r.oldLevel) || 0),
+      Apres_L: Math.round(Number(r.newLevel) || 0), Lieu: r.locationRaw || '',
+      Type_Station: r.isInternal ? 'Site Interne' : 'Externe', Source: r.source || ''
+    })), 'gasoil_pleins');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/speeding', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const { start, end } = resolvePeriodBounds(req.query);
+    const filter = {};
+    if (req.query.truck) filter.truckName = { $regex: req.query.truck, $options: 'i' };
+    if (start || end) { filter.timestamp = {}; if (start) filter.timestamp.$gte = new Date(start); if (end) filter.timestamp.$lte = new Date(end); }
+    const list = await SpeedViolation.find(filter).sort({ timestamp: -1 }).limit(5000).lean();
+    sendPowerBIResponse(req, res, list.map((v) => ({
+      Date: v.timestamp ? new Date(v.timestamp).toISOString() : '', Camion: v.truckName || '',
+      Vitesse_kmh: v.speed || 0, Limite_kmh: v.limit || 90, Duree_Min: v.durationMinutes || 0,
+      Lieu: v.locationName || '', Latitude: v.lat || null, Longitude: v.lng || null
+    })), 'exces_vitesse');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/kpi-summary', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const since30 = new Date(Date.now() - 30 * 86400000);
+    const [trucks, drivers, trailers, inZone, activeMissions, refuels30, maint30, speed30] = await Promise.all([
+      Truck.countDocuments({}), Driver.countDocuments({}), Trailer.countDocuments({}),
+      ZoneEvent.countDocuments({ exitTime: null }),
+      FleetAssignmentHistory.countDocuments({ eventType: 'mission_start', status: 'active' }),
+      Refuel.aggregate([{ $match: { timestamp: { $gte: since30 } } }, { $group: { _id: null, totalL: { $sum: '$addedLiters' }, count: { $sum: 1 } } }]),
+      Maintenance.countDocuments({ date: { $gte: since30 } }),
+      SpeedViolation.countDocuments({ timestamp: { $gte: since30 } })
+    ]);
+    const clients = Array.isArray(SYSTEM_SETTINGS.clients) ? SYSTEM_SETTINGS.clients : [];
+    const totalFC = clients.reduce((s, c) => s + ((c.finalClients && c.finalClients.length) || 0), 0);
+    const kpi = {
+      Timestamp: new Date().toISOString(), Total_Camions: trucks, Total_Chauffeurs: drivers, Total_Remorques: trailers,
+      Camions_En_Zone_Live: inZone, Missions_Actives: activeMissions,
+      Clients_Parents: clients.length, Clients_Finaux: totalFC, Zones_GPS: (SYSTEM_SETTINGS.customLocations || []).length,
+      Gasoil_30j_Litres: Math.round((refuels30[0] && refuels30[0].totalL) || 0), Pleins_30j: (refuels30[0] && refuels30[0].count) || 0,
+      Interventions_30j: maint30, Exces_Vitesse_30j: speed30
+    };
+    sendPowerBIResponse(req, res, kpi, 'kpi_summary');
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post('/api/refuels/nightly-reconcile', checkAccess, async (req, res) => {

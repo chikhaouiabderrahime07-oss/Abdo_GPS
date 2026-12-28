@@ -133,9 +133,12 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function toast(m, t) { if (window.showToast) window.showToast(m, t || 'info'); }
-  function baseUrl() { return (typeof FLEET_CONFIG !== 'undefined' && FLEET_CONFIG.API && FLEET_CONFIG.API.baseUrl) || ''; }
-  function accessCode() { return localStorage.getItem('fleetAccessCode') || (window.ui && window.ui.currentCode) || ''; }
+  function toast(m, t) {
+    if (window.showToast) window.showToast(m, t || 'info');
+    else if (window.ZMC && typeof window.ZMC.toast === 'function') window.ZMC.toast(m, t || 'info');
+  }
+  function baseUrl() { return (typeof FLEET_CONFIG !== 'undefined' && FLEET_CONFIG.API && FLEET_CONFIG.API.baseUrl) || localStorage.getItem('fleetServerUrl') || ''; }
+  function accessCode() { return localStorage.getItem('fleetAccessCode') || (window.ui && window.ui.currentCode) || (window.ZMC && window.ZMC.getCode && window.ZMC.getCode()) || ''; }
 
   function resolveEffectiveTheme() {
     if (S.theme && S.theme !== 'auto') return S.theme;
@@ -382,6 +385,12 @@
   }
 
   function openAppTab(tabKey) {
+    if (window.ZMC && !window.ui) {
+      var zTabs = ['live', 'missions', 'operations', 'clients', 'history', 'fleet', 'analytics', 'powerbi', 'gps'];
+      if (zTabs.indexOf(tabKey) >= 0 && typeof window.ZMC.switchTab === 'function') { window.ZMC.switchTab(tabKey); return; }
+      window.open('/?tab=' + encodeURIComponent(tabKey || 'dashboard'), '_blank', 'noopener');
+      return;
+    }
     var map = { map: 'byWilaya', dashboard: 'dashboard', vidange: 'vidangePageSection', reports_gasoil: 'reports', maintenance: 'maintenanceSection', disponibilite: 'disponibiliteSection', settings: 'settings' };
     var target = map[tabKey] || tabKey || 'dashboard';
     if (typeof switchTab === 'function') switchTab(target);
@@ -1231,6 +1240,9 @@
     try { if (window.VidangeCenter && typeof window.VidangeCenter.syncAll === 'function') window.VidangeCenter.syncAll(); } catch (_) {}
     try { if (window.MaintenanceHub && typeof window.MaintenanceHub.refresh === 'function') window.MaintenanceHub.refresh(); } catch (_) {}
     try { if (typeof window.loadDriverScoring === 'function') window.loadDriverScoring(); } catch (_) {}
+    try { if (window.ZMC && typeof window.ZMC.refreshAll === 'function') window.ZMC.refreshAll(); } catch (_) {}
+    try { if (window.ZMC && typeof window.ZMC.loadMissionsLive === 'function') window.ZMC.loadMissionsLive(); } catch (_) {}
+    try { if (window.ZMC && typeof window.ZMC.loadClientsHub === 'function') window.ZMC.loadClientsHub(); } catch (_) {}
   }
 
   async function execProposal(msgIdx, actIdx) {

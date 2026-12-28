@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="fr" data-theme="dark">
+<html lang="fr" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Douroub FleetOS — Zone Mission Control</title>
+  <script>(function(){try{var t=localStorage.getItem('zmc_theme')||'light';document.documentElement.dataset.theme=t;}catch(_){}})();</script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
@@ -211,51 +212,61 @@
     .pane-sub { font-size: 12px; color: var(--text-2); margin-top: 2px; }
     .pane-actions { display: flex; gap: 8px; align-items: center; }
 
-    /* KPI STRIP */
-    .kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px,1fr)); gap: 10px; margin: 16px 20px 0; }
+    /* KPI STRIP — REWORKED MODERN EXECUTIVE CARDS */
+    .kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr)); gap: 12px; margin: 16px 20px 0; }
     .kpi-card {
       background: var(--bg-card); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 12px 14px;
+      border-radius: 14px; padding: 14px 16px; position: relative; overflow: hidden;
+      box-shadow: var(--shadow-sm); transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
     }
-    .kpi-val { font-size: 24px; font-weight: 800; font-family: var(--mono); }
-    .kpi-label { font-size: 10px; color: var(--text-2); text-transform: uppercase; letter-spacing: .6px; margin-top: 2px; }
+    .kpi-card::after { content:''; position:absolute; top:0; left:0; right:0; height:3px; background:linear-gradient(90deg,var(--teal),var(--purple)); opacity:.65; }
+    .kpi-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); border-color: var(--border-2); }
+    .kpi-val { font-size: 26px; font-weight: 900; font-family: var(--mono); letter-spacing: -0.5px; line-height: 1.1; }
+    .kpi-label { font-size: 10px; color: var(--text-3); text-transform: uppercase; letter-spacing: .7px; margin-top: 4px; font-weight: 700; }
 
     /* SECTION HEADER */
     .section-hdr {
-      display: flex; align-items: center; gap: 10px;
-      margin-bottom: 12px; padding-bottom: 10px;
-      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      margin-bottom: 12px; padding: 10px 14px; border-radius: 12px;
+      background: var(--bg-card); border: 1px solid var(--border); box-shadow: var(--shadow-sm);
     }
-    .section-hdr-title { font-size: 13px; font-weight: 700; color: var(--text); }
-    .section-hdr-sub { font-size: 11px; color: var(--text-2); margin-left: auto; }
+    .section-hdr-title { font-size: 13px; font-weight: 800; color: var(--text); display:flex; align-items:center; gap:8px; }
+    .section-hdr-sub { font-size: 11px; color: var(--text-2); margin-left: auto; display:flex; align-items:center; gap:8px; }
 
     /* COMPACT GRID */
-    .compact-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-      gap: 8px;
-    }
+    .compact-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 12px; }
 
-    /* LIVE TRUCK CARD */
+    /* LIVE TRUCK CARD — FULL REWORK */
     .live-card {
       background: var(--bg-card); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 12px; cursor: pointer;
-      transition: all 0.2s; position: relative; overflow: hidden;
+      border-radius: 14px; padding: 14px 15px; cursor: default;
+      transition: all 0.2s ease; position: relative; overflow: hidden; box-shadow: var(--shadow-sm);
+      display: flex; flex-direction: column; gap: 6px;
     }
-    .live-card::before {
-      content: ''; position: absolute; left: 0; top: 0; bottom: 0;
-      width: 3px; background: var(--teal);
-    }
-    .live-card:hover { border-color: var(--border-2); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
-    .live-card .lc-truck { font-size: 13px; font-weight: 700; color: var(--text); }
-    .live-card .lc-zone { font-size: 11px; color: var(--teal); font-weight: 600; margin-top: 2px; }
-    .live-card .lc-timer { font-family: var(--mono); font-size: 18px; font-weight: 700; color: var(--green); margin: 6px 0 2px; }
-    .live-card .lc-entry { font-size: 10px; color: var(--text-3); }
-    .live-card .lc-op { font-size: 10px; color: var(--purple); margin-top: 3px; font-weight: 600; }
-    .live-card.late::before { background: var(--red); }
+    .live-card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: linear-gradient(180deg, var(--teal), var(--blue)); }
+    .live-card:hover { border-color: var(--teal); transform: translateY(-2px); box-shadow: var(--shadow); }
+    .live-card .lc-truck { font-size: 14px; font-weight: 800; color: var(--text); display:flex; align-items:center; gap:6px; }
+    .live-card .lc-zone { font-size: 11px; color: var(--teal); font-weight: 700; display:flex; align-items:center; gap:5px; }
+    .live-card .lc-timer { font-family: var(--mono); font-size: 20px; font-weight: 800; color: var(--green); letter-spacing: -0.5px; }
+    .live-card .lc-entry { font-size: 11px; color: var(--text-3); }
+    .live-card .lc-op { font-size: 11px; color: var(--purple); font-weight: 700; background: var(--purple-dim); padding: 3px 8px; border-radius: 7px; display:inline-flex; align-items:center; gap:5px; width:fit-content; }
+    .live-card.late::before { background: linear-gradient(180deg, #ef4444, #dc2626); }
     .live-card.late .lc-timer { color: var(--red); }
-    .live-card.warning::before { background: var(--orange); }
+    .live-card.warning::before { background: linear-gradient(180deg, #f59e0b, #ea580c); }
     .live-card.warning .lc-timer { color: var(--orange); }
+    .zmc-dwell-bar { height: 5px; width: 100%; border-radius: 99px; background: var(--bg-3); overflow: hidden; margin: 2px 0; }
+    .zmc-dwell-fill { height: 100%; border-radius: 99px; transition: width .4s ease; }
+    .zmc-ai-btn { background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; border: none; border-radius: 7px; padding: 4px 8px; font-size: 10px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; transition: transform .15s, opacity .15s; }
+    .zmc-ai-btn:hover { transform: translateY(-1px); opacity: .92; }
+    .zmc-pill { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:99px; font-size:10px; font-weight:700; }
+    .zmc-mission-card, .zmc-client-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px 16px; box-shadow: var(--shadow-sm); transition: all .2s ease;
+    }
+    .zmc-mission-card:hover, .zmc-client-card:hover { border-color: var(--teal); box-shadow: var(--shadow); transform: translateY(-1px); }
+    .zmc-leg-chip { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:9px; font-size:11px; font-weight:700; white-space:nowrap; }
+    .pb-ep-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display:flex; flex-direction:column; gap:8px; box-shadow: var(--shadow-sm); transition: border-color .15s; }
+    .pb-ep-card:hover { border-color: var(--teal); }
 
     /* OPERATION PLANNING BOARD */
     .op-board { display: flex; flex-direction: column; gap: 10px; }
@@ -675,7 +686,9 @@
 })();
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script src="config.js?v=1"></script>
 <script src="frontend-core.js?v=1"></script>
+<script src="frontend-ai.js?v=3" defer></script>
 <!-- LOGIN SCREEN (hidden — auto-login via localStorage) -->
 <div id="loginScreen" style="display:none;">
   <div class="login-box">
@@ -709,8 +722,10 @@
     <div class="hdr-right">
       <div class="live-badge"><div class="live-dot"></div>LIVE</div>
       <div class="refresh-indicator"><i class="fa-solid fa-clock-rotate-left"></i> <span id="lastRefreshTime">--:--:--</span></div>
-      <button class="hdr-btn" onclick="window.location.href='/'" title="Retourner à la carte principale"><i class="fa-solid fa-arrow-left"></i></button>
-      <button class="hdr-btn" onclick="ZMC.openNewOp()"><i class="fa-solid fa-plus"></i> Nouvelle Opération</button>
+      <button class="hdr-btn" onclick="window.location.href='/'" title="Retourner à l'app principale"><i class="fa-solid fa-arrow-left"></i> App</button>
+      <button class="hdr-btn" onclick="ZMC.openQuickMissionModal()" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-route"></i> + Mission</button>
+      <button class="hdr-btn" onclick="ZMC.openNewOp()"><i class="fa-solid fa-plus"></i> + Opération</button>
+      <button class="hdr-btn" onclick="if(window.FleetAIChat)FleetAIChat.openFromHeader()" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border:none;font-weight:800;box-shadow:0 3px 10px rgba(99,102,241,0.3);" title="Ouvrir le même Douroub AI que l'app principale"><i class="fa-solid fa-robot"></i> Douroub AI</button>
       <button class="hdr-btn" onclick="ZMC.toggleTheme()" id="themeBtn" title="Changer thème"><i class="fa-solid fa-circle-half-stroke"></i></button>
       <button class="hdr-btn" onclick="ZMC.refreshAll()" title="Actualiser tout"><i class="fa-solid fa-rotate-right"></i></button>
     </div>
@@ -781,9 +796,16 @@
           <i class="fa-solid fa-tower-broadcast"></i> Live
           <span class="nav-badge" id="liveCount">0</span>
         </div>
+        <div class="top-tab" data-tab="missions" onclick="ZMC.switchTab('missions')">
+          <i class="fa-solid fa-route" style="color:var(--green);"></i> Missions
+          <span class="nav-badge" id="missionsCount" style="background:var(--green);color:#fff;">0</span>
+        </div>
         <div class="top-tab" data-tab="operations" onclick="ZMC.switchTab('operations')">
           <i class="fa-solid fa-clipboard-list"></i> Opérations
           <span class="nav-badge" id="opsCount" style="display:none;">0</span>
+        </div>
+        <div class="top-tab" data-tab="clients" onclick="ZMC.switchTab('clients')">
+          <i class="fa-solid fa-building" style="color:var(--purple);"></i> Clients &amp; Zones
         </div>
         <div class="top-tab" data-tab="history" onclick="ZMC.switchTab('history')">
           <i class="fa-solid fa-clock-rotate-left"></i> Historique
@@ -854,6 +876,73 @@
         <div class="pane-scroll" style="padding-top:14px;">
           <!-- Zone groups -->
           <div id="liveContent"><div class="empty-state"><i class="fa-solid fa-satellite-dish"></i><p>Chargement des données live...</p></div></div>
+        </div>
+      </div>
+
+      <!-- ══════ TAB: MISSIONS MULTI-ÉTAPES (AUTO-GPS + PLANIFIÉES) ══════ -->
+      <div class="tab-pane" id="tabMissions">
+        <div class="pane-header">
+          <div>
+            <div class="pane-title"><i class="fa-solid fa-route" style="color:var(--green);"></i> Missions Multi-Étapes (Auto-GPS &amp; Planifiées)</div>
+            <div class="pane-sub">Suivi en direct : Client chargement (Guedila) → Vidange / Arrêt / Gasoil → Client Final A → Client Final B</div>
+          </div>
+          <div class="pane-actions" style="flex-wrap:wrap;">
+            <select id="missStatusFilter" class="sb-select" style="width:auto;" onchange="ZMC.renderMissionsBoard()">
+              <option value="active">🟢 En cours</option>
+              <option value="all">📋 Toutes</option>
+              <option value="auto">🤖 Auto-GPS uniquement</option>
+              <option value="manual">🗓️ Planifiées</option>
+              <option value="completed">✅ Terminées</option>
+            </select>
+            <select id="missClientFilter" class="sb-select" style="width:auto;min-width:140px;" onchange="ZMC.renderMissionsBoard()">
+              <option value="">Tous Clients</option>
+            </select>
+            <input type="text" id="missSearch" class="sb-input" style="width:170px;" placeholder="Camion, chauffeur, lieu..." oninput="ZMC.renderMissionsBoard()">
+            <button class="zmc-ai-btn" onclick="ZMC.askAI('Analyse toutes les missions actives et auto-détectées aujourd\\'hui : camions en cours, clients desservis, étapes vidange/arrêts et retards éventuels.')"><i class="fa-solid fa-robot"></i> Analyse IA</button>
+            <button class="hdr-btn" onclick="ZMC.openQuickMissionModal()" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-plus"></i> Planifier</button>
+            <button class="hdr-btn" onclick="ZMC.loadMissionsLive()"><i class="fa-solid fa-arrows-rotate"></i></button>
+          </div>
+        </div>
+        <div class="kpi-strip">
+          <div class="kpi-card"><div class="kpi-val" id="mkpiActive" style="color:var(--green);">0</div><div class="kpi-label">Missions Actives</div></div>
+          <div class="kpi-card"><div class="kpi-val" id="mkpiAuto" style="color:var(--purple);">0</div><div class="kpi-label">Auto-GPS</div></div>
+          <div class="kpi-card"><div class="kpi-val" id="mkpiMulti" style="color:var(--orange);">0</div><div class="kpi-label">Multi-Étapes (&ge;3)</div></div>
+          <div class="kpi-card"><div class="kpi-val" id="mkpiDone" style="color:var(--teal);">0</div><div class="kpi-label">Clôturées (récentes)</div></div>
+        </div>
+        <div class="pane-scroll" style="padding-top:14px;">
+          <div id="missionsBoardContent" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="empty-state"><i class="fa-solid fa-route"></i><p>Chargement des missions multi-étapes...</p></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══════ TAB: CLIENTS & ZONES GPS ══════ -->
+      <div class="tab-pane" id="tabClients">
+        <div class="pane-header">
+          <div>
+            <div class="pane-title"><i class="fa-solid fa-building" style="color:var(--purple);"></i> Hub Clients, Clients Finaux &amp; Zones GPS</div>
+            <div class="pane-sub">Corrélations Client ↔ Sous-Client, coordonnées géofencing Auto-Mission et import Excel massif</div>
+          </div>
+          <div class="pane-actions" style="flex-wrap:wrap;">
+            <input type="text" id="clSearch" class="sb-input" style="width:180px;" placeholder="Rechercher client, wilaya..." oninput="ZMC.renderClientsBoard()">
+            <button class="hdr-btn" onclick="ZMC.openQuickClientModal()" style="background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-plus"></i> Client / Final</button>
+            <button class="hdr-btn" onclick="document.getElementById('zmcClientExcel').click()" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-file-excel"></i> Import Excel</button>
+            <input type="file" id="zmcClientExcel" accept=".xlsx,.csv,.tsv" style="display:none;" onchange="ZMC.importClientsExcel(this.files[0]);this.value='';">
+            <button class="hdr-btn" onclick="ZMC.downloadClientsTemplate()"><i class="fa-solid fa-download"></i> Modèle</button>
+            <button class="hdr-btn" onclick="ZMC.geocodeClientGaps()" style="color:var(--orange);border-color:rgba(245,158,11,0.35);font-weight:700;"><i class="fa-solid fa-wand-magic-sparkles"></i> IA Compléter GPS</button>
+            <button class="zmc-ai-btn" onclick="ZMC.askAI('Fais un audit complet de mes Clients, Clients Finaux et zones GPS : liste ceux qui ont des coordonnées manquantes et ceux les plus visités.')"><i class="fa-solid fa-robot"></i> Audit IA</button>
+          </div>
+        </div>
+        <div class="kpi-strip">
+          <div class="kpi-card"><div class="kpi-val" id="ckpiParents" style="color:var(--purple);">0</div><div class="kpi-label">Clients Parents</div></div>
+          <div class="kpi-card"><div class="kpi-val" id="ckpiFinals" style="color:var(--green);">0</div><div class="kpi-label">Clients Finaux</div></div>
+          <div class="kpi-card"><div class="kpi-val" id="ckpiZones" style="color:var(--teal);">0</div><div class="kpi-label">Zones GPS Liées</div></div>
+          <div class="kpi-card"><div class="kpi-val" id="ckpiMissing" style="color:var(--orange);">0</div><div class="kpi-label">Sans Coords GPS</div></div>
+        </div>
+        <div class="pane-scroll" style="padding-top:14px;">
+          <div id="clientsBoardContent" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px;">
+            <div class="empty-state"><i class="fa-solid fa-building"></i><p>Chargement des clients &amp; zones...</p></div>
+          </div>
         </div>
       </div>
 
@@ -1077,18 +1166,38 @@
                 <div class="pb-section-title"><i class="fa-solid fa-wand-magic-sparkles" style="color:var(--teal);"></i> Constructeur d'URL Sur Mesure</div>
                 <div class="pb-filter-grid" style="grid-template-columns:1fr 1fr;">
                   <div class="form-group" style="margin:0;">
-                    <label class="form-label">Type de données</label>
+                    <label class="form-label">Type de données (12 Flux API)</label>
                     <select id="pbType" class="form-control" onchange="ZMC.onPBTypeChange()">
-                      <option value="zone-events/powerbi">📚 Mouvements & Historique (Toutes les entrées/sorties)</option>
-                      <option value="zone-events/powerbi-live">🟢 Statut Live (Uniquement les camions à l'intérieur MAINTENANT)</option>
-                      <option value="zone-operations/powerbi">📍 Opérations (Suivi des missions planifiées)</option>
-                      <option value="zone-events/powerbi-zones">🗺️ Référentiel (Liste des zones existantes)</option>
+                      <optgroup label="📍 Zones & Opérations">
+                        <option value="zone-events/powerbi">📚 Mouvements & Historique Zones (Entrées/Sorties)</option>
+                        <option value="zone-events/powerbi-live">🟢 Statut Live (Camions en zone MAINTENANT)</option>
+                        <option value="zone-operations/powerbi">📋 Opérations Planifiées (Multi-Stops)</option>
+                        <option value="zone-events/powerbi-zones">🗺️ Référentiel Zones & Coordonnées GPS</option>
+                      </optgroup>
+                      <optgroup label="🚀 Missions & Clients (NOUVEAU)">
+                        <option value="powerbi/missions">🚀 Missions Multi-Étapes (Auto-GPS + Planifiées)</option>
+                        <option value="powerbi/clients">🏢 Clients, Clients Finaux & Corrélations GPS</option>
+                      </optgroup>
+                      <optgroup label="🚛 Flotte, Chauffeurs, Maintenance & Gasoil (NOUVEAU)">
+                        <option value="powerbi/fleet">🚛 Flotte & Disponibilité Live (Camions/Chauffeurs/Remorques)</option>
+                        <option value="powerbi/drivers">👤 Chauffeurs & Historique Affectations</option>
+                        <option value="powerbi/maintenance">🛢️ Vidanges & Maintenance (Historique complet)</option>
+                        <option value="powerbi/refuels">⛽ Pleins Gasoil & Stations</option>
+                        <option value="powerbi/speeding">⚡ Excès de Vitesse & Sécurité</option>
+                        <option value="powerbi/kpi-summary">📈 Résumé KPI Exécutif (Temps Réel)</option>
+                      </optgroup>
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;">
                     <label class="form-label">Zone ciblée</label>
                     <select id="pbZone" class="form-control" onchange="ZMC.buildPBUrl()">
                       <option value="">Toutes les zones</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label class="form-label">Client / Client Final</label>
+                    <select id="pbClient" class="form-control" onchange="ZMC.buildPBUrl()">
+                      <option value="">Tous les clients</option>
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;" id="pbTruckWrapper">
@@ -1110,6 +1219,22 @@
                       <option value="all">🗄️ Tout l'historique disponible</option>
                     </select>
                   </div>
+                  <div class="form-group" style="margin:0;">
+                    <label class="form-label">Format &amp; Détail</label>
+                    <div style="display:flex;gap:6px;">
+                      <select id="pbFormat" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;">
+                        <option value="json">JSON (Power BI / API)</option>
+                        <option value="csv">CSV (Excel / Sheets)</option>
+                      </select>
+                      <select id="pbExtraOpt" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;">
+                        <option value="">Standard</option>
+                        <option value="mode=legs">Missions → Étapes (Legs)</option>
+                        <option value="status=active">Statut: Actives</option>
+                        <option value="includeHistory=true">Chauffeurs → Historique</option>
+                        <option value="type=Vidange">Maint → Vidanges</option>
+                      </select>
+                    </div>
+                  </div>
                   <div class="form-group" id="pbCustomDates" style="margin:0;display:none;grid-column:1/-1;">
                     <label class="form-label">Dates (Du / Au)</label>
                     <div style="display:flex;gap:8px;">
@@ -1119,18 +1244,21 @@
                   </div>
                   <div class="form-group" style="margin:0;grid-column:1/-1;">
                     <label class="form-label">Clé d'Accès (Token)</label>
-                    <select id="pbToken" class="form-control" onchange="ZMC.buildPBUrl()">
-                      <!-- Populated automatically -->
-                    </select>
+                    <select id="pbToken" class="form-control" onchange="ZMC.buildPBUrl()"></select>
                   </div>
                 </div>
                 
-                <div class="pb-url-box" id="pbUrlBox" style="margin-top:20px;padding:16px;background:linear-gradient(to right, rgba(45,212,191,0.05), transparent);border:1px solid rgba(45,212,191,0.3);border-radius:var(--radius);display:flex;flex-direction:column;gap:12px;">
-                  <label class="form-label" style="color:var(--teal);"><i class="fa-solid fa-link"></i> URL Power BI Générée :</label>
-                  <div style="display:flex;gap:10px;">
-                    <input type="text" id="pbUrl" class="form-control" readonly placeholder="— sélectionnez les options —" style="font-family:var(--mono);color:var(--teal);background:var(--bg-1);border-color:rgba(45,212,191,0.2);flex:1;font-size:12px;">
-                    <button class="pb-copy-btn hdr-btn accent" onclick="ZMC.copyPBUrl()" style="min-width:100px;justify-content:center;"><i class="fa-solid fa-copy"></i> Copier</button>
+                <div class="pb-url-box" id="pbUrlBox" style="margin-top:16px;padding:14px;background:var(--bg-3);border:1px solid rgba(14,165,233,0.3);border-radius:12px;display:flex;flex-direction:column;gap:10px;cursor:default;">
+                  <label class="form-label" style="color:var(--teal);margin:0;"><i class="fa-solid fa-link"></i> URL API / Power BI Générée :</label>
+                  <input type="text" id="pbUrl" class="form-control" readonly placeholder="— sélectionnez une clé API —" style="font-family:var(--mono);color:var(--teal);background:var(--bg-card);border-color:rgba(14,165,233,0.25);font-size:11px;">
+                  <div style="display:flex;gap:7px;flex-wrap:wrap;">
+                    <button class="hdr-btn" onclick="ZMC.copyPBUrl()" style="background:var(--teal);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-copy"></i> Copier URL</button>
+                    <button class="hdr-btn" onclick="ZMC.testPBLive()" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-bolt"></i> Tester Live</button>
+                    <button class="hdr-btn" onclick="ZMC.copyPBMQuery()" style="font-weight:700;"><i class="fa-solid fa-code"></i> Power Query (M)</button>
+                    <button class="hdr-btn" onclick="ZMC.copyPBCurl()" style="font-weight:700;"><i class="fa-solid fa-terminal"></i> cURL</button>
+                    <button class="hdr-btn" onclick="ZMC.openPBUrl()" style="font-weight:700;"><i class="fa-solid fa-up-right-from-square"></i> Ouvrir / Télécharger</button>
                   </div>
+                  <div id="pbTestPreview" style="display:none;max-height:220px;overflow:auto;background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:10px;font-family:var(--mono);font-size:11px;color:var(--text-2);white-space:pre-wrap;"></div>
                 </div>
               </div>
 
@@ -1379,7 +1507,16 @@ const ZMC = (() => {
     return true;
   }
 
-  function headers() { return { 'x-access-code': state.code, 'Content-Type': 'application/json' }; }
+  function headers() {
+    const h = { 'x-access-code': state.code, 'Content-Type': 'application/json' };
+    try {
+      const u = localStorage.getItem('fleetUsername') || '';
+      if (u) h['x-fleet-user'] = encodeURIComponent(u);
+      const su = sessionStorage.getItem('fleetSuperuserToken') || '';
+      if (su) h['x-superuser-token'] = su;
+    } catch (_) {}
+    return h;
+  }
 
   // ── INIT ──
   async function init() {
@@ -1387,6 +1524,7 @@ const ZMC = (() => {
     await loadZonesAndTrucks();
     switchTab('live');
     refreshLive();
+    loadMissionsLive();
     // Auto-refresh live every 2 min
     if (state.liveTimer) clearInterval(state.liveTimer);
     state.liveTimer = setInterval(refreshLive, 120000);
@@ -1469,17 +1607,21 @@ const ZMC = (() => {
       });
     });
 
-    // Populate client dropdown
-    const cSel = document.getElementById('sbClient');
-    if (cSel && state.clients && state.clients.length) {
-      cSel.innerHTML = '<option value="">\u2014 Tous Clients \u2014</option>';
-      (state.clients||[]).forEach(cl => {
-        cSel.innerHTML += `<option value="${cl.id}">${cl.name}</option>`;
-        (cl.finalClients||[]).forEach(fc => {
-          cSel.innerHTML += `<option value="fc:${cl.id}:${fc.id}">&nbsp;&nbsp;\u21b3 ${fc.name}</option>`;
+    // Populate client dropdowns (filterBar + Power BI + Missions)
+    ['sbClient', 'pbClient', 'missClientFilter'].forEach(selId => {
+      const cSel = document.getElementById(selId);
+      if (cSel && state.clients && state.clients.length) {
+        cSel.innerHTML = '<option value="">— Tous Clients —</option>';
+        (state.clients||[]).forEach(cl => {
+          cSel.innerHTML += `<option value="${cl.id}">${cl.name}</option>`;
+          (cl.finalClients||[]).forEach(fc => {
+            cSel.innerHTML += `<option value="fc:${cl.id}:${fc.id}">&nbsp;&nbsp;↳ ${fc.name}</option>`;
+          });
         });
-      });
-    }
+      }
+    });
+    state.zonesByName = {};
+    (state.zonesRaw || []).forEach(z => { if (z && z.name) state.zonesByName[z.name] = z; });
 
     // Populate route stop zone dropdowns
     buildZoneOptions();
@@ -1524,6 +1666,8 @@ const ZMC = (() => {
     }
 
     if (tab === 'fleet') loadFleetData();
+    if (tab === 'missions') loadMissionsLive();
+    if (tab === 'clients') loadClientsHub();
     if (tab === 'operations') loadOperations();
     if (tab === 'history') loadHistory();
     if (tab === 'analytics') loadAnalytics();
@@ -1551,6 +1695,8 @@ const ZMC = (() => {
     };
     const active = document.querySelector('.top-tab.active')?.dataset?.tab;
     if (active === 'live') refreshLive();
+    else if (active === 'missions') renderMissionsBoard();
+    else if (active === 'clients') renderClientsBoard();
     else if (active === 'operations') loadOperations();
     else if (active === 'history') loadHistory();
     else if (active === 'analytics') loadAnalytics();
@@ -1629,13 +1775,22 @@ const ZMC = (() => {
       return;
     }
 
-    // Group by zone
     const byZone = {};
     data.forEach(e => { if (!byZone[e.zoneName]) byZone[e.zoneName] = []; byZone[e.zoneName].push(e); });
+    const truckMap = {};
+    (state.trucks || []).forEach(t => { if (t.name) truckMap[t.name] = t; if (t.deviceId) truckMap[String(t.deviceId)] = t; });
 
     let html = '';
     Object.entries(byZone).forEach(([zone, trucks]) => {
-      html += `<div class="section-hdr"><div class="section-hdr-title">📍 ${zone}</div><div class="section-hdr-sub">${trucks.length} camion${trucks.length>1?'s':''}</div></div>`;
+      const zMeta = (state.zonesByName && state.zonesByName[zone]) || {};
+      const clName = (zMeta.clientId && state.clientMap[zMeta.clientId]) || (trucks[0] && trucks[0].clientName) || '';
+      const fcName = (zMeta.finalClientId && state.finalClientMap[zMeta.finalClientId]) || (trucks[0] && trucks[0].finalClientName) || '';
+      const roleBadge = zMeta.type === 'maintenance' ? '<span class="zmc-pill" style="background:var(--orange-dim);color:var(--orange);">🔧 Atelier / Vidange</span>'
+        : zMeta.type === 'douroub' ? '<span class="zmc-pill" style="background:var(--blue-dim);color:var(--blue);">🏠 Base DED</span>'
+        : (zMeta.finalClientId || zMeta.role === 'delivery') ? '<span class="zmc-pill" style="background:var(--green-dim);color:var(--green);">📦 Livraison</span>'
+        : clName ? '<span class="zmc-pill" style="background:var(--teal-dim);color:var(--teal);">🏭 Chargement</span>' : '';
+      const safeZ = zone.replace(/'/g, "\\'");
+      html += `<div class="section-hdr"><div class="section-hdr-title">📍 ${zone} ${roleBadge} ${clName ? `<span class="zmc-pill" style="background:var(--purple-dim);color:var(--purple);">🏢 ${clName}${fcName ? ' → ' + fcName : ''}</span>` : ''}</div><div class="section-hdr-sub"><strong>${trucks.length} camion${trucks.length>1?'s':''}</strong> <button class="zmc-ai-btn" onclick="ZMC.askAI('Analyse la zone ${safeZ} maintenant : combien de camions y sont, leur temps d\\'immobilisation, leurs missions et anomalies éventuelles.')"><i class="fa-solid fa-robot"></i> IA Zone</button></div></div>`;
       html += `<div class="compact-grid" style="margin-bottom:20px;">`;
       trucks.forEach(e => {
         const elapsed = now - new Date(e.entryTime).getTime();
@@ -1643,15 +1798,25 @@ const ZMC = (() => {
         const m = String(Math.floor((elapsed%3600000)/60000)).padStart(2,'0');
         const s = String(Math.floor((elapsed%60000)/1000)).padStart(2,'0');
         const cls = elapsed > 4*3600000 ? 'late' : elapsed > 2*3600000 ? 'warning' : '';
+        const pct = Math.min(100, Math.round((elapsed / (4 * 3600000)) * 100));
+        const fillCol = cls === 'late' ? '#ef4444' : cls === 'warning' ? '#f59e0b' : '#10b981';
+        const trk = truckMap[String(e.deviceId)] || truckMap[e.truckName] || {};
+        const safeT = String(e.truckName || '').replace(/'/g, "\\'");
         html += `<div class="live-card ${cls}" data-id="${e._id}">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-            <div class="lc-truck" style="cursor:pointer;flex:1;" onclick="openInMap('${e.truckName}','${e.deviceId}')" data-tooltip="Voir sur la carte"><i class="fa-solid fa-location-dot" style="color:#3b82f6;margin-right:4px;font-size:10px;"></i>${e.truckName}</div>
-            <button onclick="openInHistory('${e.truckName}','${e.deviceId}',${new Date(e.entryTime).getTime()})" title="Voir historique ce jour" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3);color:#a78bfa;border-radius:5px;padding:2px 6px;font-size:10px;cursor:pointer;white-space:nowrap;flex-shrink:0;"><i class="fa-solid fa-clock-rotate-left"></i></button>
+            <div class="lc-truck" style="cursor:pointer;flex:1;" onclick="openInMap('${safeT}','${e.deviceId}')" title="Voir sur la carte"><i class="fa-solid fa-truck" style="color:var(--blue);font-size:12px;"></i>${e.truckName}</div>
+            <div style="display:flex;gap:4px;">
+              <button onclick="openInHistory('${safeT}','${e.deviceId}',${new Date(e.entryTime).getTime()})" title="Historique GPS" style="background:var(--purple-dim);border:1px solid rgba(139,92,246,0.3);color:var(--purple);border-radius:6px;padding:3px 7px;font-size:10px;cursor:pointer;"><i class="fa-solid fa-clock-rotate-left"></i></button>
+              <button class="zmc-ai-btn" onclick="ZMC.askAI('Donne-moi le dossier complet de ${safeT} qui est actuellement en zone ${safeZ} (chauffeur, mission, carburant, vidange).')" title="Analyser avec Douroub AI"><i class="fa-solid fa-robot"></i></button>
+            </div>
           </div>
-          <div class="lc-zone">📍 ${e.zoneName}</div>
-          <div class="lc-timer" data-entry="${new Date(e.entryTime).getTime()}">${h}:${m}:${s}</div>
-          <div class="lc-entry">Entrée: ${new Date(e.entryTime).toLocaleString('fr-FR')}</div>
-          ${e.operationName ? `<div class="lc-op"><i class="fa-solid fa-clipboard-list"></i> ${e.operationName}</div>` : ''}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <div class="lc-timer" data-entry="${new Date(e.entryTime).getTime()}">${h}:${m}:${s}</div>
+            ${trk.driverName ? `<span class="zmc-pill" style="background:var(--bg-3);color:var(--text-2);border:1px solid var(--border);">👤 ${trk.driverName}</span>` : ''}
+          </div>
+          <div class="zmc-dwell-bar"><div class="zmc-dwell-fill" style="width:${pct}%;background:${fillCol};"></div></div>
+          <div class="lc-entry">⏱️ Entrée : ${new Date(e.entryTime).toLocaleString('fr-FR')}</div>
+          ${e.operationName ? `<div class="lc-op"><i class="fa-solid fa-clipboard-list"></i> ${e.operationName}</div>` : (trk.currentDestination ? `<div class="lc-op"><i class="fa-solid fa-route"></i> → ${trk.currentDestination}</div>` : '')}
         </div>`;
       });
       html += '</div>';
@@ -1815,6 +1980,7 @@ const ZMC = (() => {
       <div class="op-route" style="display:flex;">${routeHtml}</div>
       <div class="op-card-footer">
         <button class="op-action-btn" onclick="event.stopPropagation();ZMC.openEditOp('${op._id||op.id}')" style="background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:white;border:none;"><i class="fa-solid fa-pen"></i> Modifier</button>
+        <button class="zmc-ai-btn" onclick="event.stopPropagation();ZMC.askAI('Analyse l\\'opération ${String(op.operationName||'').replace(/'/g,"\\'")} du camion ${String(op.truckName||'').replace(/'/g,"\\'")} : retards, statut des arrêts et recommandations.')"><i class="fa-solid fa-robot"></i> IA</button>
         ${op.status !== 'completed' && op.status !== 'cancelled' ? `<button class="op-action-btn" onclick="ZMC.cancelOp('${op._id||op.id}')"><i class="fa-solid fa-ban"></i> Annuler</button>` : ''}
         <button class="op-action-btn danger" onclick="ZMC.deleteOp('${op._id||op.id}')"><i class="fa-solid fa-trash"></i></button>
         <button class="op-action-btn" onclick="ZMC.exportOpPDF('${op._id||op.id}')" style="margin-left:auto;" title="Exporter fiche opération"><i class="fa-solid fa-file-pdf"></i></button>
@@ -3869,110 +4035,122 @@ const ZMC = (() => {
     const epDiv = document.getElementById('pbEndpoints');
     const token = document.getElementById('pbToken') ? document.getElementById('pbToken').value : '';
     if (!epDiv) return;
-    
     if (!token) {
-        epDiv.innerHTML = '<div style="font-size:11px; color:var(--text-3); text-align:center; padding:20px; border:1px dashed var(--border); border-radius:var(--radius-sm);">Veuillez créer et sélectionner une <b>Clé d\'Accès</b> dans le panneau de droite pour afficher les liens directs.</div>';
-        return;
+      epDiv.innerHTML = '<div style="font-size:12px; color:var(--text-3); text-align:center; padding:22px; border:1px dashed var(--border); border-radius:10px;">Sélectionnez ou créez une <b>Clé d\'Accès</b> à droite pour débloquer les 12 flux API.</div>';
+      return;
     }
-
     const baseUrl = window.location.origin;
     const endpoints = [
-      { name: 'Opérations & Missions', url: `${baseUrl}/api/zone-operations/powerbi?token=${token}` },
-      { name: 'Événements & Historique', url: `${baseUrl}/api/zone-events/powerbi?token=${token}` },
-      { name: 'Camions Actuellement en Zone (Live)', url: `${baseUrl}/api/zone-events/powerbi-live?token=${token}` },
-      { name: 'Liste des Zones (Référentiel)', url: `${baseUrl}/api/zone-events/powerbi-zones?token=${token}` }
+      { ic: '📚', name: 'Historique Zones (Entrées/Sorties)', url: `${baseUrl}/api/zone-events/powerbi?token=${token}` },
+      { ic: '🟢', name: 'Camions en Zone (Live)', url: `${baseUrl}/api/zone-events/powerbi-live?token=${token}` },
+      { ic: '📋', name: 'Opérations Planifiées (Multi-Stops)', url: `${baseUrl}/api/zone-operations/powerbi?token=${token}` },
+      { ic: '🗺️', name: 'Référentiel Zones & Coords GPS', url: `${baseUrl}/api/zone-events/powerbi-zones?token=${token}` },
+      { ic: '🚀', name: 'Missions Multi-Étapes (Auto-GPS + Planifiées)', url: `${baseUrl}/api/powerbi/missions?token=${token}` },
+      { ic: '🔀', name: 'Détail Étapes Missions (Legs : Vidange/Arrêts/Livraisons)', url: `${baseUrl}/api/powerbi/missions?mode=legs&token=${token}` },
+      { ic: '🏢', name: 'Clients, Clients Finaux & Corrélations GPS', url: `${baseUrl}/api/powerbi/clients?token=${token}` },
+      { ic: '🚛', name: 'Flotte & Disponibilité Live (Camions/Chauffeurs/Remorques)', url: `${baseUrl}/api/powerbi/fleet?token=${token}` },
+      { ic: '👤', name: 'Chauffeurs & Historique Affectations', url: `${baseUrl}/api/powerbi/drivers?includeHistory=true&token=${token}` },
+      { ic: '🛢️', name: 'Vidanges & Maintenance (Historique immuable)', url: `${baseUrl}/api/powerbi/maintenance?token=${token}` },
+      { ic: '⛽', name: 'Gasoil & Remplissages Stations', url: `${baseUrl}/api/powerbi/refuels?token=${token}` },
+      { ic: '📈', name: 'KPI Exécutif & Excès de Vitesse', url: `${baseUrl}/api/powerbi/kpi-summary?token=${token}` }
     ];
-
     epDiv.innerHTML = endpoints.map((ep, i) => `
-      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:var(--radius-md); padding:12px; display:flex; flex-direction:column; gap:8px; box-shadow:0 2px 8px rgba(0,0,0,0.05);">
-        <div style="font-size:11px; font-weight:800; color:var(--text-1); text-transform:uppercase;"><i class="fa-solid fa-bolt" style="color:var(--orange);margin-right:6px;"></i>${ep.name}</div>
-        <div style="display:flex; gap:8px; align-items:center; background:var(--bg-1); padding:6px 10px; border-radius:var(--radius-sm); border:1px solid rgba(45,212,191,0.2);">
-          <input type="text" id="pbEp${i}" value="${ep.url}" readonly style="flex:1; background:transparent; border:none; color:var(--teal); font-family:var(--mono); font-size:11px; outline:none;">
-          <button onclick="document.getElementById('pbEp${i}').select(); document.execCommand('copy'); ZMC.toast('Lien copié !', 'success');" style="background:var(--teal); border:none; color:#000; cursor:pointer; font-size:10px; font-weight:700; padding:4px 8px; border-radius:4px; text-transform:uppercase;" title="Copier"><i class="fa-solid fa-copy"></i> Copier</button>
+      <div class="pb-ep-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="font-size:12px; font-weight:800; color:var(--text);">${ep.ic} ${ep.name}</div>
+          <div style="display:flex;gap:5px;">
+            <button onclick="ZMC.testPBLive('${ep.url}')" style="background:var(--green-dim);border:1px solid rgba(16,185,129,0.3);color:var(--green);cursor:pointer;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;"><i class="fa-solid fa-bolt"></i> Tester</button>
+            <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${ep.url}');ZMC.toast('URL copiée !','success')" style="background:var(--teal-dim);border:1px solid rgba(14,165,233,0.3);color:var(--teal);cursor:pointer;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;"><i class="fa-solid fa-copy"></i> Copier</button>
+            <a href="${ep.url}&format=csv" target="_blank" style="background:var(--bg-3);border:1px solid var(--border);color:var(--text-2);font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;">CSV</a>
+          </div>
         </div>
+        <input type="text" id="pbEp${i}" value="${ep.url}" readonly style="width:100%;background:var(--bg-3);border:1px solid var(--border);border-radius:6px;padding:6px 9px;color:var(--teal);font-family:var(--mono);font-size:10px;outline:none;">
       </div>
     `).join('');
   }
   
   function buildPBUrl() {
-    const type = document.getElementById('pbType') ? document.getElementById('pbType').value : 'zone-events/powerbi';
-    const zone = document.getElementById('pbZone') ? document.getElementById('pbZone').value : '';
-    const truck = document.getElementById('pbTruck') ? document.getElementById('pbTruck').value : '';
-    const period = document.getElementById('pbPeriod') ? document.getElementById('pbPeriod').value : '24';
-    const start = document.getElementById('pbStart') ? document.getElementById('pbStart').value : '';
-    const end = document.getElementById('pbEnd') ? document.getElementById('pbEnd').value : '';
-    const key = document.getElementById('pbToken') ? document.getElementById('pbToken').value : '';
+    const type = document.getElementById('pbType')?.value || 'zone-events/powerbi';
+    const zone = document.getElementById('pbZone')?.value || '';
+    const client = document.getElementById('pbClient')?.value || '';
+    const truck = document.getElementById('pbTruck')?.value || '';
+    const period = document.getElementById('pbPeriod')?.value || '7d';
+    const format = document.getElementById('pbFormat')?.value || 'json';
+    const extraOpt = document.getElementById('pbExtraOpt')?.value || '';
+    const start = document.getElementById('pbStart')?.value || '';
+    const end = document.getElementById('pbEnd')?.value || '';
+    const key = document.getElementById('pbToken')?.value || '';
     const el = document.getElementById('pbUrl');
-    
-    if(!key) { 
-      if(el) el.value = ''; 
-      buildPBEndpoints(); 
-      return; 
-    }
-    
-    let url = window.location.origin + '/api/' + type;
-    
-    if (zone && (type === 'zone-events/powerbi' || type === 'zone-events/powerbi-live')) {
-        url += '/' + encodeURIComponent(zone);
-    }
-    
-    url += '?token=' + key;
-    
-    if (period === 'today') {
-        url += '&period=today';
-    } else if (period === 'custom') {
-        if (start) url += '&start=' + start + 'T00:00:00';
-        if (end) url += '&end=' + end + 'T23:59:59';
-    } else if (/^\d+d$/.test(period)) {
-        // Preset period (3d, 7d, 15d, 30d, 90d)
-        const days = parseInt(period);
-        const now = new Date();
-        const endDate = now.toISOString().slice(0,10);
-        const startD = new Date(now.getTime() - (days - 1) * 86400000);
-        const startDate = startD.toISOString().slice(0,10);
-        url += '&start=' + startDate + 'T00:00:00';
-        url += '&end=' + endDate + 'T23:59:59';
-    }
-    // 'all' = no date params
-    
-    if (truck && type !== 'zone-events/powerbi-zones') {
-        url += '&truck=' + encodeURIComponent(truck);
-    }
-    
-    if(el) { el.value = url; }
-    
-    // Show date range label
-    let rangeLabel = document.getElementById('pbDateRange');
-    if (!rangeLabel) {
-      rangeLabel = document.createElement('div');
-      rangeLabel.id = 'pbDateRange';
-      rangeLabel.style.cssText = 'font-size:11px;color:var(--text-2);margin-top:8px;';
-      const box = document.getElementById('pbUrlBox');
-      if (box) box.appendChild(rangeLabel);
-    }
-    if (period === 'custom' && start && end) {
-      const d1 = new Date(start).toLocaleDateString('fr-FR');
-      const d2 = new Date(end).toLocaleDateString('fr-FR');
-      const days = Math.ceil((new Date(end) - new Date(start)) / 86400000) + 1;
-      rangeLabel.innerHTML = '📅 Période: <b>' + d1 + '</b> → <b>' + d2 + '</b> (' + days + ' jour' + (days > 1 ? 's' : '') + ')';
-      rangeLabel.style.display = 'block';
-    } else if (/^\d+d$/.test(period)) {
-      const days = parseInt(period);
-      const now = new Date();
-      const endDate = now.toLocaleDateString('fr-FR');
-      const startD = new Date(now.getTime() - (days - 1) * 86400000);
-      const startDate = startD.toLocaleDateString('fr-FR');
-      rangeLabel.innerHTML = '📅 Période: <b>' + startDate + '</b> → <b>' + endDate + '</b> (' + days + ' jour' + (days > 1 ? 's' : '') + ')';
-      rangeLabel.style.display = 'block';
-    } else if (period === 'today') {
-      rangeLabel.innerHTML = "📅 Aujourd'hui uniquement";
-      rangeLabel.style.display = 'block';
-    } else {
-      rangeLabel.innerHTML = "📅 Tout l'historique disponible";
-      rangeLabel.style.display = 'block';
-    }
+    if (!key) { if (el) el.value = ''; buildPBEndpoints(); return; }
 
+    let url = window.location.origin + '/api/' + type;
+    if (zone && (type === 'zone-events/powerbi' || type === 'zone-events/powerbi-live')) url += '/' + encodeURIComponent(zone);
+    url += '?token=' + encodeURIComponent(key);
+
+    if (period === 'today') url += '&period=today';
+    else if (period === 'custom') { if (start) url += '&start=' + start + 'T00:00:00'; if (end) url += '&end=' + end + 'T23:59:59'; }
+    else if (/^\d+d$/.test(period)) {
+      const days = parseInt(period, 10), now = new Date();
+      url += '&start=' + new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10) + 'T00:00:00&end=' + now.toISOString().slice(0, 10) + 'T23:59:59';
+    }
+    if (truck && !['zone-events/powerbi-zones', 'powerbi/clients', 'powerbi/kpi-summary'].includes(type)) url += '&truck=' + encodeURIComponent(truck);
+    if (client) {
+      if (client.startsWith('fc:')) { const p = client.split(':'); url += '&client=' + encodeURIComponent(p[1]) + '&finalClient=' + encodeURIComponent(p[2]); }
+      else url += '&client=' + encodeURIComponent(client);
+    }
+    if (extraOpt) url += '&' + extraOpt;
+    if (format === 'csv') url += '&format=csv';
+    if (el) el.value = url;
     buildPBEndpoints();
+  }
+
+  async function testPBLive(overrideUrl) {
+    const url = overrideUrl || (document.getElementById('pbUrl')?.value || '');
+    const box = document.getElementById('pbTestPreview');
+    if (!url || !box) { toast('Sélectionnez une clé API d\'abord.', 'warning'); return; }
+    box.style.display = 'block';
+    box.textContent = '⏳ Requête en cours vers ' + url + ' ...';
+    const t0 = performance.now();
+    try {
+      const r = await fetch(url);
+      const ms = Math.round(performance.now() - t0);
+      const ct = r.headers.get('content-type') || '';
+      if (ct.includes('csv')) {
+        const txt = await r.text();
+        const lines = txt.split(/\r?\n/).filter(Boolean);
+        box.textContent = `✅ HTTP ${r.status} · ${ms} ms · CSV (${Math.max(0, lines.length - 1)} lignes)\n\n` + lines.slice(0, 8).join('\n');
+      } else {
+        const j = await r.json();
+        const cnt = Array.isArray(j) ? `${j.length} enregistrement(s)` : 'Objet JSON';
+        const sample = Array.isArray(j) ? j.slice(0, 2) : j;
+        box.textContent = `✅ HTTP ${r.status} · ${ms} ms · ${cnt}\n\n` + JSON.stringify(sample, null, 2).slice(0, 1800);
+      }
+    } catch (e) { box.textContent = '❌ Erreur : ' + e.message; }
+  }
+
+  function copyPBMQuery() {
+    const url = document.getElementById('pbUrl')?.value || '';
+    if (!url) { toast('Aucune URL générée.', 'warning'); return; }
+    const isCsv = url.includes('format=csv');
+    const script = isCsv
+      ? `let\n  Source = Csv.Document(Web.Contents("${url}"),[Delimiter=";", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),\n  Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true])\nin\n  Headers`
+      : `let\n  Source = Json.Document(Web.Contents("${url}")),\n  AsTable = Table.FromList(Source, Splitter.SplitByNothing(), null, null, ExtraValues.Error),\n  Expanded = Table.ExpandRecordColumn(AsTable, "Column1", Record.FieldNames(AsTable{0}[Column1]))\nin\n  Expanded`;
+    navigator.clipboard ? navigator.clipboard.writeText(script) : null;
+    toast('📊 Script Power Query (M) copié pour Power BI !', 'success');
+  }
+
+  function copyPBCurl() {
+    const url = document.getElementById('pbUrl')?.value || '';
+    if (!url) { toast('Aucune URL générée.', 'warning'); return; }
+    const cmd = `curl -s "${url}"`;
+    navigator.clipboard ? navigator.clipboard.writeText(cmd) : null;
+    toast('💻 Commande cURL copiée !', 'success');
+  }
+
+  function openPBUrl() {
+    const url = document.getElementById('pbUrl')?.value || '';
+    if (!url) { toast('Aucune URL générée.', 'warning'); return; }
+    window.open(url, '_blank', 'noopener');
   }
 
   function copyPBUrl() {
@@ -4061,12 +4239,8 @@ const ZMC = (() => {
     if (!name) { toast('Veuillez entrer un nom pour la clé', 'warning'); return; }
     
     try {
-      const accessCode = state.accessCode || localStorage.getItem('fleetAccessCode') || '';
-      const res = await fetch('/api/keys', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-access-code': accessCode },
-        body: JSON.stringify({ name })
-      });
+      const res = await fetch('/api/keys', { method: 'POST', headers: headers(), body: JSON.stringify({ name }) });
+      if (res.status === 403) { toast('🔐 Clé Superuser requise : déverrouillez Paramètres (OTP email) dans l\'app principale.', 'warning'); return; }
       if (!res.ok) throw new Error("Non autorisé");
       if (input) input.value = '';
       toast('Clé API créée', 'success');
@@ -4077,11 +4251,8 @@ const ZMC = (() => {
   async function deleteApiKey(id) {
     if (!confirm("Voulez-vous vraiment supprimer cette clé ? Les intégrations PowerBI cesseront de fonctionner !")) return;
     try {
-      const accessCode = state.accessCode || localStorage.getItem('fleetAccessCode') || '';
-      const res = await fetch(`/api/keys/${id}`, {
-        method: 'DELETE',
-        headers: { 'x-access-code': accessCode }
-      });
+      const res = await fetch(`/api/keys/${id}`, { method: 'DELETE', headers: headers() });
+      if (res.status === 403) { toast('🔐 Clé Superuser requise : déverrouillez Paramètres (OTP email) dans l\'app principale.', 'warning'); return; }
       if (!res.ok) throw new Error("Erreur serveur");
       toast('Clé API supprimée', 'success');
       await loadApiKeys();
@@ -4289,7 +4460,334 @@ const ZMC = (() => {
     } catch(e) { toast('Erreur correctif: ' + e.message, 'error'); }
   }
 
-  return { login, autoLogin, switchTab, applyFilters, resetFilters, refreshAll, refreshLive, onClientChange, openEditHistory, saveEditHistory, openEditOp, saveEditOp, skipOpStop, exportOpPDF, downloadChart, exportAllChartsPNG, exportAnalyticsXLSX, exportAnalyticsCSV, printAnalytics, exportOpsXLSX, exportOpsCSV, checkPBFreshness, renderLive, exportLiveXLSX, exportLiveCSV, loadOperations, cancelOp, deleteOp, openNewOp, addRouteStop, createOperation, loadHistory, histPrevPage, histNextPage, histLastPage, exportHistoryXLSX, exportHistoryCSV, histSortBy, scanHistory, loadAnalytics, filterAnalytics, buildPBUrl, copyPBUrl, toggleTheme, toast, loadFleetData, renderFleetTable, reloadGPSHistory, launchGpsRadar, runCorrectifV5, exportFleetXLSX, exportFleetCSV, toggleGpsTruckSelect, checkAllGpsTrucks, updateGpsTrucksBtnText, renderGpsTruckSelect, filterGpsTrucks, onPBTypeChange, onPBPeriodChange, loadApiKeys, createApiKey, deleteApiKey, forceGlobalSync, initializeSystem, refreshSystemStatus, makeSortable, goBack };
+  // ── MULTI-LEG MISSIONS HUB (AUTO-GPS + PLANIFIÉES) ──
+  async function loadMissionsLive() {
+    try {
+      const r = await fetch(`${state.base}/api/fleet/missions/live?limit=80`, { headers: headers() });
+      if (!r.ok) return;
+      const d = await r.json();
+      state.missionsData = Array.isArray(d.missions) ? d.missions : [];
+      const actCount = state.missionsData.filter(m => m.status === 'active').length;
+      const badge = document.getElementById('missionsCount');
+      if (badge) badge.textContent = String(actCount);
+      renderMissionsBoard();
+    } catch (_) {}
+  }
+
+  function renderMissionsBoard() {
+    const box = document.getElementById('missionsBoardContent');
+    if (!box) return;
+    const all = state.missionsData || [];
+    const st = document.getElementById('missStatusFilter')?.value || 'active';
+    const cl = document.getElementById('missClientFilter')?.value || '';
+    const q = (document.getElementById('missSearch')?.value || '').trim().toLowerCase();
+    const setKpi = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = String(v); };
+    setKpi('mkpiActive', all.filter(m => m.status === 'active').length);
+    setKpi('mkpiAuto', all.filter(m => m.isAutoDetected).length);
+    setKpi('mkpiMulti', all.filter(m => Array.isArray(m.legs) && m.legs.length >= 3).length);
+    setKpi('mkpiDone', all.filter(m => m.status === 'completed').length);
+
+    let list = all.slice();
+    if (st === 'active') list = list.filter(m => m.status === 'active');
+    else if (st === 'completed') list = list.filter(m => m.status === 'completed');
+    else if (st === 'auto') list = list.filter(m => m.isAutoDetected);
+    else if (st === 'manual') list = list.filter(m => !m.isAutoDetected);
+    if (cl) {
+      if (cl.startsWith('fc:')) { const fcId = cl.split(':')[2]; list = list.filter(m => m.finalClientId === fcId); }
+      else list = list.filter(m => m.clientId === cl);
+    }
+    if (q) list = list.filter(m => `${m.truckName||''} ${m.driverName||''} ${m.origin||''} ${m.destination||''} ${m.clientName||''} ${m.finalClientName||''}`.toLowerCase().includes(q));
+    if (!list.length) {
+      box.innerHTML = `<div class="empty-state"><i class="fa-solid fa-route"></i><p>Aucune mission pour ce filtre</p></div>`;
+      return;
+    }
+    const legMeta = { loading: ['🏭', '#0ea5e9'], delivery: ['📦', '#10b981'], vidange: ['🛢️', '#f59e0b'], maintenance: ['🔧', '#f59e0b'], fuel: ['⛽', '#8b5cf6'], stop: ['⏸️', '#64748b'], base: ['🏠', '#3b82f6'] };
+    box.innerHTML = list.map(m => {
+      const isAct = m.status === 'active';
+      const legs = Array.isArray(m.legs) && m.legs.length ? m.legs : [{ type: 'loading', zoneName: m.origin }, { type: 'delivery', zoneName: m.destination }];
+      const chips = legs.map(l => {
+        const [ic, col] = legMeta[l.type] || ['📍', '#64748b'];
+        const dw = l.dwellMinutes ? ` · ${l.dwellMinutes}m` : '';
+        return `<span class="zmc-leg-chip" style="background:${col}18;border:1px solid ${col}40;color:${col};">${ic} ${l.finalClientName || l.zoneName || l.clientName || 'Étape'}${dw}</span>`;
+      }).join('<span style="color:var(--text-3);font-weight:700;">→</span>');
+      const safeT = String(m.truckName || '').replace(/'/g, "\\'");
+      return `<div class="zmc-mission-card" style="border-left:4px solid ${isAct ? '#10b981' : '#94a3b8'};">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:14px;color:var(--text);">🚛 ${m.truckName || 'Camion'}</strong>
+            ${m.driverName ? `<span class="zmc-pill" style="background:var(--bg-3);color:var(--text-2);border:1px solid var(--border);">👤 ${m.driverName}</span>` : ''}
+            ${m.trailerPlate ? `<span class="zmc-pill" style="background:var(--bg-3);color:var(--text-2);border:1px solid var(--border);">🚜 ${m.trailerPlate}</span>` : ''}
+            <span class="zmc-pill" style="background:${m.isAutoDetected ? 'var(--purple-dim)' : 'var(--blue-dim)'};color:${m.isAutoDetected ? 'var(--purple)' : 'var(--blue)'};">${m.isAutoDetected ? '🤖 Auto-GPS' : '🗓️ Planifiée'}</span>
+            <span class="zmc-pill" style="background:${isAct ? 'var(--green-dim)' : 'var(--bg-3)'};color:${isAct ? 'var(--green)' : 'var(--text-3)'};">${isAct ? '● EN COURS' : '✓ TERMINÉE'}</span>
+            ${m.distanceKm ? `<span class="zmc-pill" style="background:var(--teal-dim);color:var(--teal);">📏 ${m.distanceKm} km</span>` : ''}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="zmc-ai-btn" onclick="ZMC.askAI('Analyse la mission ${m.historyId} du camion ${safeT} (${String(m.origin||'').replace(/'/g,"\\'")} → ${String(m.destination||'').replace(/'/g,"\\'")}) : carburant, étapes et estimation.')"><i class="fa-solid fa-robot"></i> IA</button>
+            ${isAct ? `<button class="op-action-btn" onclick="ZMC.addMissionLeg('${m.historyId}')" style="color:var(--orange);font-weight:700;"><i class="fa-solid fa-plus"></i> Étape</button>
+            <button class="op-action-btn" onclick="ZMC.completeMission('${m.historyId}')" style="color:var(--green);font-weight:700;"><i class="fa-solid fa-check"></i> Clôturer</button>` : ''}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${chips}</div>
+        <div style="font-size:11px;color:var(--text-3);margin-top:8px;display:flex;gap:12px;flex-wrap:wrap;">
+          <span>📅 Début : ${m.startDate ? new Date(m.startDate).toLocaleString('fr-FR') : '—'}</span>
+          ${m.endDate ? `<span>🏁 Fin : ${new Date(m.endDate).toLocaleString('fr-FR')}</span>` : ''}
+          ${m.clientName ? `<span>🏢 ${m.clientName}${m.finalClientName ? ' → ' + m.finalClientName : ''}</span>` : ''}
+          ${m.notes ? `<span>📝 ${m.notes}</span>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  async function addMissionLeg(historyId) {
+    const z = window.prompt('Lieu de l\'étape (ex: Atelier Vidange Biskra, Client Final Sétif, Arrêt) :');
+    if (!z || !z.trim()) return;
+    const t = (window.prompt('Type (vidange / delivery / fuel / stop / loading) :', /vidange|atelier/i.test(z) ? 'vidange' : 'delivery') || 'stop').trim().toLowerCase();
+    try {
+      const r = await fetch(`${state.base}/api/fleet/missions/${encodeURIComponent(historyId)}/legs`, { method: 'POST', headers: headers(), body: JSON.stringify({ type: t, zoneName: z.trim() }) });
+      if (!r.ok) throw new Error('Erreur ajout étape');
+      toast(`✅ Étape "${z.trim()}" ajoutée`, 'success');
+      await loadMissionsLive();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  async function completeMission(historyId) {
+    if (!window.confirm('Clôturer cette mission et remettre le camion disponible ?')) return;
+    try {
+      const r = await fetch(`${state.base}/api/fleet/missions/${encodeURIComponent(historyId)}/complete`, { method: 'POST', headers: headers(), body: JSON.stringify({}) });
+      if (!r.ok) throw new Error('Erreur clôture');
+      toast('✅ Mission clôturée', 'success');
+      await loadMissionsLive();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  function openQuickMissionModal() {
+    document.getElementById('zmcQuickMissModal')?.remove();
+    const tOpts = (state.trucks || []).map(t => `<option value="${t.deviceId}">${t.name}</option>`).join('');
+    const cOpts = (state.clients || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+    const m = document.createElement('div');
+    m.id = 'zmcQuickMissModal';
+    m.className = 'modal-overlay';
+    m.innerHTML = `<div class="modal-box" style="width:540px;">
+      <div class="modal-title"><i class="fa-solid fa-route" style="color:var(--green);"></i> Planifier Mission Multi-Étapes</div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Camion *</label><select id="qmTruck" class="form-control"><option value="">-- Choisir --</option>${tOpts}</select></div>
+        <div class="form-group"><label class="form-label">Client Parent</label><select id="qmClient" class="form-control" onchange="ZMC._onQMClient(this.value)"><option value="">-- Optionnel --</option>${cOpts}</select></div>
+      </div>
+      <div class="form-group" id="qmFCRow" style="display:none;"><label class="form-label">Client Final Corrélé</label><select id="qmFC" class="form-control" onchange="if(this.value){const o=this.options[this.selectedIndex].text;document.getElementById('qmDest').value=o;}"><option value="">-- Tous --</option></select></div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Origine *</label><input id="qmOrig" class="form-control" placeholder="Ex: Usine Guedila"></div>
+        <div class="form-group"><label class="form-label">Destination *</label><input id="qmDest" class="form-control" placeholder="Ex: Depot Batna"></div>
+      </div>
+      <div class="form-group"><label class="form-label">Étapes intermédiaires (séparées par virgule : ex "Atelier Vidange Biskra, Depot Setif")</label><input id="qmLegs" class="form-control" placeholder="Optionnel : Vidange, Arrêt, 2e Client Final..."></div>
+      <div class="form-group"><label class="form-label">Fret / Notes</label><input id="qmNotes" class="form-control" placeholder="Ex: Eau minérale 24T"></div>
+      <div class="modal-footer">
+        <button class="modal-btn ghost" onclick="document.getElementById('zmcQuickMissModal').remove()">Annuler</button>
+        <button class="modal-btn primary" onclick="ZMC.saveQuickMission()"><i class="fa-solid fa-check"></i> Lancer Mission</button>
+      </div>
+    </div>`;
+    m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+    document.body.appendChild(m);
+  }
+
+  function _onQMClient(cid) {
+    const row = document.getElementById('qmFCRow'), sel = document.getElementById('qmFC');
+    const cl = (state.clients || []).find(c => c.id === cid);
+    if (cl && !document.getElementById('qmOrig').value) document.getElementById('qmOrig').value = cl.name;
+    if (!cl || !(cl.finalClients || []).length) { if (row) row.style.display = 'none'; return; }
+    if (row) row.style.display = 'block';
+    if (sel) sel.innerHTML = '<option value="">-- Choisir Client Final --</option>' + cl.finalClients.map(f => `<option value="${f.id}">${f.name}</option>`).join('');
+  }
+
+  async function saveQuickMission() {
+    const truckDeviceId = document.getElementById('qmTruck')?.value;
+    const origin = document.getElementById('qmOrig')?.value.trim();
+    const destination = document.getElementById('qmDest')?.value.trim();
+    if (!truckDeviceId || !origin || !destination) { toast('Camion, Origine et Destination requis', 'warning'); return; }
+    const cid = document.getElementById('qmClient')?.value || '';
+    const fcid = document.getElementById('qmFC')?.value || '';
+    const midRaw = (document.getElementById('qmLegs')?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+    const legs = [{ type: 'loading', zoneName: origin, clientId: cid, clientName: state.clientMap[cid] || '' }]
+      .concat(midRaw.map(z => ({ type: /vidange|atelier/i.test(z) ? 'vidange' : (/station|gasoil/i.test(z) ? 'fuel' : 'stop'), zoneName: z })))
+      .concat([{ type: 'delivery', zoneName: destination, clientId: cid, clientName: state.clientMap[cid] || '', finalClientId: fcid, finalClientName: state.finalClientMap[fcid] || '' }]);
+    try {
+      const r = await fetch(`${state.base}/api/fleet/missions`, {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ truckDeviceId, origin, destination, clientId: cid, clientName: state.clientMap[cid] || '', finalClientId: fcid, finalClientName: state.finalClientMap[fcid] || '', notes: document.getElementById('qmNotes')?.value.trim() || '', legs })
+      });
+      if (!r.ok) throw new Error('Erreur création mission');
+      document.getElementById('zmcQuickMissModal')?.remove();
+      toast('✅ Mission multi-étapes lancée !', 'success');
+      switchTab('missions');
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  // ── CLIENTS & GPS ZONES HUB ──
+  async function loadClientsHub() {
+    await loadZonesAndTrucks();
+    renderClientsBoard();
+  }
+
+  function renderClientsBoard() {
+    const box = document.getElementById('clientsBoardContent');
+    if (!box) return;
+    const clients = state.clients || [];
+    const zones = state.zonesRaw || [];
+    const q = (document.getElementById('clSearch')?.value || '').trim().toLowerCase();
+    const totalFC = clients.reduce((s, c) => s + ((c.finalClients && c.finalClients.length) || 0), 0);
+    const linkedZ = zones.filter(z => z.clientId || z.finalClientId).length;
+    let missGps = 0;
+    clients.forEach(c => {
+      if (!Number.isFinite(Number(c.lat)) && !zones.some(z => z.clientId === c.id && !z.finalClientId)) missGps++;
+      (c.finalClients || []).forEach(f => { if (!Number.isFinite(Number(f.lat)) && !zones.some(z => z.finalClientId === f.id)) missGps++; });
+    });
+    const setK = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = String(v); };
+    setK('ckpiParents', clients.length); setK('ckpiFinals', totalFC); setK('ckpiZones', linkedZ); setK('ckpiMissing', missGps);
+
+    const list = q ? clients.filter(c => (c.name||'').toLowerCase().includes(q) || (c.wilaya||'').toLowerCase().includes(q) || (c.finalClients||[]).some(f => (f.name||'').toLowerCase().includes(q))) : clients;
+    if (!list.length) {
+      box.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fa-solid fa-building"></i><p>Aucun client trouvé — cliquez "Import Excel" ou "+ Client / Final"</p></div>`;
+      return;
+    }
+    box.innerHTML = list.map(c => {
+      const col = c.color || '#6366f1';
+      const cz = zones.filter(z => z.clientId === c.id);
+      const pHasGps = Number.isFinite(Number(c.lat)) || cz.some(z => !z.finalClientId);
+      const fcs = c.finalClients || [];
+      const fcHtml = fcs.length ? fcs.map(f => {
+        const fz = cz.find(z => z.finalClientId === f.id);
+        const ok = Number.isFinite(Number(f.lat)) || Boolean(fz);
+        const la = Number.isFinite(Number(f.lat)) ? Number(f.lat) : (fz ? Number(fz.lat) : null);
+        const lo = Number.isFinite(Number(f.lng)) ? Number(f.lng) : (fz ? Number(fz.lng) : null);
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;background:var(--bg-3);border:1px solid var(--border);font-size:11px;">
+          <span style="font-weight:700;color:var(--text);">↳ 📦 ${f.name}${f.wilaya ? ` <small style="color:var(--text-3);">(${f.wilaya})</small>` : ''}</span>
+          <span style="font-size:10px;font-weight:700;color:${ok ? 'var(--green)' : 'var(--orange)'};">${ok && la ? `📍 ${la.toFixed(3)}, ${lo.toFixed(3)}` : '⚠️ Sans GPS'}</span>
+        </div>`;
+      }).join('') : `<div style="font-size:11px;color:var(--text-3);padding:4px 0;">Aucun client final corrélé</div>`;
+      const safeC = String(c.name || '').replace(/'/g, "\\'");
+      return `<div class="zmc-client-card" style="border-top:3px solid ${col};">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:15px;font-weight:800;color:${col};">🏢 ${c.name}</div>
+            <div style="font-size:11px;color:var(--text-3);margin-top:2px;">${[c.wilaya || c.address, pHasGps ? '📍 Zone Chargement GPS active' : '⚠️ Sans GPS parent'].filter(Boolean).join(' · ')}</div>
+          </div>
+          <button class="zmc-ai-btn" onclick="ZMC.askAI('Fais un rapport complet du client ${safeC} : visites 30j, temps d\\'attente moyen, clients finaux livrés et camions actifs.')"><i class="fa-solid fa-robot"></i> IA</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:5px;max-height:175px;overflow-y:auto;margin-bottom:10px;">${fcHtml}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:1px solid var(--border);">
+          <span style="font-size:10px;font-weight:700;color:var(--text-3);">🤝 ${fcs.length} sous-client(s) · 📍 ${cz.length} zone(s)</span>
+          <button class="op-action-btn" onclick="ZMC.openQuickClientModal('${safeC}')" style="color:var(--green);font-weight:700;"><i class="fa-solid fa-plus"></i> + Sous-Client</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function openQuickClientModal(presetParent = '') {
+    document.getElementById('zmcQuickClModal')?.remove();
+    const m = document.createElement('div');
+    m.id = 'zmcQuickClModal'; m.className = 'modal-overlay';
+    m.innerHTML = `<div class="modal-box" style="width:500px;">
+      <div class="modal-title"><i class="fa-solid fa-building" style="color:var(--purple);"></i> Ajouter Client / Client Final + Zone GPS</div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Client Parent *</label><input id="qclParent" class="form-control" value="${String(presetParent).replace(/"/g,'&quot;')}" placeholder="Ex: Guedila"></div>
+        <div class="form-group"><label class="form-label">Client Final (laisser vide = parent)</label><input id="qclFinal" class="form-control" placeholder="Ex: Depot Batna"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Wilaya / Ville</label><input id="qclWilaya" class="form-control" placeholder="Ex: Batna (auto-GPS si coords vides)"></div>
+        <div class="form-group"><label class="form-label">Rayon (m) / Rôle</label><div style="display:flex;gap:6px;"><input id="qclRad" type="number" class="form-control" value="500" style="width:85px;"><select id="qclRole" class="form-control"><option value="delivery">📦 Livraison</option><option value="loading">🏭 Chargement</option></select></div></div>
+      </div>
+      <div class="form-group"><label class="form-label">Coordonnées GPS ("lat, lng" — optionnel, auto-géocodé sinon)</label><input id="qclCoords" class="form-control" placeholder="Ex: 35.5559, 6.1741"></div>
+      <div class="modal-footer">
+        <button class="modal-btn ghost" onclick="document.getElementById('zmcQuickClModal').remove()">Annuler</button>
+        <button class="modal-btn primary" onclick="ZMC.saveQuickClient()"><i class="fa-solid fa-check"></i> Enregistrer &amp; Lier Zone</button>
+      </div>
+    </div>`;
+    m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+    document.body.appendChild(m);
+  }
+
+  async function saveQuickClient() {
+    const clientName = document.getElementById('qclParent')?.value.trim();
+    if (!clientName) { toast('Client parent requis', 'warning'); return; }
+    const row = {
+      clientName, finalClientName: document.getElementById('qclFinal')?.value.trim() || '',
+      wilaya: document.getElementById('qclWilaya')?.value.trim() || '',
+      coords: document.getElementById('qclCoords')?.value.trim() || '',
+      radius: Number(document.getElementById('qclRad')?.value) || 500,
+      role: document.getElementById('qclRole')?.value || 'delivery'
+    };
+    try {
+      const r = await fetch(`${state.base}/api/clients/import-bulk`, { method: 'POST', headers: headers(), body: JSON.stringify({ rows: [row], autoGeocode: true }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'Erreur');
+      document.getElementById('zmcQuickClModal')?.remove();
+      toast(`✅ Enregistré (${j.zonesSynced} zone GPS liée, ${j.geocoded} auto-géocodée)`, 'success');
+      await loadClientsHub();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  function downloadClientsTemplate() {
+    const csv = 'Client;Client Final;Site;Latitude;Longitude;Rayon;Wilaya;Role;Telephone\nGuedila;;Usine Guedila;34.8512;5.7245;600;Biskra;loading;\nGuedila;Depot Batna;Depot Guedila Batna;35.5559;6.1741;500;Batna;delivery;0550000001\nGuedila;Depot Setif;Depot Guedila Setif;;;500;Setif;delivery;0550000002\n';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' }));
+    a.download = 'Modele_Clients_Finaux_GPS.csv'; a.click(); toast('📄 Modèle CSV téléchargé', 'success');
+  }
+
+  async function importClientsExcel(file) {
+    if (!file) return;
+    try {
+      const rows = [];
+      if (/\.xlsx$/i.test(file.name) && window.ExcelJS) {
+        const wb = new window.ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+        wb.eachSheet(ws => {
+          let hdrs = [];
+          ws.eachRow((r, idx) => {
+            const vals = []; for (let c = 1; c <= r.cellCount; c++) vals.push(String(r.getCell(c).text || r.getCell(c).value || '').trim());
+            if (idx === 1) { hdrs = vals; return; }
+            if (vals.every(v => !v)) return;
+            const o = {}; hdrs.forEach((h, i) => { o[h] = vals[i] || ''; }); rows.push(o);
+          });
+        });
+      } else {
+        const lines = (await file.text()).replace(/\r\n/g, '\n').split('\n').filter(l => l.trim());
+        const sep = (lines[0] || '').includes(';') ? ';' : ',';
+        const hdrs = (lines[0] || '').split(sep).map(s => s.replace(/^"|"$/g, '').trim());
+        lines.slice(1).forEach(ln => { const vals = ln.split(sep).map(s => s.replace(/^"|"$/g, '').trim()); const o = {}; hdrs.forEach((h, i) => { o[h] = vals[i] || ''; }); rows.push(o); });
+      }
+      const normRows = rows.map(r => {
+        const p = (rx) => { const k = Object.keys(r).find(x => rx.test(x)); return k ? String(r[k] || '').trim() : ''; };
+        return { clientName: p(/^(?:client(?:\s*parent|\s*principal)?|societe)$/i) || p(/client/i), finalClientName: p(/client\s*final|sous.?client|sub.?client/i), siteName: p(/site|zone|depot|usine/i), lat: p(/^lat|latitude/i), lng: p(/^lng|^lon|longitude/i), coords: p(/coord|gps/i), radius: p(/rayon|radius/i), wilaya: p(/wilaya|ville/i), role: p(/role|type/i), phone: p(/tel|phone/i) };
+      }).filter(r => r.clientName);
+      if (!normRows.length) { toast('Aucune colonne Client détectée', 'warning'); return; }
+      toast(`⏳ Import ${normRows.length} ligne(s) + Auto-GPS...`, 'info');
+      const r = await fetch(`${state.base}/api/clients/import-bulk`, { method: 'POST', headers: headers(), body: JSON.stringify({ rows: normRows, autoGeocode: true }) });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Erreur import');
+      toast(`✅ ${j.createdClients} client(s), ${j.createdFC} final(aux), ${j.zonesSynced} zone(s) GPS (${j.geocoded} auto-GPS) !`, 'success');
+      await loadClientsHub();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  async function geocodeClientGaps() {
+    try {
+      toast('✨ Géocodage IA des coordonnées manquantes...', 'info');
+      const r = await fetch(`${state.base}/api/clients/geocode-gaps`, { method: 'POST', headers: headers() });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Erreur');
+      toast(`✨ ${j.filled || 0} coordonnée(s) GPS complétée(s) !`, 'success');
+      await loadClientsHub();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  function askAI(prompt) {
+    if (window.FleetAIChat && typeof window.FleetAIChat.openWithPrompt === 'function') {
+      window.FleetAIChat.openWithPrompt(prompt);
+    } else if (window.FleetAIChat && typeof window.FleetAIChat.openFromHeader === 'function') {
+      window.FleetAIChat.openFromHeader();
+    } else {
+      toast('🤖 Chargement de Douroub AI...', 'info');
+    }
+  }
+
+  function getCode() { return state.code || ''; }
+
+  return { login, autoLogin, switchTab, applyFilters, resetFilters, refreshAll, refreshLive, onClientChange, openEditHistory, saveEditHistory, openEditOp, saveEditOp, skipOpStop, exportOpPDF, downloadChart, exportAllChartsPNG, exportAnalyticsXLSX, exportAnalyticsCSV, printAnalytics, exportOpsXLSX, exportOpsCSV, checkPBFreshness, renderLive, exportLiveXLSX, exportLiveCSV, loadOperations, cancelOp, deleteOp, openNewOp, addRouteStop, createOperation, loadHistory, histPrevPage, histNextPage, histLastPage, exportHistoryXLSX, exportHistoryCSV, histSortBy, scanHistory, loadAnalytics, filterAnalytics, buildPBUrl, copyPBUrl, testPBLive, copyPBMQuery, copyPBCurl, openPBUrl, toggleTheme, toast, loadFleetData, renderFleetTable, reloadGPSHistory, launchGpsRadar, runCorrectifV5, exportFleetXLSX, exportFleetCSV, toggleGpsTruckSelect, checkAllGpsTrucks, updateGpsTrucksBtnText, renderGpsTruckSelect, filterGpsTrucks, onPBTypeChange, onPBPeriodChange, loadApiKeys, createApiKey, deleteApiKey, forceGlobalSync, initializeSystem, refreshSystemStatus, makeSortable, goBack, loadMissionsLive, renderMissionsBoard, addMissionLeg, completeMission, openQuickMissionModal, _onQMClient, saveQuickMission, loadClientsHub, renderClientsBoard, openQuickClientModal, saveQuickClient, downloadClientsTemplate, importClientsExcel, geocodeClientGaps, askAI, getCode };
 })();
 
 // ── BOOTSTRAP ──
