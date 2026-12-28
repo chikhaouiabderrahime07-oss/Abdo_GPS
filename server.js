@@ -481,6 +481,19 @@ const ZoneEvent = mongoose.model('ZoneEvent', ZoneEventSchema);
 const ApiKeySchema = new mongoose.Schema({
   name: { type: String, required: true },
   token: { type: String, required: true, unique: true },
+  description: { type: String, default: '' },
+  feedType: { type: String, default: 'zone-live-realtime' }, // zone-live-realtime | zone-events | missions | mission-legs | zone-operations | clients | fleet | drivers | maintenance | refuels | speeding | kpi-summary
+  zones: { type: [String], default: [] },
+  clients: { type: [String], default: [] },
+  trucks: { type: [String], default: [] },
+  period: { type: String, default: '7d' },
+  format: { type: String, default: 'json' },
+  extraOpt: { type: String, default: '' },
+  fields: { type: [String], default: [] },
+  refreshSec: { type: Number, default: 2 },
+  lastUsedAt: { type: Date, default: null },
+  hitCount: { type: Number, default: 0 },
+  updatedAt: { type: Date, default: Date.now },
   createdAt: { type: Date, default: Date.now }
 });
 const ApiKey = mongoose.model('ApiKey', ApiKeySchema);
@@ -9658,25 +9671,53 @@ app.get('/api/zone-operations/powerbi', async (req, res) => {
 // ============================================================
 
 // ============================================================
-// 🔑 API KEYS (For Power BI & External integrations)
+// 🔑 API KEYS & SMART REAL-TIME SYNC FEEDS (Accessible to App Users — no Superuser OTP needed)
 // ============================================================
+function sanitizeApiFeedPayload(body) {
+  const b = body || {};
+  const arr = (v) => Array.isArray(v) ? v.map((x) => String(x || '').trim()).filter(Boolean) : [];
+  return {
+    ...(b.name !== undefined ? { name: String(b.name || '').trim() } : {}),
+    ...(b.description !== undefined ? { description: String(b.description || '').trim() } : {}),
+    ...(b.feedType !== undefined ? { feedType: String(b.feedType || 'zone-live-realtime').trim() } : {}),
+    ...(b.zones !== undefined ? { zones: arr(b.zones) } : {}),
+    ...(b.clients !== undefined ? { clients: arr(b.clients) } : {}),
+    ...(b.trucks !== undefined ? { trucks: arr(b.trucks) } : {}),
+    ...(b.period !== undefined ? { period: String(b.period || '7d').trim() } : {}),
+    ...(b.format !== undefined ? { format: String(b.format || 'json').toLowerCase() === 'csv' ? 'csv' : 'json' } : {}),
+    ...(b.extraOpt !== undefined ? { extraOpt: String(b.extraOpt || '').trim() } : {}),
+    ...(b.fields !== undefined ? { fields: arr(b.fields) } : {}),
+    ...(b.refreshSec !== undefined ? { refreshSec: Math.max(1, Math.min(300, Number(b.refreshSec) || 2)) } : {}),
+    updatedAt: new Date()
+  };
+}
+
 app.get('/api/keys', checkAccess, async (req, res) => {
   try {
-    const keys = await ApiKey.find().sort({ createdAt: -1 });
+    const keys = await ApiKey.find().sort({ createdAt: -1 }).lean();
     res.json(keys);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.post('/api/keys', checkAccess, superuserAuth.requireSuperuser, async (req, res) => {
+app.post('/api/keys', checkAccess, async (req, res) => {
   try {
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'Le nom de la clé est requis' });
+    const clean = sanitizeApiFeedPayload(req.body);
+    if (!clean.name) return res.status(400).json({ error: 'Le nom du flux API est requis' });
     const uuid = require('crypto').randomUUID().replace(/-/g, '') + Math.random().toString(36).substring(2, 8);
-    const newKey = new ApiKey({ name, token: 'pb_' + uuid });
+    const newKey = new ApiKey({ ...clean, token: 'pb_' + uuid });
     await newKey.save();
     res.json(newKey);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.delete('/api/keys/:id', checkAccess, superuserAuth.requireSuperuser, async (req, res) => {
+app.put('/api/keys/:id', checkAccess, async (req, res) => {
+  try {
+    const clean = sanitizeApiFeedPayload(req.body);
+    if (clean.name === '') return res.status(400).json({ error: 'Le nom du flux API ne peut pas être vide' });
+    const updated = await ApiKey.findByIdAndUpdate(req.params.id, { $set: clean }, { new: true });
+    if (!updated) return res.status(404).json({ error: 'Flux API introuvable' });
+    res.json(updated);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/keys/:id', checkAccess, async (req, res) => {
   try {
     await ApiKey.findByIdAndDelete(req.params.id);
     res.json({ success: true });
@@ -10043,6 +10084,152 @@ app.get('/api/powerbi/kpi-summary', async (req, res) => {
       Interventions_30j: maint30, Exces_Vitesse_30j: speed30
     };
     sendPowerBIResponse(req, res, kpi, 'kpi_summary');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ════════════════════════════════════════════════════════════════
+// ⚡ SMART SAVED API FEEDS & REAL-TIME SECOND-BY-SECOND SSE STREAM
+// ════════════════════════════════════════════════════════════════
+function formatHHMMSS(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function projectFeedFields(rows, fields) {
+  if (!Array.isArray(fields) || !fields.length) return rows;
+  if (!Array.isArray(rows)) {
+    const out = {}; fields.forEach((f) => { if (f in rows) out[f] = rows[f]; }); return Object.keys(out).length ? out : rows;
+  }
+  return rows.map((r) => {
+    const out = {}; fields.forEach((f) => { if (r && f in r) out[f] = r[f]; });
+    return Object.keys(out).length ? out : r;
+  });
+}
+
+async function buildCustomFeedData(keyDoc, qOverrides = {}) {
+  const feedType = String(qOverrides.feedType || keyDoc.feedType || 'zone-live-realtime');
+  const zones = Array.isArray(keyDoc.zones) && keyDoc.zones.length ? keyDoc.zones : (qOverrides.zones ? String(qOverrides.zones).split(',').map((s) => s.trim()).filter(Boolean) : []);
+  const clients = Array.isArray(keyDoc.clients) && keyDoc.clients.length ? keyDoc.clients : [];
+  const trucks = Array.isArray(keyDoc.trucks) && keyDoc.trucks.length ? keyDoc.trucks : [];
+  const period = qOverrides.period || keyDoc.period || '7d';
+  const { start, end } = resolvePeriodBounds({ start: qOverrides.start, end: qOverrides.end, period });
+  const now = Date.now();
+  const zLow = zones.map((z) => z.toLowerCase());
+  const cLow = clients.map((c) => c.toLowerCase());
+  const tLow = trucks.map((t) => t.toLowerCase());
+  const matchZ = (n) => !zLow.length || zLow.includes(String(n || '').toLowerCase());
+  const matchT = (n, id) => !tLow.length || tLow.includes(String(n || '').toLowerCase()) || tLow.includes(String(id || '').toLowerCase());
+  const matchC = (cid, cname, fcid) => !cLow.length || cLow.includes(String(cid || '').toLowerCase()) || cLow.includes(String(cname || '').toLowerCase()) || cLow.includes(String(fcid || '').toLowerCase());
+
+  if (feedType === 'zone-live-realtime') {
+    const [evs, dbTrucks] = await Promise.all([ZoneEvent.find({ exitTime: null }).sort({ entryTime: -1 }).lean(), Truck.find({}).lean()]);
+    const tMap = new Map(); dbTrucks.forEach((t) => { tMap.set(String(t.deviceId), t); if (t.truckName) tMap.set(t.truckName, t); });
+    const rows = evs.filter((e) => {
+      const ctx = resolveZoneClientContext(e.zoneName);
+      return matchZ(e.zoneName) && matchT(e.truckName, e.deviceId) && matchC(e.clientId || ctx.clientId, e.clientName || ctx.clientName, e.finalClientId || ctx.finalClientId);
+    }).map((e) => {
+      const sec = Math.max(0, Math.floor((now - new Date(e.entryTime).getTime()) / 1000));
+      const tk = tMap.get(String(e.deviceId)) || tMap.get(e.truckName) || {};
+      const zMeta = (SYSTEM_SETTINGS.customLocations || []).find((z) => z.name === e.zoneName) || {};
+      const ctx = resolveZoneClientContext(e.zoneName);
+      return {
+        Camion: e.truckName || e.deviceId, Chauffeur: tk.driverName || '', Remorque: tk.trailer || '',
+        Zone: e.zoneName, Role_Zone: zMeta.type === 'maintenance' ? 'Atelier/Vidange' : (zMeta.type === 'douroub' ? 'Base DED' : ((zMeta.finalClientId || zMeta.role === 'delivery') ? 'Livraison' : 'Chargement')),
+        Client_Parent: ctx.clientName || e.clientName || '', Client_Final: ctx.finalClientName || e.finalClientName || '',
+        Entree: new Date(e.entryTime).toISOString(), Duree_Secondes: sec, Duree_Minutes: Math.round(sec / 60), Duree_HHMMSS: formatHHMMSS(sec),
+        Statut_Temps: sec > 4 * 3600 ? 'Retard >4h' : (sec > 2 * 3600 ? 'Attention >2h' : 'Normal'),
+        Operation: e.operationName || '', Mission_Active: tk.currentMissionId || '', Destination: tk.currentDestination || '',
+        Vitesse_kmh: Number(tk.speed) || 0, Carburant_L: Math.round(Number(tk.lastFuelLiters) || 0),
+        Odometre_Km: Math.round(Number(tk.odometer || tk.manualOdometer) || 0), Server_Timestamp: new Date(now).toISOString()
+      };
+    });
+    return projectFeedFields(rows, keyDoc.fields);
+  }
+  if (feedType === 'zone-events') {
+    const filter = {};
+    if (start || end) { filter.entryTime = {}; if (start) filter.entryTime.$gte = new Date(start).getTime(); if (end) filter.entryTime.$lte = new Date(end).getTime(); }
+    const evs = await ZoneEvent.find(filter).sort({ entryTime: -1 }).limit(5000).lean();
+    const rows = evs.filter((e) => matchZ(e.zoneName) && matchT(e.truckName, e.deviceId) && matchC(e.clientId, e.clientName, e.finalClientId)).map((e) => formatZoneEventForPowerBI(e, now));
+    return projectFeedFields(rows, keyDoc.fields);
+  }
+  if (feedType === 'missions' || feedType === 'mission-legs') {
+    const filter = { eventType: 'mission_start' };
+    if (start || end) { filter.timestamp = {}; if (start) filter.timestamp.$gte = new Date(start); if (end) filter.timestamp.$lte = new Date(end); }
+    const list = (await FleetAssignmentHistory.find(filter).sort({ timestamp: -1 }).limit(3000).lean()).filter((m) => matchT(m.truckName, m.truckDeviceId) && matchC(m.clientId, m.clientName, m.finalClientId) && (!zLow.length || matchZ(m.origin) || matchZ(m.destination) || (m.legs || []).some((l) => matchZ(l.zoneName))));
+    if (feedType === 'mission-legs') {
+      const legs = [];
+      list.forEach((m) => (m.legs && m.legs.length ? m.legs : [{ seq: 1, type: 'loading', zoneName: m.origin }, { seq: 2, type: 'delivery', zoneName: m.destination }]).forEach((l, i) => legs.push({ Mission_ID: m.historyId, Source: m.isAutoDetected ? 'Auto-GPS' : 'Planifiée', Statut: m.status, Camion: m.truckName || '', Chauffeur: m.driverName || '', Etape: l.seq || i + 1, Type: l.type || 'stop', Zone: l.zoneName || '', Client: l.clientName || m.clientName || '', Client_Final: l.finalClientName || m.finalClientName || '', Entree: l.enteredAt ? new Date(l.enteredAt).toISOString() : '', Sortie: l.exitedAt ? new Date(l.exitedAt).toISOString() : '', Duree_Min: l.dwellMinutes || 0 })));
+      return projectFeedFields(legs, keyDoc.fields);
+    }
+    return projectFeedFields(list.map((m) => ({ Mission_ID: m.historyId, Source: m.isAutoDetected ? 'Auto-GPS' : 'Planifiée', Statut: m.status, Camion: m.truckName || '', Chauffeur: m.driverName || '', Remorque: m.trailerPlate || '', Client: m.clientName || '', Client_Final: m.finalClientName || '', Origine: m.origin || '', Destination: m.destination || '', Nb_Etapes: (m.legs || []).length, Parcours: (m.legs || []).map((l) => l.finalClientName || l.zoneName).filter(Boolean).join(' -> '), Distance_Km: m.distanceKm || m.estimatedDistanceKm || 0, Debut: m.startDate ? new Date(m.startDate).toISOString() : '', Fin: m.endDate ? new Date(m.endDate).toISOString() : '' })), keyDoc.fields);
+  }
+  if (feedType === 'clients') {
+    const clList = Array.isArray(SYSTEM_SETTINGS.clients) ? SYSTEM_SETTINGS.clients : [];
+    const zList = Array.isArray(SYSTEM_SETTINGS.customLocations) ? SYSTEM_SETTINGS.customLocations : [];
+    const rows = [];
+    clList.forEach((c) => {
+      const cz = zList.find((z) => z.clientId === c.id && !z.finalClientId);
+      rows.push({ Client_Parent: c.name, Client_Final: '', Niveau: 'Parent', Role: (cz && cz.role) || 'loading', Wilaya: c.wilaya || '', Zone_GPS: (cz && cz.name) || c.name, Latitude: c.lat || (cz && cz.lat) || null, Longitude: c.lng || (cz && cz.lng) || null, Rayon_m: c.radius || (cz && cz.radius) || 500 });
+      (c.finalClients || []).forEach((f) => { const fz = zList.find((z) => z.finalClientId === f.id); rows.push({ Client_Parent: c.name, Client_Final: f.name, Niveau: 'Client Final', Role: f.role || 'delivery', Wilaya: f.wilaya || c.wilaya || '', Zone_GPS: (fz && fz.name) || f.name, Latitude: f.lat || (fz && fz.lat) || null, Longitude: f.lng || (fz && fz.lng) || null, Rayon_m: f.radius || (fz && fz.radius) || 500 }); });
+    });
+    return projectFeedFields(rows, keyDoc.fields);
+  }
+  if (feedType === 'fleet') {
+    const dbTrucks = (await Truck.find({}).lean()).filter((t) => matchT(t.truckName, t.deviceId) && matchZ(t.zone));
+    return projectFeedFields(dbTrucks.map((t) => ({ Camion: t.truckName || t.deviceId, Situation: t.situation || 'disponible', Chauffeur: t.driverName || '', Remorque: t.trailer || '', Zone: t.zone || '', Vitesse_kmh: Number(t.speed) || 0, Carburant_L: Math.round(Number(t.lastFuelLiters) || 0), Odometre_Km: Math.round(Number(t.odometer || t.manualOdometer) || 0), Mission: t.currentMissionId || '', Destination: t.currentDestination || '' })), keyDoc.fields);
+  }
+  if (feedType === 'maintenance') {
+    const list = (await Maintenance.find(start || end ? { date: { ...(start ? { $gte: new Date(start) } : {}), ...(end ? { $lte: new Date(end) } : {}) } } : {}).sort({ date: -1 }).limit(3000).lean()).filter((m) => matchT(m.truckName, m.deviceId));
+    return projectFeedFields(list.map((m) => ({ Date: m.date ? new Date(m.date).toISOString() : '', Camion: m.truckName || '', Type: m.type || '', Statut: m.status || '', Odometre: m.odometer || 0, Atelier: m.location || '', Cout_DA: m.cost || 0, Note: m.note || '' })), keyDoc.fields);
+  }
+  if (feedType === 'refuels') {
+    const list = (await Refuel.find(start || end ? { timestamp: { ...(start ? { $gte: new Date(start) } : {}), ...(end ? { $lte: new Date(end) } : {}) } } : {}).sort({ timestamp: -1 }).limit(3000).lean()).filter((r) => matchT(r.truckName, r.deviceId));
+    return projectFeedFields(list.map((r) => ({ Date: r.timestamp ? new Date(r.timestamp).toISOString() : '', Camion: r.truckName || '', Litres: Math.round(Number(r.addedLiters) || 0), Avant_L: Math.round(Number(r.oldLevel) || 0), Apres_L: Math.round(Number(r.newLevel) || 0), Lieu: r.locationRaw || '', Type: r.isInternal ? 'Interne' : 'Externe' })), keyDoc.fields);
+  }
+  const [trucksCnt, inZoneCnt, actMissCnt] = await Promise.all([Truck.countDocuments({}), ZoneEvent.countDocuments({ exitTime: null }), FleetAssignmentHistory.countDocuments({ eventType: 'mission_start', status: 'active' })]);
+  return { Timestamp: new Date(now).toISOString(), Total_Camions: trucksCnt, Camions_En_Zone: inZoneCnt, Missions_Actives: actMissCnt };
+}
+
+// Permanent Smart Sync Feed URL — honors saved feed config (zones/clients/trucks/columns/format)
+app.get('/api/powerbi/feed/:token', async (req, res) => {
+  try {
+    const keyDoc = await ApiKey.findOne({ token: req.params.token }).lean();
+    if (!keyDoc) return res.status(403).json({ error: 'Flux API invalide ou supprimé.' });
+    ApiKey.updateOne({ _id: keyDoc._id }, { $set: { lastUsedAt: new Date() }, $inc: { hitCount: 1 } }).catch(() => {});
+    const data = await buildCustomFeedData(keyDoc, req.query || {});
+    const reqFmt = req.query.format || keyDoc.format || 'json';
+    req.query.format = reqFmt;
+    return sendPowerBIResponse(req, res, data, String(keyDoc.name || 'feed').replace(/[^a-zA-Z0-9_-]/g, '_'));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Real-Time Second-by-Second SSE Stream for a Saved Feed
+app.get('/api/powerbi/stream/:token', async (req, res) => {
+  try {
+    const keyDoc = await ApiKey.findOne({ token: req.params.token }).lean();
+    if (!keyDoc) return res.status(403).json({ error: 'Flux API invalide ou supprimé.' });
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    const intervalMs = Math.max(1000, Math.min(60000, (Number(req.query.intervalSec || keyDoc.refreshSec) || 2) * 1000));
+    let closed = false;
+    const pushTick = async () => {
+      if (closed) return;
+      try {
+        const freshKey = (await ApiKey.findById(keyDoc._id).lean()) || keyDoc;
+        const rows = await buildCustomFeedData(freshKey, req.query || {});
+        const payload = { feedName: freshKey.name, feedType: freshKey.feedType, zones: freshKey.zones, ts: Date.now(), iso: new Date().toISOString(), count: Array.isArray(rows) ? rows.length : 1, rows };
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      } catch (err) {
+        res.write(`event: error\ndata: ${JSON.stringify({ error: err.message })}\n\n`);
+      }
+    };
+    await pushTick();
+    const timer = setInterval(pushTick, intervalMs);
+    req.on('close', () => { closed = true; clearInterval(timer); });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post('/api/refuels/nightly-reconcile', checkAccess, async (req, res) => {

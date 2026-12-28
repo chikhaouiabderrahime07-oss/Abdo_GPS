@@ -53,3 +53,20 @@ test('server.js registers all 12 Power BI JSON/CSV endpoints and frontend-ai.js 
   assert.ok(aiFront.includes('window.ZMC.loadMissionsLive'));
   assert.ok(aiFront.includes('window.ZMC.loadClientsHub'));
 });
+
+test('API keys are unlocked (no superuser gate), editable via PUT /api/keys/:id, and expose Smart Feed + SSE real-time stream', () => {
+  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'zone-report.html'), 'utf8');
+
+  assert.match(srv, /app\.post\('\/api\/keys',\s*checkAccess,\s*async\s*\(/, 'POST /api/keys must NOT require Superuser OTP');
+  assert.match(srv, /app\.put\('\/api\/keys\/:id',\s*checkAccess,\s*async\s*\(/, 'PUT /api/keys/:id must exist without Superuser OTP');
+  assert.match(srv, /app\.delete\('\/api\/keys\/:id',\s*checkAccess,\s*async\s*\(/, 'DELETE /api/keys/:id must NOT require Superuser OTP');
+  assert.ok(srv.includes("app.get('/api/powerbi/feed/:token'"), 'Smart Feed endpoint missing');
+  assert.ok(srv.includes("app.get('/api/powerbi/stream/:token'"), 'SSE Real-Time Stream endpoint missing');
+  assert.ok(srv.includes('text/event-stream'), 'SSE content-type missing');
+
+  for (const fn of ['openApiFeedModal', '_afSelectType', '_afToggleAllZones', '_afSelectFieldsPreset', 'saveApiFeedModal', 'openLiveStreamMonitor', 'closeLiveStreamMonitor']) {
+    assert.ok(html.includes(fn), `zone-report.html missing ${fn}`);
+  }
+  assert.ok(html.includes('new EventSource(streamUrl)'), 'Live SSE EventSource monitor missing in zone-report.html');
+});

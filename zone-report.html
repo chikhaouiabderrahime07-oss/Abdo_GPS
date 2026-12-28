@@ -1146,20 +1146,33 @@
       <div class="tab-pane" id="tabPowerbi">
         <div class="pane-header">
           <div>
-            <div class="pane-title">📊 Power BI — Hub d'Intégration API</div>
-            <div class="pane-sub">Gérez vos flux de données, générez des URL sur mesure et contrôlez les accès.</div>
-            <div id="pbHints" style="margin-top:12px;padding:12px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.3);border-radius:var(--radius);font-size:12px;color:var(--text-1);transition:opacity 0.3s, max-height 0.3s;max-height:200px;overflow:hidden;">
-              <strong>💡 Comment ça marche ?</strong> 
-              <p style="margin:4px 0 0 0;color:var(--text-2);">Ce module vous permet de connecter vos données en direct à Power BI. <br>1. Créez une <b>Clé API</b> dans le panneau de droite.<br>2. Sélectionnez vos options dans le Constructeur d'URL (laissez "Tous les camions" pour exporter toute la flotte).<br>3. Copiez l'URL générée et collez-la dans Power BI via <b>"Obtenir les données > Web"</b>.</p>
-            </div>
+            <div class="pane-title"><i class="fa-solid fa-satellite-dish" style="color:var(--green);"></i> Studio API &amp; Synchro Temps Réel (Power BI / Excel / Live)</div>
+            <div class="pane-sub">Créez et modifiez vos flux API sur mesure (zones exactes, colonnes choisies, synchro seconde par seconde) sans code Superuser.</div>
+          </div>
+          <div class="pane-actions" style="flex-wrap:wrap;">
+            <button class="hdr-btn" onclick="ZMC.openApiFeedModal(null)" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:800;padding:8px 14px;box-shadow:0 4px 12px rgba(16,185,129,0.3);"><i class="fa-solid fa-plus"></i> Créer un Flux API Temps Réel</button>
+            <button class="zmc-ai-btn" onclick="ZMC.askAI('Explique-moi comment connecter mes flux API temps réel zones à Power BI ou Excel et recommande les meilleurs indicateurs à suivre.')"><i class="fa-solid fa-robot"></i> Aide IA API</button>
+            <button class="hdr-btn" onclick="ZMC.loadApiKeys()"><i class="fa-solid fa-arrows-rotate"></i></button>
           </div>
         </div>
         <div class="pane-scroll">
-          
-          <div style="display:grid;grid-template-columns:minmax(0, 1.2fr) minmax(0, 1fr);gap:24px;align-items:start;">
+
+          <!-- TOP HERO: SAVED SMART API FEEDS (EDITABLE + REAL-TIME SECOND-BY-SECOND) -->
+          <div class="pb-section" style="margin-bottom:20px;border:1px solid rgba(16,185,129,0.3);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+              <div>
+                <div class="pb-section-title" style="margin:0;"><i class="fa-solid fa-bolt" style="color:var(--green);"></i> Mes Flux API &amp; Synchro Zones Temps Réel</div>
+                <div style="font-size:11px;color:var(--text-3);margin-top:2px;">Chaque flux possède une <b>URL permanente</b> : modifiez vos zones ou colonnes à tout moment via <b>✏️ Modifier</b> sans jamais changer l'URL dans Power BI / Excel !</div>
+              </div>
+              <button class="hdr-btn" onclick="ZMC.openApiFeedModal(null)" style="color:var(--green);border-color:rgba(16,185,129,0.4);font-weight:700;"><i class="fa-solid fa-sliders"></i> + Nouveau Flux Sur Mesure</button>
+            </div>
+            <div id="apiKeysList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px;"></div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:minmax(0, 1.25fr) minmax(0, 0.95fr);gap:20px;align-items:start;">
             
             <!-- LEFT COLUMN: URL Builder & Endpoints -->
-            <div style="display:flex;flex-direction:column;gap:24px;">
+            <div style="display:flex;flex-direction:column;gap:20px;">
               
               <!-- URL BUILDER -->
               <div class="pb-section">
@@ -1270,44 +1283,26 @@
 
             </div>
 
-            <!-- RIGHT COLUMN: API Keys & Help -->
-            <div style="display:flex;flex-direction:column;gap:24px;">
-              
-              <!-- API KEYS MANAGER -->
-              <div class="pb-section" style="border:1px solid var(--border-2);background:var(--bg-card);box-shadow:0 4px 20px rgba(0,0,0,0.15);">
-                <div class="pb-section-title" style="border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:16px;"><i class="fa-solid fa-shield-halved" style="color:var(--orange);"></i> Contrôle d'Accès & Clés API</div>
-                
-                <div style="font-size:12px;color:var(--text-2);margin-bottom:16px;line-height:1.5;">
-                  Générez des clés uniques pour vos différents tableaux de bord. Si une clé est compromise, supprimez-la ici pour couper instantanément l'accès aux données.
-                </div>
-
-                <div style="display:flex;gap:10px;margin-bottom:20px;">
-                  <input type="text" id="newKeyName" class="form-control" placeholder="Nom (ex: Dashboard Direction)" style="flex:1;">
-                  <button class="sb-btn" onclick="ZMC.createApiKey()" style="margin:0;width:auto;padding:0 20px;background:var(--orange);color:#000;"><i class="fa-solid fa-plus"></i> Créer</button>
-                </div>
-                
-                <div style="font-size:11px;font-weight:700;color:var(--text-3);text-transform:uppercase;margin-bottom:8px;">Clés Actives</div>
-                <div id="apiKeysList" style="display:grid;gap:8px;max-height:300px;overflow-y:auto;padding-right:4px;"></div>
-              </div>
-
+            <!-- RIGHT COLUMN: Quick Guide & Live Sync Explanation -->
+            <div style="display:flex;flex-direction:column;gap:20px;">
               <!-- HOW TO CONNECT POWER BI -->
               <div class="pb-section">
-                <div class="pb-section-title"><i class="fa-solid fa-graduation-cap" style="color:var(--blue);"></i> Guide de Connexion</div>
-                <div class="pb-how-grid" style="display:flex;flex-direction:column;gap:12px;margin-top:10px;">
-                  <div class="pb-how-card" style="padding:12px 16px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:var(--radius);display:flex;align-items:center;gap:16px;">
-                    <div class="pb-how-num" style="font-size:20px;font-weight:900;color:var(--blue);opacity:0.5;">1</div>
-                    <div>
-                      <div class="pb-how-title" style="font-weight:700;color:var(--text-1);margin-bottom:2px;font-size:13px;">Copier l'URL Générée</div>
-                      <div class="pb-how-desc" style="font-size:11px;color:var(--text-2);">Utilisez le constructeur à gauche pour préparer votre URL et cliquez sur Copier.</div>
-                    </div>
+                <div class="pb-section-title"><i class="fa-solid fa-graduation-cap" style="color:var(--blue);"></i> Guide Rapide — Synchro Temps Réel &amp; Power BI</div>
+                <div class="pb-how-grid" style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+                  <div class="pb-how-card" style="padding:11px 14px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--green);border-radius:10px;">
+                    <div style="font-weight:800;font-size:12px;color:var(--green);margin-bottom:2px;">1. Créez votre Flux Sur Mesure</div>
+                    <div style="font-size:11px;color:var(--text-2);">Cliquez <b>+ Créer un Flux API Temps Réel</b> : choisissez vos zones exactes (ex: Guedila + Atelier), vos colonnes et la cadence (1s, 2s, 5s).</div>
                   </div>
-                  <div class="pb-how-card" style="padding:12px 16px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:var(--radius);display:flex;align-items:center;gap:16px;">
-                    <div class="pb-how-num" style="font-size:20px;font-weight:900;color:var(--blue);opacity:0.5;">2</div>
-                    <div>
-                      <div class="pb-how-title" style="font-weight:700;color:var(--text-1);margin-bottom:2px;font-size:13px;">Importer dans Power BI</div>
-                      <div class="pb-how-desc" style="font-size:11px;color:var(--text-2);">Dans PBI Desktop : <strong>Obtenir les données → Web</strong>. Collez l'URL. Le JSON sera traité.</div>
-                    </div>
+                  <div class="pb-how-card" style="padding:11px 14px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--teal);border-radius:10px;">
+                    <div style="font-weight:800;font-size:12px;color:var(--teal);margin-bottom:2px;">2. URL Permanente ou Flux Live (SSE)</div>
+                    <div style="font-size:11px;color:var(--text-2);"><b>URL JSON/CSV</b> : collez dans Power BI (<i>Obtenir données → Web</i>) ou Excel. <b>Stream SSE</b> : synchro push seconde par seconde pour écrans live &amp; scripts !</div>
                   </div>
+                  <div class="pb-how-card" style="padding:11px 14px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--purple);border-radius:10px;">
+                    <div style="font-weight:800;font-size:12px;color:var(--purple);margin-bottom:2px;">3. Modifiez à tout moment sans casser l'URL</div>
+                    <div style="font-size:11px;color:var(--text-2);">Cliquez <b>✏️ Modifier</b> sur n'importe quel flux pour ajouter une zone ou ajuster les colonnes — votre lien Power BI reste identique.</div>
+                  </div>
+                </div>
+              </div>
                   <div class="pb-how-card" style="padding:12px 16px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:var(--radius);display:flex;align-items:center;gap:16px;">
                     <div class="pb-how-num" style="font-size:20px;font-weight:900;color:var(--blue);opacity:0.5;">3</div>
                     <div>
@@ -4199,64 +4194,226 @@ const ZMC = (() => {
     buildPBUrl();
   }
 
+  const API_FEED_CATALOG = [
+    { id: 'zone-live-realtime', ic: '🟢', title: 'Synchro Temps Réel Zones (sec/sec)', short: 'Live Zones', desc: 'Camions actuellement dans vos zones sélectionnées avec chrono seconde par seconde, chauffeur, client, mission active et alerte retard.', fields: ['Camion', 'Chauffeur', 'Remorque', 'Zone', 'Role_Zone', 'Client_Parent', 'Client_Final', 'Entree', 'Duree_Secondes', 'Duree_Minutes', 'Duree_HHMMSS', 'Statut_Temps', 'Operation', 'Mission_Active', 'Destination', 'Vitesse_kmh', 'Carburant_L', 'Odometre_Km', 'Server_Timestamp'], essential: ['Camion', 'Chauffeur', 'Zone', 'Client_Parent', 'Client_Final', 'Entree', 'Duree_HHMMSS', 'Statut_Temps', 'Mission_Active'], supportsPeriod: false },
+    { id: 'missions', ic: '🚀', title: 'Missions Multi-Étapes (Auto-GPS + Planifiées)', short: 'Missions', desc: 'Tournées complètes Guedila → Vidange/Arrêt → Client Final A → Client Final B avec parcours et distance.', fields: ['Mission_ID', 'Source', 'Statut', 'Camion', 'Chauffeur', 'Remorque', 'Client', 'Client_Final', 'Origine', 'Destination', 'Nb_Etapes', 'Parcours', 'Distance_Km', 'Debut', 'Fin'], essential: ['Mission_ID', 'Source', 'Statut', 'Camion', 'Chauffeur', 'Client', 'Client_Final', 'Parcours', 'Distance_Km'], supportsPeriod: true },
+    { id: 'mission-legs', ic: '🔀', title: 'Détail Étapes Missions (1 ligne / arrêt)', short: 'Étapes Legs', desc: 'Chaque arrêt de chaque mission (chargement, vidange, arrêt, livraison) pour analyser les temps par étape dans Power BI.', fields: ['Mission_ID', 'Source', 'Statut', 'Camion', 'Chauffeur', 'Etape', 'Type', 'Zone', 'Client', 'Client_Final', 'Entree', 'Sortie', 'Duree_Min'], essential: ['Mission_ID', 'Camion', 'Etape', 'Type', 'Zone', 'Client_Final', 'Duree_Min'], supportsPeriod: true },
+    { id: 'zone-events', ic: '📚', title: 'Historique Passages & Immobilisations', short: 'Hist. Zones', desc: 'Toutes les entrées et sorties passées dans vos zones choisies avec durées d\'immobilisation et écarts.', fields: ['Camion', 'Zone', 'Client', 'Client_Final', 'Date_Entree', 'Date_Sortie', 'Duree_Minutes', 'Statut', 'Operation'], essential: ['Camion', 'Zone', 'Client', 'Date_Entree', 'Date_Sortie', 'Duree_Minutes'], supportsPeriod: true },
+    { id: 'clients', ic: '🏢', title: 'Clients, Clients Finaux & Zones GPS', short: 'Clients GPS', desc: 'Corrélations Client Parent ↔ Sous-Clients avec latitudes, longitudes, rayons et rôles.', fields: ['Client_Parent', 'Client_Final', 'Niveau', 'Role', 'Wilaya', 'Zone_GPS', 'Latitude', 'Longitude', 'Rayon_m'], essential: ['Client_Parent', 'Client_Final', 'Role', 'Zone_GPS', 'Latitude', 'Longitude'], supportsPeriod: false },
+    { id: 'fleet', ic: '🚛', title: 'Flotte & Disponibilité Live', short: 'Flotte Live', desc: 'État instantané de chaque camion : situation, chauffeur, remorque, zone actuelle, vitesse, gasoil et odomètre.', fields: ['Camion', 'Situation', 'Chauffeur', 'Remorque', 'Zone', 'Vitesse_kmh', 'Carburant_L', 'Odometre_Km', 'Mission', 'Destination'], essential: ['Camion', 'Situation', 'Chauffeur', 'Zone', 'Carburant_L', 'Destination'], supportsPeriod: false },
+    { id: 'maintenance', ic: '🛢️', title: 'Vidanges & Maintenance', short: 'Maintenance', desc: 'Historique immuable de toutes les vidanges et interventions atelier avec kilométrages et coûts.', fields: ['Date', 'Camion', 'Type', 'Statut', 'Odometre', 'Atelier', 'Cout_DA', 'Note'], essential: ['Date', 'Camion', 'Type', 'Odometre', 'Atelier', 'Cout_DA'], supportsPeriod: true },
+    { id: 'refuels', ic: '⛽', title: 'Gasoil & Remplissages', short: 'Gasoil', desc: 'Journal des pleins internes et externes avec litres ajoutés et stations.', fields: ['Date', 'Camion', 'Litres', 'Avant_L', 'Apres_L', 'Lieu', 'Type'], essential: ['Date', 'Camion', 'Litres', 'Lieu', 'Type'], supportsPeriod: true },
+    { id: 'kpi-summary', ic: '📈', title: 'KPI Exécutif Global', short: 'KPI Live', desc: 'Compteurs globaux temps réel (camions, en zone, missions actives) pour cartes de synthèse.', fields: ['Timestamp', 'Total_Camions', 'Camions_En_Zone', 'Missions_Actives'], essential: ['Timestamp', 'Total_Camions', 'Camions_En_Zone', 'Missions_Actives'], supportsPeriod: false }
+  ];
+
   async function loadApiKeys() {
     try {
-      const accessCode = state.accessCode || localStorage.getItem('fleetAccessCode') || '';
-      const res = await fetch('/api/keys', { headers: { 'x-access-code': accessCode } });
-      if (!res.ok) throw new Error("Erreur serveur");
-      let keys = await res.json();
-      
+      const res = await fetch('/api/keys', { headers: headers() });
+      if (!res.ok) throw new Error('Erreur chargement clés API');
+      const keys = await res.json();
+      state.apiKeys = Array.isArray(keys) ? keys : [];
+
       const list = document.getElementById('apiKeysList');
       if (list) {
-        if (keys.length === 0) {
-            list.innerHTML = '<div style="color:var(--text-3); font-size:11px;">Aucune clé API active.</div>';
+        if (!state.apiKeys.length) {
+          list.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:28px;border:1px dashed var(--border-2);border-radius:12px;color:var(--text-3);">
+            <div style="font-size:28px;margin-bottom:6px;">📡</div>
+            <div style="font-weight:700;color:var(--text);margin-bottom:4px;">Aucun flux API configuré</div>
+            <div style="font-size:12px;margin-bottom:12px;">Créez votre premier flux temps réel (zones ciblées, colonnes exactes, synchro seconde par seconde).</div>
+            <button class="hdr-btn" onclick="ZMC.openApiFeedModal(null)" style="margin:0 auto;background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:800;"><i class="fa-solid fa-plus"></i> Créer mon premier flux</button>
+          </div>`;
         } else {
-            list.innerHTML = keys.map(k => `
-              <div style="background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:10px;display:flex;justify-content:space-between;align-items:center;">
+          const origin = window.location.origin;
+          list.innerHTML = state.apiKeys.map(k => {
+            const meta = API_FEED_CATALOG.find(x => x.id === (k.feedType || 'zone-live-realtime')) || API_FEED_CATALOG[0];
+            const feedUrl = `${origin}/api/powerbi/feed/${k.token}`;
+            const streamUrl = `${origin}/api/powerbi/stream/${k.token}`;
+            const zChips = (k.zones && k.zones.length)
+              ? k.zones.slice(0, 4).map(z => `<span class="zmc-pill" style="background:var(--teal-dim);color:var(--teal);">📍 ${z}</span>`).join('') + (k.zones.length > 4 ? `<span class="zmc-pill" style="background:var(--bg-3);color:var(--text-3);">+${k.zones.length - 4}</span>` : '')
+              : `<span class="zmc-pill" style="background:var(--bg-3);color:var(--text-2);">🌐 Toutes les zones</span>`;
+            const fCount = (k.fields && k.fields.length) ? `${k.fields.length} col.` : 'Toutes col.';
+            return `<div class="pb-ep-card" style="border-left:4px solid var(--green);">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
                 <div>
-                  <div style="font-size:12px;font-weight:600;color:var(--text-1);">${k.name}</div>
-                  <div style="font-size:10px;color:var(--text-3);font-family:var(--font-mono);margin-top:4px;user-select:all;"><i class="fa-solid fa-key"></i> ${k.token}</div>
+                  <div style="font-size:14px;font-weight:800;color:var(--text);">${meta.ic} ${k.name}</div>
+                  <div style="font-size:11px;color:var(--text-3);margin-top:2px;">${meta.short} · ${(k.format || 'json').toUpperCase()} · ⚡ Sync ${k.refreshSec || 2}s · ${fCount}${k.hitCount ? ` · ${k.hitCount} appels` : ''}</div>
                 </div>
-                <button class="sb-btn" onclick="ZMC.deleteApiKey('${k._id}')" style="margin:0;width:auto;padding:6px 10px;background:rgba(239,68,68,0.1);color:#ef4444;border:none;"><i class="fa-solid fa-trash"></i></button>
+                <div style="display:flex;gap:4px;">
+                  <button onclick="ZMC.openApiFeedModal('${k._id}')" class="op-action-btn" style="color:var(--blue);font-weight:700;" title="Modifier zones, colonnes ou cadence"><i class="fa-solid fa-pen"></i> Modifier</button>
+                  <button onclick="ZMC.deleteApiKey('${k._id}')" class="op-action-btn danger" title="Supprimer"><i class="fa-solid fa-trash"></i></button>
+                </div>
               </div>
-            `).join('');
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">${zChips}</div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="text" value="${feedUrl}" readonly style="flex:1;background:var(--bg-3);border:1px solid var(--border);border-radius:7px;padding:6px 9px;color:var(--teal);font-family:var(--mono);font-size:10px;outline:none;">
+                <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${feedUrl}');ZMC.toast('URL Flux copiée !','success')" class="op-action-btn" style="background:var(--teal);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-copy"></i> URL</button>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:4px;">
+                <button onclick="ZMC.openLiveStreamMonitor('${k.token}')" class="op-action-btn" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:800;"><i class="fa-solid fa-tower-broadcast"></i> Monitor Live (${k.refreshSec || 2}s)</button>
+                <button onclick="ZMC.testPBLive('${feedUrl}')" class="op-action-btn" style="font-weight:700;"><i class="fa-solid fa-bolt"></i> Aperçu</button>
+                <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${streamUrl}');ZMC.toast('URL Stream SSE temps réel copiée !','success')" class="op-action-btn" style="font-weight:700;color:var(--purple);"><i class="fa-solid fa-wave-square"></i> Copier SSE</button>
+                <a href="${feedUrl}?format=csv" target="_blank" class="op-action-btn" style="font-weight:700;">CSV</a>
+              </div>
+            </div>`;
+          }).join('');
         }
       }
 
       const select = document.getElementById('pbToken');
       if (select) {
         const currentVal = select.value;
-        select.innerHTML = keys.map(k => `<option value="${k.token}">${k.name}</option>`).join('');
-        if (keys.some(k => k.token === currentVal)) select.value = currentVal;
+        select.innerHTML = state.apiKeys.map(k => `<option value="${k.token}">${k.name}</option>`).join('');
+        if (state.apiKeys.some(k => k.token === currentVal)) select.value = currentVal;
       }
       buildPBUrl();
     } catch(e) { console.error('loadApiKeys:', e); }
   }
 
-  async function createApiKey() {
-    const input = document.getElementById('newKeyName');
-    const name = input ? input.value.trim() : '';
-    if (!name) { toast('Veuillez entrer un nom pour la clé', 'warning'); return; }
-    
-    try {
-      const res = await fetch('/api/keys', { method: 'POST', headers: headers(), body: JSON.stringify({ name }) });
-      if (res.status === 403) { toast('🔐 Clé Superuser requise : déverrouillez Paramètres (OTP email) dans l\'app principale.', 'warning'); return; }
-      if (!res.ok) throw new Error("Non autorisé");
-      if (input) input.value = '';
-      toast('Clé API créée', 'success');
-      await loadApiKeys();
-    } catch(e) { toast('Erreur: ' + e.message, 'error'); }
-  }
+  function createApiKey() { openApiFeedModal(null); }
 
   async function deleteApiKey(id) {
-    if (!confirm("Voulez-vous vraiment supprimer cette clé ? Les intégrations PowerBI cesseront de fonctionner !")) return;
+    if (!confirm('Supprimer ce flux API ? Les connexions Power BI / Excel utilisant ce token s\'arrêteront.')) return;
     try {
       const res = await fetch(`/api/keys/${id}`, { method: 'DELETE', headers: headers() });
-      if (res.status === 403) { toast('🔐 Clé Superuser requise : déverrouillez Paramètres (OTP email) dans l\'app principale.', 'warning'); return; }
-      if (!res.ok) throw new Error("Erreur serveur");
-      toast('Clé API supprimée', 'success');
+      if (!res.ok) throw new Error('Erreur suppression');
+      toast('🗑️ Flux API supprimé', 'success');
       await loadApiKeys();
-    } catch(e) { toast('Erreur: ' + e.message, 'error'); }
+    } catch(e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  function openApiFeedModal(keyId) {
+    document.getElementById('zmcApiFeedModal')?.remove();
+    const existing = keyId ? (state.apiKeys || []).find(k => String(k._id) === String(keyId)) : null;
+    const curType = (existing && existing.feedType) || 'zone-live-realtime';
+    const curZones = new Set((existing && existing.zones) || []);
+    const curClients = new Set((existing && existing.clients) || []);
+    const curFields = new Set((existing && existing.fields) || []);
+    const allZones = state.zones || [];
+
+    const typeCardsHtml = API_FEED_CATALOG.map(c => `
+      <div class="af-type-card" data-type="${c.id}" onclick="ZMC._afSelectType('${c.id}')" style="padding:10px 12px;border-radius:10px;border:2px solid ${c.id === curType ? 'var(--green)' : 'var(--border)'};background:${c.id === curType ? 'var(--green-dim)' : 'var(--bg-3)'};cursor:pointer;transition:all .15s;">
+        <div style="font-size:12px;font-weight:800;color:var(--text);">${c.ic} ${c.short}</div>
+        <div style="font-size:10px;color:var(--text-3);margin-top:3px;line-height:1.35;">${c.desc}</div>
+      </div>`).join('');
+
+    const zoneChipsHtml = allZones.length ? allZones.map(z => {
+      const zm = (state.zonesByName && state.zonesByName[z]) || {};
+      const ic = zm.type === 'maintenance' ? '🔧' : (zm.type === 'douroub' ? '🏠' : (zm.finalClientId ? '📦' : '🏭'));
+      const chk = curZones.has(z) ? 'checked' : '';
+      return `<label class="af-zone-chip" data-name="${z.toLowerCase()}" style="display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);font-size:11px;font-weight:600;cursor:pointer;"><input type="checkbox" class="af-z-cb" value="${z.replace(/"/g,'&quot;')}" ${chk} style="accent-color:var(--green);"> ${ic} ${z}</label>`;
+    }).join('') : '<span style="font-size:11px;color:var(--text-3);">Aucune zone configurée (toutes incluses)</span>';
+
+    const clOpts = (state.clients || []).map(c => `<label style="display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:7px;border:1px solid var(--border);background:var(--bg-card);font-size:11px;cursor:pointer;"><input type="checkbox" class="af-c-cb" value="${c.id}" ${curClients.has(c.id) ? 'checked' : ''} style="accent-color:var(--purple);"> 🏢 ${c.name}</label>`).join('');
+
+    const m = document.createElement('div');
+    m.id = 'zmcApiFeedModal'; m.className = 'modal-overlay';
+    m.innerHTML = `<div class="modal-box" style="width:780px;max-width:96vw;max-height:92vh;overflow-y:auto;">
+      <div class="modal-title" style="justify-content:space-between;">
+        <span><i class="fa-solid fa-satellite-dish" style="color:var(--green);"></i> ${existing ? 'Modifier le Flux API : ' + existing.name : 'Nouveau Flux API & Synchro Temps Réel'}</span>
+        <button onclick="document.getElementById('zmcApiFeedModal').remove()" style="background:none;border:none;color:var(--text-3);font-size:20px;cursor:pointer;">×</button>
+      </div>
+      <input type="hidden" id="af_type" value="${curType}">
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">1. Nom du Flux *</label><input id="af_name" class="form-control" value="${String((existing && existing.name) || '').replace(/"/g,'&quot;')}" placeholder="Ex: Synchro Live Guedila & Atelier (sec/sec)"></div>
+        <div class="form-group"><label class="form-label">Cadence Temps Réel &amp; Format</label>
+          <div style="display:flex;gap:6px;">
+            <select id="af_refresh" class="form-control" style="flex:1;"><option value="1" ${existing&&existing.refreshSec===1?'selected':''}>⚡ 1 seconde (Ultra Live)</option><option value="2" ${!existing||existing.refreshSec===2?'selected':''}>⚡ 2 secondes (Recommandé)</option><option value="5" ${existing&&existing.refreshSec===5?'selected':''}>⏱️ 5 secondes</option><option value="15" ${existing&&existing.refreshSec===15?'selected':''}>⏱️ 15 secondes</option><option value="30" ${existing&&existing.refreshSec===30?'selected':''}>⏱️ 30 secondes</option></select>
+            <select id="af_format" class="form-control" style="width:120px;"><option value="json" ${!existing||existing.format==='json'?'selected':''}>JSON</option><option value="csv" ${existing&&existing.format==='csv'?'selected':''}>CSV Excel</option></select>
+            <select id="af_period" class="form-control" style="width:115px;"><option value="today" ${existing&&existing.period==='today'?'selected':''}>Aujourd'hui</option><option value="7d" ${!existing||existing.period==='7d'?'selected':''}>7 jours</option><option value="30d" ${existing&&existing.period==='30d'?'selected':''}>30 jours</option><option value="all" ${existing&&existing.period==='all'?'selected':''}>Tout</option></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">2. Que voulez-vous synchroniser ? (Cliquez pour choisir)</label>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;">${typeCardsHtml}</div>
+      </div>
+
+      <div class="form-group" style="padding:12px;border-radius:10px;background:var(--bg-3);border:1px solid var(--border);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <label class="form-label" style="margin:0;">3. Zones exactes à surveiller <small style="color:var(--text-3);text-transform:none;">(rien coché = TOUTES les zones)</small></label>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="text" placeholder="Filtrer zone..." oninput="const q=this.value.toLowerCase();document.querySelectorAll('.af-zone-chip').forEach(el=>el.style.display=el.dataset.name.includes(q)?'inline-flex':'none')" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);color:var(--text);font-size:11px;width:130px;">
+            <button type="button" onclick="ZMC._afToggleAllZones(true)" class="op-action-btn">Tout</button>
+            <button type="button" onclick="ZMC._afToggleAllZones(false)" class="op-action-btn">Aucune</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;max-height:145px;overflow-y:auto;">${zoneChipsHtml}</div>
+        ${clOpts ? `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);"><div style="font-size:10px;font-weight:700;color:var(--text-3);margin-bottom:5px;">FILTRER PAR CLIENT (OPTIONNEL)</div><div style="display:flex;gap:6px;flex-wrap:wrap;">${clOpts}</div></div>` : ''}
+      </div>
+
+      <div class="form-group" style="padding:12px;border-radius:10px;background:var(--bg-3);border:1px solid var(--border);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+          <label class="form-label" style="margin:0;">4. Colonnes exactes à inclure dans la réponse API</label>
+          <div style="display:flex;gap:5px;">
+            <button type="button" onclick="ZMC._afSelectFieldsPreset('essential')" class="op-action-btn" style="color:var(--green);font-weight:700;">✨ Essentiel</button>
+            <button type="button" onclick="ZMC._afSelectFieldsPreset('all')" class="op-action-btn">Tout cocher</button>
+          </div>
+        </div>
+        <div id="af_fields_box" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="modal-btn ghost" onclick="document.getElementById('zmcApiFeedModal').remove()">Annuler</button>
+        <button class="modal-btn primary" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;" onclick="ZMC.saveApiFeedModal('${existing ? existing._id : ''}')"><i class="fa-solid fa-check"></i> ${existing ? 'Enregistrer les modifications (même URL)' : 'Créer le Flux API'}</button>
+      </div>
+    </div>`;
+    m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+    document.body.appendChild(m);
+    _afRenderFields(curType, curFields);
+  }
+
+  function _afRenderFields(typeId, preselectedSet) {
+    const box = document.getElementById('af_fields_box');
+    const meta = API_FEED_CATALOG.find(c => c.id === typeId) || API_FEED_CATALOG[0];
+    if (!box) return;
+    const useAll = !preselectedSet || preselectedSet.size === 0;
+    box.innerHTML = meta.fields.map(f => `<label style="display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:7px;border:1px solid var(--border);background:var(--bg-card);font-size:11px;font-family:var(--mono);cursor:pointer;"><input type="checkbox" class="af-f-cb" value="${f}" ${(useAll || preselectedSet.has(f)) ? 'checked' : ''} style="accent-color:var(--teal);"> ${f}</label>`).join('');
+  }
+
+  function _afSelectType(typeId) {
+    const hid = document.getElementById('af_type'); if (hid) hid.value = typeId;
+    document.querySelectorAll('.af-type-card').forEach(el => {
+      const on = el.dataset.type === typeId;
+      el.style.borderColor = on ? 'var(--green)' : 'var(--border)';
+      el.style.background = on ? 'var(--green-dim)' : 'var(--bg-3)';
+    });
+    _afRenderFields(typeId, null);
+  }
+
+  function _afToggleAllZones(checked) { document.querySelectorAll('.af-z-cb').forEach(cb => { cb.checked = !!checked; }); }
+
+  function _afSelectFieldsPreset(mode) {
+    const typeId = document.getElementById('af_type')?.value || 'zone-live-realtime';
+    const meta = API_FEED_CATALOG.find(c => c.id === typeId) || API_FEED_CATALOG[0];
+    const set = mode === 'essential' ? new Set(meta.essential) : null;
+    _afRenderFields(typeId, set);
+  }
+
+  async function saveApiFeedModal(existingId) {
+    const name = document.getElementById('af_name')?.value.trim();
+    if (!name) { toast('Donnez un nom à votre flux API', 'warning'); return; }
+    const feedType = document.getElementById('af_type')?.value || 'zone-live-realtime';
+    const zones = [...document.querySelectorAll('.af-z-cb:checked')].map(el => el.value);
+    const clients = [...document.querySelectorAll('.af-c-cb:checked')].map(el => el.value);
+    const allFieldCbs = [...document.querySelectorAll('.af-f-cb')];
+    const checkedFields = allFieldCbs.filter(el => el.checked).map(el => el.value);
+    const fields = checkedFields.length === allFieldCbs.length ? [] : checkedFields;
+    const payload = {
+      name, feedType, zones, clients, fields,
+      format: document.getElementById('af_format')?.value || 'json',
+      period: document.getElementById('af_period')?.value || '7d',
+      refreshSec: Number(document.getElementById('af_refresh')?.value) || 2
+    };
+    try {
+      const url = existingId ? `/api/keys/${encodeURIComponent(existingId)}` : '/api/keys';
+      const r = await fetch(url, { method: existingId ? 'PUT' : 'POST', headers: headers(), body: JSON.stringify(payload) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'Erreur enregistrement flux');
+      document.getElementById('zmcApiFeedModal')?.remove();
+      toast(existingId ? '✅ Flux API mis à jour (URL conservée) !' : '✅ Flux API Temps Réel créé !', 'success');
+      await loadApiKeys();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
   }
 
   // ════════════════════════════════════════════════════════════
@@ -4785,9 +4942,64 @@ const ZMC = (() => {
     }
   }
 
+  function openLiveStreamMonitor(token) {
+    closeLiveStreamMonitor();
+    const k = (state.apiKeys || []).find(x => x.token === token) || { name: 'Flux Live', refreshSec: 2, zones: [] };
+    const streamUrl = `${window.location.origin}/api/powerbi/stream/${encodeURIComponent(token)}`;
+    const feedUrl = `${window.location.origin}/api/powerbi/feed/${encodeURIComponent(token)}`;
+    const m = document.createElement('div');
+    m.id = 'zmcLiveStreamModal'; m.className = 'modal-overlay';
+    m.innerHTML = `<div class="modal-box" style="width:940px;max-width:96vw;max-height:92vh;display:flex;flex-direction:column;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="live-badge"><span class="live-dot"></span>LIVE SSE (${k.refreshSec || 2}s)</span>
+          <strong style="font-size:15px;color:var(--text);">📡 ${k.name}</strong>
+          <span id="lsmMeta" style="font-size:11px;font-family:var(--mono);color:var(--text-3);">Connexion au flux...</span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${streamUrl}');ZMC.toast('URL SSE copiée !','success')" class="op-action-btn" style="color:var(--purple);font-weight:700;"><i class="fa-solid fa-copy"></i> Copier SSE</button>
+          <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${feedUrl}');ZMC.toast('URL JSON copiée !','success')" class="op-action-btn" style="color:var(--teal);font-weight:700;"><i class="fa-solid fa-copy"></i> Copier JSON</button>
+          <button onclick="ZMC.closeLiveStreamMonitor()" class="op-action-btn danger"><i class="fa-solid fa-xmark"></i> Fermer</button>
+        </div>
+      </div>
+      <div id="lsmBody" style="flex:1;overflow:auto;min-height:240px;"><div class="empty-state"><i class="fa-solid fa-satellite-dish fa-spin"></i><p>Synchronisation seconde par seconde en cours...</p></div></div>
+    </div>`;
+    m.addEventListener('click', e => { if (e.target === m) closeLiveStreamMonitor(); });
+    document.body.appendChild(m);
+    let ticks = 0;
+    try {
+      const es = new EventSource(streamUrl);
+      state._liveEventSource = es;
+      es.onmessage = (ev) => {
+        ticks++;
+        const payload = JSON.parse(ev.data || '{}');
+        const rows = Array.isArray(payload.rows) ? payload.rows : (payload.rows ? [payload.rows] : []);
+        const metaEl = document.getElementById('lsmMeta');
+        if (metaEl) metaEl.textContent = `Tick #${ticks} · ${rows.length} ligne(s) · MAJ ${new Date(payload.ts || Date.now()).toLocaleTimeString('fr-FR')}`;
+        const bodyEl = document.getElementById('lsmBody');
+        if (!bodyEl) return;
+        if (!rows.length) {
+          bodyEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-circle-check" style="color:var(--green);opacity:1;"></i><p>Aucun camion actuellement dans les zones sélectionnées (Synchro live active — Tick #${ticks})</p></div>`;
+          return;
+        }
+        const cols = Object.keys(rows[0]);
+        bodyEl.innerHTML = `<table class="data-table"><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td class="${/Duree|HHMMSS|Km|L|Secondes/.test(c) ? 'mono' : ''}">${r[c] == null ? '—' : r[c]}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+      };
+      es.onerror = () => {
+        const metaEl = document.getElementById('lsmMeta');
+        if (metaEl) metaEl.textContent = '⚠️ Reconnexion automatique SSE...';
+      };
+    } catch (e) { toast('❌ SSE indisponible: ' + e.message, 'error'); }
+  }
+
+  function closeLiveStreamMonitor() {
+    if (state._liveEventSource) { try { state._liveEventSource.close(); } catch (_) {} state._liveEventSource = null; }
+    document.getElementById('zmcLiveStreamModal')?.remove();
+  }
+
   function getCode() { return state.code || ''; }
 
-  return { login, autoLogin, switchTab, applyFilters, resetFilters, refreshAll, refreshLive, onClientChange, openEditHistory, saveEditHistory, openEditOp, saveEditOp, skipOpStop, exportOpPDF, downloadChart, exportAllChartsPNG, exportAnalyticsXLSX, exportAnalyticsCSV, printAnalytics, exportOpsXLSX, exportOpsCSV, checkPBFreshness, renderLive, exportLiveXLSX, exportLiveCSV, loadOperations, cancelOp, deleteOp, openNewOp, addRouteStop, createOperation, loadHistory, histPrevPage, histNextPage, histLastPage, exportHistoryXLSX, exportHistoryCSV, histSortBy, scanHistory, loadAnalytics, filterAnalytics, buildPBUrl, copyPBUrl, testPBLive, copyPBMQuery, copyPBCurl, openPBUrl, toggleTheme, toast, loadFleetData, renderFleetTable, reloadGPSHistory, launchGpsRadar, runCorrectifV5, exportFleetXLSX, exportFleetCSV, toggleGpsTruckSelect, checkAllGpsTrucks, updateGpsTrucksBtnText, renderGpsTruckSelect, filterGpsTrucks, onPBTypeChange, onPBPeriodChange, loadApiKeys, createApiKey, deleteApiKey, forceGlobalSync, initializeSystem, refreshSystemStatus, makeSortable, goBack, loadMissionsLive, renderMissionsBoard, addMissionLeg, completeMission, openQuickMissionModal, _onQMClient, saveQuickMission, loadClientsHub, renderClientsBoard, openQuickClientModal, saveQuickClient, downloadClientsTemplate, importClientsExcel, geocodeClientGaps, askAI, getCode };
+  return { login, autoLogin, switchTab, applyFilters, resetFilters, refreshAll, refreshLive, onClientChange, openEditHistory, saveEditHistory, openEditOp, saveEditOp, skipOpStop, exportOpPDF, downloadChart, exportAllChartsPNG, exportAnalyticsXLSX, exportAnalyticsCSV, printAnalytics, exportOpsXLSX, exportOpsCSV, checkPBFreshness, renderLive, exportLiveXLSX, exportLiveCSV, loadOperations, cancelOp, deleteOp, openNewOp, addRouteStop, createOperation, loadHistory, histPrevPage, histNextPage, histLastPage, exportHistoryXLSX, exportHistoryCSV, histSortBy, scanHistory, loadAnalytics, filterAnalytics, buildPBUrl, copyPBUrl, testPBLive, copyPBMQuery, copyPBCurl, openPBUrl, toggleTheme, toast, loadFleetData, renderFleetTable, reloadGPSHistory, launchGpsRadar, runCorrectifV5, exportFleetXLSX, exportFleetCSV, toggleGpsTruckSelect, checkAllGpsTrucks, updateGpsTrucksBtnText, renderGpsTruckSelect, filterGpsTrucks, onPBTypeChange, onPBPeriodChange, loadApiKeys, createApiKey, deleteApiKey, openApiFeedModal, _afSelectType, _afToggleAllZones, _afSelectFieldsPreset, saveApiFeedModal, openLiveStreamMonitor, closeLiveStreamMonitor, forceGlobalSync, initializeSystem, refreshSystemStatus, makeSortable, goBack, loadMissionsLive, renderMissionsBoard, addMissionLeg, completeMission, openQuickMissionModal, _onQMClient, saveQuickMission, loadClientsHub, renderClientsBoard, openQuickClientModal, saveQuickClient, downloadClientsTemplate, importClientsExcel, geocodeClientGaps, askAI, getCode };
 })();
 
 // ── BOOTSTRAP ──
