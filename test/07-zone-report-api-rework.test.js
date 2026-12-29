@@ -65,8 +65,24 @@ test('API keys are unlocked (no superuser gate), editable via PUT /api/keys/:id,
   assert.ok(srv.includes("app.get('/api/powerbi/stream/:token'"), 'SSE Real-Time Stream endpoint missing');
   assert.ok(srv.includes('text/event-stream'), 'SSE content-type missing');
 
-  for (const fn of ['openApiFeedModal', '_afSelectType', '_afToggleAllZones', '_afSelectFieldsPreset', 'saveApiFeedModal', 'openLiveStreamMonitor', 'closeLiveStreamMonitor']) {
+  for (const fn of ['openApiFeedModal', '_afSelectType', '_afToggleAllZones', '_afSelectFieldsPreset', 'saveApiFeedModal', 'openLiveStreamMonitor', 'closeLiveStreamMonitor', 'pickPBQuickType', 'downloadExcelIqy', 'copyExcelWebUrl', 'downloadLiveXlsx']) {
     assert.ok(html.includes(fn), `zone-report.html missing ${fn}`);
   }
   assert.ok(html.includes('new EventSource(streamUrl)'), 'Live SSE EventSource monitor missing in zone-report.html');
+});
+
+test('Power BI & Excel native sync supports inline CSV, HTML Table, live XLSX, 1-click .iqy Web Query, rolling period & KPI feeds', () => {
+  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'zone-report.html'), 'utf8');
+
+  assert.ok(srv.includes("if (fmt === 'html')"), 'HTML Table format for Excel/Power BI Web Connector missing');
+  assert.ok(srv.includes("if (fmt === 'xlsx')"), 'Native live XLSX format missing');
+  assert.ok(srv.includes("app.get('/api/powerbi/excel-connect'"), '1-click Excel .iqy endpoint missing');
+  assert.ok(srv.includes('text/x-ms-iqy'), 'IQY content-type missing');
+  assert.ok(srv.includes("app.get('/api/powerbi/kpi-drivers'"), 'Power BI kpi-drivers endpoint missing');
+  assert.ok(srv.includes("app.get('/api/powerbi/kpi-trucks'"), 'Power BI kpi-trucks endpoint missing');
+  assert.ok(srv.includes("app.get('/api/powerbi/recurring'"), 'Power BI recurring endpoint missing');
+  assert.ok(srv.includes('Cache-Control'), 'No-cache headers for live Power BI/Excel refresh missing');
+  assert.ok(html.includes("url += '&period=' + period"), 'Dynamic rolling period URL missing in buildPBUrl');
+  assert.ok(html.includes('Table.FromRecords(AsList)'), 'Crash-proof Power Query M script missing');
 });

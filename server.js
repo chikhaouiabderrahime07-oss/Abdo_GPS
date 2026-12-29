@@ -9718,7 +9718,13 @@ app.delete('/api/keys/:id', checkAccess, async (req, res) => {
 });
 // Shared auth + query builder for PowerBI routes
 async function powerbiAuth(req, res) {
-  const token = req.query.token;
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  const authHdr = String(req.headers.authorization || '');
+  const bearer = authHdr.toLowerCase().startsWith('bearer ') ? authHdr.slice(7).trim() : '';
+  const token = req.query.token || req.headers['x-api-token'] || bearer;
   if (!token) {
     res.status(403).json({ error: "Token manquant. Ajoutez ?token=... à l'URL." });
     return false;
@@ -9732,25 +9738,71 @@ async function powerbiAuth(req, res) {
   return true;
 }
 
-function sendPowerBIResponse(req, res, rows, filenameBase) {
+function flattenPowerBIRow(r) {
+  if (!r || typeof r !== 'object') return {};
+  const out = {};
+  for (const [k, v] of Object.entries(r)) {
+    if (v === null || v === undefined) out[k] = '';
+    else if (v instanceof Date) out[k] = v.toISOString();
+    else if (Array.isArray(v)) out[k] = v.map((x) => (x && typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ');
+    else if (typeof v === 'object') out[k] = JSON.stringify(v);
+    else out[k] = v;
+  }
+  return out;
+}
+
+async function sendPowerBIResponse(req, res, rows, filenameBase, defaultCols = []) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   const fmt = String((req.query && req.query.format) || 'json').toLowerCase();
-  if (fmt !== 'csv') return res.json(rows);
-  const arr = Array.isArray(rows) ? rows : [rows];
+  const rawArr = Array.isArray(rows) ? rows : (rows && typeof rows === 'object' ? [rows] : []);
+  const arr = rawArr.map(flattenPowerBIRow);
+  if (fmt === 'json') return res.json(arr);
+
   const cols = [];
   const seen = new Set();
-  arr.forEach((r) => {
-    if (!r || typeof r !== 'object') return;
-    Object.keys(r).forEach((k) => { if (!seen.has(k)) { seen.add(k); cols.push(k); } });
-  });
+  arr.forEach((r) => Object.keys(r).forEach((k) => { if (!seen.has(k)) { seen.add(k); cols.push(k); } }));
+  if (!cols.length && Array.isArray(defaultCols) && defaultCols.length) defaultCols.forEach((k) => cols.push(k));
+  if (!cols.length) cols.push('Statut');
+  const safeBase = String(filenameBase || 'douroub_api').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const fname = `${safeBase}_${new Date().toISOString().slice(0, 10)}`;
+
+  if (fmt === 'html') {
+    const escH = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const thead = '<thead><tr>' + cols.map((c) => `<th>${escH(c)}</th>`).join('') + '</tr></thead>';
+    const tbody = '<tbody>' + arr.map((r) => '<tr>' + cols.map((c) => `<td>${escH(r[c])}</td>`).join('') + '</tr>').join('') + '</tbody>';
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escH(safeBase)}</title><style>body{font-family:Segoe UI,Arial,sans-serif;font-size:12px;margin:12px}table{border-collapse:collapse;width:100%}th{background:#1e3a8a;color:#fff;padding:6px 8px;text-align:left;border:1px solid #cbd5e1}td{padding:5px 8px;border:1px solid #cbd5e1}</style></head><body><table id="douroub_data" border="1">${thead}${tbody}</table></body></html>`);
+  }
+
+  if (fmt === 'xlsx') {
+    const ExcelJS = require('exceljs');
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Douroub FleetOS';
+    const ws = wb.addWorksheet(safeBase.slice(0, 31) || 'Donnees');
+    ws.columns = cols.map((c) => ({ header: c, key: c, width: Math.max(14, Math.min(34, c.length + 5)) }));
+    ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
+    arr.forEach((r) => ws.addRow(r));
+    const buf = await wb.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `${req.query.download === '1' ? 'attachment' : 'inline'}; filename="${fname}.xlsx"`);
+    return res.send(Buffer.from(buf));
+  }
+
+  // CSV: standard comma delimiter by default (Power BI & Excel Web auto-detect cleanly), ';' if ?sep=;
+  const sep = req.query.sep === ';' ? ';' : ',';
   const escCsv = (v) => {
     if (v === null || v === undefined) return '';
-    const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
-    return /[",\n\r;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    const s = String(v);
+    return (s.includes(sep) || /[",\n\r]/.test(s)) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
-  const lines = [cols.map(escCsv).join(';')];
-  arr.forEach((r) => lines.push(cols.map((c) => escCsv(r ? r[c] : '')).join(';')));
+  const lines = [cols.map(escCsv).join(sep)];
+  arr.forEach((r) => lines.push(cols.map((c) => escCsv(r[c])).join(sep)));
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${filenameBase || 'douroub_api'}_${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.setHeader('Content-Disposition', `${req.query.download === '1' ? 'attachment' : 'inline'}; filename="${fname}.csv"`);
   return res.send('\uFEFF' + lines.join('\r\n'));
 }
 
@@ -9791,6 +9843,7 @@ async function buildZoneFilter(req, zoneParam) {
   return filter;
 }
 
+const ZONE_PBI_COLS = ['Camion', 'Zone', 'Type_Zone', 'Client', 'Client_Final', 'Date_Entree', 'Date_Sortie', 'Duree_Minutes', 'Statut', 'Operation'];
 // HISTORICAL — all zones
 app.get('/api/zone-events/powerbi', async (req, res) => {
   if (!(await powerbiAuth(req, res))) return;
@@ -9798,7 +9851,7 @@ app.get('/api/zone-events/powerbi', async (req, res) => {
     const filter = await buildZoneFilter(req, null);
     const events = await ZoneEvent.find(filter).sort({ entryTime: -1 }).limit(10000).lean();
     const now = Date.now();
-    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_events');
+    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_events', ZONE_PBI_COLS);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // HISTORICAL — specific zone in URL path
@@ -9808,7 +9861,7 @@ app.get('/api/zone-events/powerbi/:zone', async (req, res) => {
     const filter = await buildZoneFilter(req, req.params.zone);
     const events = await ZoneEvent.find(filter).sort({ entryTime: -1 }).limit(10000).lean();
     const now = Date.now();
-    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_events_' + req.params.zone);
+    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_events_' + req.params.zone, ZONE_PBI_COLS);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // LIVE — trucks currently inside
@@ -9820,7 +9873,7 @@ app.get('/api/zone-events/powerbi-live', async (req, res) => {
     if (req.query.truck) filter.truckName = { $regex: req.query.truck, $options: 'i' };
     const events = await ZoneEvent.find(filter).sort({ entryTime: -1 }).lean();
     const now = Date.now();
-    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_live');
+    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_live', ZONE_PBI_COLS);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // LIVE — specific zone in URL path
@@ -9830,7 +9883,7 @@ app.get('/api/zone-events/powerbi-live/:zone', async (req, res) => {
     const filter = { exitTime: null, zoneName: { $regex: decodeURIComponent(req.params.zone).trim(), $options: 'i' } };
     const events = await ZoneEvent.find(filter).sort({ entryTime: -1 }).lean();
     const now = Date.now();
-    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_live_' + req.params.zone);
+    sendPowerBIResponse(req, res, events.map(e => formatZoneEventForPowerBI(e, now)), 'zone_live_' + req.params.zone, ZONE_PBI_COLS);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // INFO — list all available zones + clients + 12 API endpoints
@@ -9841,12 +9894,12 @@ app.get('/api/zone-events/powerbi-zones', async (req, res) => {
     const customLocs = Array.isArray(SYSTEM_SETTINGS.customLocations) ? SYSTEM_SETTINGS.customLocations : [];
     const clients = Array.isArray(SYSTEM_SETTINGS.clients) ? SYSTEM_SETTINGS.clients : [];
     const base = process.env.RENDER_EXTERNAL_URL || 'https://dedgps.site';
-    if (String(req.query.format || '').toLowerCase() === 'csv') {
+    if (['csv', 'html', 'xlsx'].includes(String(req.query.format || '').toLowerCase()) || req.query.flat === '1') {
       const rows = customLocs.map((z) => {
         const ctx = resolveZoneClientContext(z.name);
         return { Zone: z.name, Type: z.type || 'client', Role: z.role || (z.finalClientId ? 'delivery' : 'loading'), Client: ctx.clientName || '', Client_Final: ctx.finalClientName || '', Latitude: z.lat, Longitude: z.lng, Rayon_m: z.radius || 500 };
       });
-      return sendPowerBIResponse(req, res, rows, 'zones_referentiel');
+      return sendPowerBIResponse(req, res, rows, 'zones_referentiel', ['Zone', 'Type', 'Role', 'Client', 'Client_Final', 'Latitude', 'Longitude', 'Rayon_m']);
     }
     res.json({
       base, availableZones: zones.sort(),
@@ -10076,7 +10129,74 @@ app.get('/api/powerbi/kpi-summary', async (req, res) => {
       Gasoil_30j_Litres: Math.round((refuels30[0] && refuels30[0].totalL) || 0), Pleins_30j: (refuels30[0] && refuels30[0].count) || 0,
       Interventions_30j: maint30, Exces_Vitesse_30j: speed30
     };
-    sendPowerBIResponse(req, res, kpi, 'kpi_summary');
+    return sendPowerBIResponse(req, res, [kpi], 'kpi_summary');
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/kpi-drivers', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const kpi = await backendMaintenance.computeDriverAndTruckKPIs({ Driver, Truck, FleetAssignmentHistory, Refuel, Maintenance, SpeedViolation, ZoneEvent }, { days: req.query.days || '90', driverName: req.query.driver || '' });
+    const rows = (kpi.drivers || []).map((d) => ({
+      Chauffeur: d.name, Statut: d.currentSituation, Camion_Actuel: d.assignedTruckName || '', Dispo_Pct: d.availabilityPct,
+      Missions_Fois: d.situations.mission.count, Missions_Jours: d.situations.mission.days,
+      Repos_Fois: d.situations.repos.count, Repos_Jours: d.situations.repos.days,
+      Maladie_Fois: d.situations.maladie.count, Maladie_Jours: d.situations.maladie.days,
+      Conge_Fois: d.situations.conge.count, Conge_Jours: d.situations.conge.days,
+      Recup_Fois: d.situations.recup.count, Recup_Jours: d.situations.recup.days,
+      Camions_Conduits: (d.trucksDriven || []).join(', '), Rotations: d.truckSwapsCount, Exces_Vitesse: d.speedViolations
+    }));
+    return sendPowerBIResponse(req, res, rows, 'kpi_chauffeurs', ['Chauffeur', 'Statut', 'Camion_Actuel', 'Dispo_Pct', 'Missions_Fois', 'Repos_Jours', 'Maladie_Jours']);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/kpi-trucks', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const kpi = await backendMaintenance.computeDriverAndTruckKPIs({ Driver, Truck, FleetAssignmentHistory, Refuel, Maintenance, SpeedViolation, ZoneEvent }, { days: req.query.days || '90', truckName: req.query.truck || '' });
+    const rows = (kpi.trucks || []).map((t) => ({
+      Camion: t.truckName, Chassis: t.chassisNumber || '', Immatriculation: t.immatriculation || '',
+      Chauffeur_Actuel: t.currentDriver || '', Uptime_Pct: t.uptimePct,
+      Missions_Fois: t.situations.mission.count, Missions_Jours: t.situations.mission.days,
+      Maint_Fois: t.situations.maintenance.count, Maint_Jours: t.situations.maintenance.days,
+      Panne_Fois: t.situations.panne.count, Panne_Jours: t.situations.panne.days,
+      Chauffeurs_Rotations: (t.driversRotated || []).join(', '), Visites_Zones: t.totalZoneVisits || 0,
+      Top_Zone: t.topZone || '', Gasoil_L: t.fuelLiters, Cout_Maint_DA: t.maintenanceCostDA, Anomalies_Recurrentes: t.recurringAnomaliesCount
+    }));
+    return sendPowerBIResponse(req, res, rows, 'kpi_camions', ['Camion', 'Chassis', 'Uptime_Pct', 'Missions_Fois', 'Maint_Jours', 'Panne_Jours', 'Visites_Zones', 'Gasoil_L']);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/powerbi/recurring', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const st = await backendMaintenance.evaluateRecurringRules({ Truck, Refuel, FleetAssignmentHistory, ZoneEvent, SpeedViolation, Maintenance, getSettings: () => SYSTEM_SETTINGS }, { category: req.query.category || 'all' });
+    const rows = (st.alerts || []).map((a) => ({
+      Camion: a.truckName, Chauffeur: a.driverName || '', Regle: a.ruleName, Categorie: a.category,
+      Variable: a.triggerType, Zone_Cible: a.targetZoneName || '', Utilise: a.usage, Norme: a.intervalValue,
+      Restant: a.remaining, Unite: a.unit, Progression_Pct: a.progressPct, Statut: a.status,
+      Dernier_Changement: a.lastDate ? new Date(a.lastDate).toISOString() : '', Derniere_Anomalie: a.lastAnomaly
+    }));
+    return sendPowerBIResponse(req, res, rows, 'regles_recurrentes', ['Camion', 'Regle', 'Categorie', 'Utilise', 'Norme', 'Restant', 'Statut']);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// 1-Click Microsoft Excel Live Web Query (.iqy) — double-click in Windows to sync live in Excel!
+app.get('/api/powerbi/excel-connect', async (req, res) => {
+  if (!(await powerbiAuth(req, res))) return;
+  try {
+    const rawTarget = String(req.query.target || '/api/zone-events/powerbi-live');
+    if (!rawTarget.startsWith('/api/')) return res.status(400).json({ error: 'target invalide' });
+    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+    const host = req.headers['x-forwarded-host'] || req.get('host');
+    const targetUrl = new URL(`${proto}://${host}${rawTarget}`);
+    if (!targetUrl.searchParams.get('token')) targetUrl.searchParams.set('token', String(req.query.token || ''));
+    targetUrl.searchParams.set('format', 'html');
+    const safeName = String(req.query.name || 'Douroub_Live').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const iqy = `WEB\r\n1\r\n${targetUrl.toString()}\r\n\r\nSelection=1\r\nFormatting=None\r\nPreFormattedTextToColumns=True\r\nConsecutiveDelimitersAsOne=True\r\nSingleBlockTextImport=False\r\n`;
+    res.setHeader('Content-Type', 'text/x-ms-iqy; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}.iqy"`);
+    return res.send(iqy);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -10190,9 +10310,10 @@ app.get('/api/powerbi/feed/:token', async (req, res) => {
     if (!keyDoc) return res.status(403).json({ error: 'Flux API invalide ou supprimé.' });
     ApiKey.updateOne({ _id: keyDoc._id }, { $set: { lastUsedAt: new Date() }, $inc: { hitCount: 1 } }).catch(() => {});
     const data = await buildCustomFeedData(keyDoc, req.query || {});
-    const reqFmt = req.query.format || keyDoc.format || 'json';
+    const reqFmt = req.query.format || keyDoc.format || 'csv';
     req.query.format = reqFmt;
-    return sendPowerBIResponse(req, res, data, String(keyDoc.name || 'feed').replace(/[^a-zA-Z0-9_-]/g, '_'));
+    const defCols = Array.isArray(keyDoc.fields) && keyDoc.fields.length ? keyDoc.fields : ['Camion', 'Zone', 'Statut'];
+    return sendPowerBIResponse(req, res, data, String(keyDoc.name || 'feed').replace(/[^a-zA-Z0-9_-]/g, '_'), defCols);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

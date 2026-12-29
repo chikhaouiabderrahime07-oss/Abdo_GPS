@@ -1169,107 +1169,137 @@
             <div id="apiKeysList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px;"></div>
           </div>
 
-          <div style="display:grid;grid-template-columns:minmax(0, 1.25fr) minmax(0, 0.95fr);gap:20px;align-items:start;">
+          <div style="display:grid;grid-template-columns:minmax(0, 1.35fr) minmax(0, 0.85fr);gap:20px;align-items:start;">
             
-            <!-- LEFT COLUMN: URL Builder & Endpoints -->
+            <!-- LEFT COLUMN: SUPER SIMPLE 3-STEP LINK GENERATOR (POWER BI & EXCEL) -->
             <div style="display:flex;flex-direction:column;gap:20px;">
               
-              <!-- URL BUILDER -->
-              <div class="pb-section">
-                <div class="pb-section-title"><i class="fa-solid fa-wand-magic-sparkles" style="color:var(--teal);"></i> Constructeur d'URL Sur Mesure</div>
+              <!-- STEP 1-2-3 BUILDER -->
+              <div class="pb-section" style="border:1.5px solid rgba(37,99,235,0.28);">
+                <div class="pb-section-title"><i class="fa-solid fa-wand-magic-sparkles" style="color:var(--teal);"></i> Générateur Rapide — Power BI &amp; Excel (Synchro Auto)</div>
+                <div style="font-size:11.5px;color:var(--text-3);margin:-6px 0 12px;"><b>Étape 1 :</b> Cliquez sur les données à synchroniser · <b>Étape 2 :</b> Filtrez (optionnel) · <b>Étape 3 :</b> Connectez Power BI ou Excel en 1 clic !</div>
+
+                <div id="pbQuickTiles" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px;margin-bottom:14px;">
+                  <button type="button" class="hdr-btn pb-qtile" data-type="zone-events/powerbi-live" onclick="ZMC.pickPBQuickType('zone-events/powerbi-live')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">🟢 Live Zones</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="zone-events/powerbi" onclick="ZMC.pickPBQuickType('zone-events/powerbi')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">📚 Hist. Zones</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/missions" onclick="ZMC.pickPBQuickType('powerbi/missions')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">🚀 Missions</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/fleet" onclick="ZMC.pickPBQuickType('powerbi/fleet')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">🚛 Flotte Live</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/kpi-drivers" onclick="ZMC.pickPBQuickType('powerbi/kpi-drivers')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">👤 KPI Chauffeurs</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/kpi-trucks" onclick="ZMC.pickPBQuickType('powerbi/kpi-trucks')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">🚛 KPI Camions</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/maintenance" onclick="ZMC.pickPBQuickType('powerbi/maintenance')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">🛢️ Maintenance</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/refuels" onclick="ZMC.pickPBQuickType('powerbi/refuels')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">⛽ Gasoil</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/recurring" onclick="ZMC.pickPBQuickType('powerbi/recurring')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">🔁 Récurrentes</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/clients" onclick="ZMC.pickPBQuickType('powerbi/clients')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">🏢 Clients GPS</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/speeding" onclick="ZMC.pickPBQuickType('powerbi/speeding')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">⚡ Excès Vitesse</button>
+                  <button type="button" class="hdr-btn pb-qtile" data-type="powerbi/kpi-summary" onclick="ZMC.pickPBQuickType('powerbi/kpi-summary')" style="justify-content:flex-start;padding:7px 9px;font-size:11px;font-weight:700;">📈 KPI Global</button>
+                </div>
+
                 <div class="pb-filter-grid" style="grid-template-columns:1fr 1fr;">
                   <div class="form-group" style="margin:0;">
-                    <label class="form-label">Type de données (12 Flux API)</label>
+                    <label class="form-label">Jeu de données sélectionné</label>
                     <select id="pbType" class="form-control" onchange="ZMC.onPBTypeChange()">
                       <optgroup label="📍 Zones & Opérations">
-                        <option value="zone-events/powerbi">📚 Mouvements & Historique Zones (Entrées/Sorties)</option>
-                        <option value="zone-events/powerbi-live">🟢 Statut Live (Camions en zone MAINTENANT)</option>
-                        <option value="zone-operations/powerbi">📋 Opérations Planifiées (Multi-Stops)</option>
-                        <option value="zone-events/powerbi-zones">🗺️ Référentiel Zones & Coordonnées GPS</option>
+                        <option value="zone-events/powerbi">📚 Mouvements & Historique Zones</option>
+                        <option value="zone-events/powerbi-live" selected>🟢 Statut Live (Camions en zone MAINTENANT)</option>
+                        <option value="zone-operations/powerbi">📋 Opérations Planifiées</option>
+                        <option value="zone-events/powerbi-zones">🗺️ Référentiel Zones & Coords GPS</option>
                       </optgroup>
-                      <optgroup label="🚀 Missions & Clients (NOUVEAU)">
-                        <option value="powerbi/missions">🚀 Missions Multi-Étapes (Auto-GPS + Planifiées)</option>
-                        <option value="powerbi/clients">🏢 Clients, Clients Finaux & Corrélations GPS</option>
+                      <optgroup label="🚀 Missions, Clients & KPIs Séparés">
+                        <option value="powerbi/missions">🚀 Missions Multi-Étapes</option>
+                        <option value="powerbi/clients">🏢 Clients, Clients Finaux & GPS</option>
+                        <option value="powerbi/kpi-drivers">👤 KPI Séparés Chauffeurs (Repos/Maladie/Dispo)</option>
+                        <option value="powerbi/kpi-trucks">🚛 KPI Séparés Camions (Uptime/Zones/Coûts)</option>
+                        <option value="powerbi/recurring">🔁 Règles Récurrentes & Anomalies</option>
                       </optgroup>
-                      <optgroup label="🚛 Flotte, Chauffeurs, Maintenance & Gasoil (NOUVEAU)">
-                        <option value="powerbi/fleet">🚛 Flotte & Disponibilité Live (Camions/Chauffeurs/Remorques)</option>
+                      <optgroup label="🚛 Flotte, Maintenance, Gasoil & Sécurité">
+                        <option value="powerbi/fleet">🚛 Flotte & Disponibilité Live</option>
                         <option value="powerbi/drivers">👤 Chauffeurs & Historique Affectations</option>
-                        <option value="powerbi/maintenance">🛢️ Vidanges & Maintenance (Historique complet)</option>
+                        <option value="powerbi/maintenance">🛢️ Vidanges & Maintenance</option>
                         <option value="powerbi/refuels">⛽ Pleins Gasoil & Stations</option>
                         <option value="powerbi/speeding">⚡ Excès de Vitesse & Sécurité</option>
-                        <option value="powerbi/kpi-summary">📈 Résumé KPI Exécutif (Temps Réel)</option>
+                        <option value="powerbi/kpi-summary">📈 Résumé KPI Exécutif</option>
                       </optgroup>
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;">
-                    <label class="form-label">Zone ciblée</label>
-                    <select id="pbZone" class="form-control" onchange="ZMC.buildPBUrl()">
-                      <option value="">Toutes les zones</option>
-                    </select>
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label class="form-label">Client / Client Final</label>
-                    <select id="pbClient" class="form-control" onchange="ZMC.buildPBUrl()">
-                      <option value="">Tous les clients</option>
-                    </select>
-                  </div>
-                  <div class="form-group" style="margin:0;" id="pbTruckWrapper">
-                    <label class="form-label">Camion ciblé</label>
-                    <select id="pbTruck" class="form-control" onchange="ZMC.buildPBUrl()">
-                      <option value="">Tous les camions</option>
-                    </select>
-                  </div>
-                  <div class="form-group" style="margin:0;" id="pbPeriodWrapper">
-                    <label class="form-label">Période d'analyse</label>
+                    <label class="form-label">Période (dynamique à chaque actualisation)</label>
                     <select id="pbPeriod" class="form-control" onchange="ZMC.onPBPeriodChange()">
-                      <option value="today">📅 Aujourd'hui (Depuis 00h00)</option>
-                      <option value="3d">📅 3 derniers jours</option>
-                      <option value="7d" selected>📅 7 derniers jours</option>
-                      <option value="15d">📅 15 derniers jours</option>
-                      <option value="30d">📅 30 derniers jours</option>
-                      <option value="90d">📅 90 derniers jours</option>
-                      <option value="custom">📆 Période sur mesure (Choisir les dates)</option>
-                      <option value="all">🗄️ Tout l'historique disponible</option>
+                      <option value="today">📅 Aujourd'hui (Glissant)</option>
+                      <option value="3d">📅 3 derniers jours (Glissant)</option>
+                      <option value="7d" selected>📅 7 derniers jours (Glissant)</option>
+                      <option value="30d">📅 30 derniers jours (Glissant)</option>
+                      <option value="90d">📅 90 derniers jours (Glissant)</option>
+                      <option value="all">🗄️ Tout l'historique</option>
+                      <option value="custom">📆 Dates fixes (Du / Au)</option>
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;">
-                    <label class="form-label">Format &amp; Détail</label>
+                    <label class="form-label">Zone / Lieu</label>
+                    <select id="pbZone" class="form-control" onchange="ZMC.buildPBUrl()"><option value="">Toutes les zones</option></select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label class="form-label">Client / Camion</label>
                     <div style="display:flex;gap:6px;">
-                      <select id="pbFormat" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;">
-                        <option value="json">JSON (Power BI / API)</option>
-                        <option value="csv">CSV (Excel / Sheets)</option>
-                      </select>
-                      <select id="pbExtraOpt" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;">
+                      <select id="pbClient" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;"><option value="">Tous clients</option></select>
+                      <select id="pbTruck" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;"><option value="">Tous camions</option></select>
+                    </div>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label class="form-label">Format de synchro</label>
+                    <select id="pbFormat" class="form-control" onchange="ZMC.buildPBUrl()">
+                      <option value="csv" selected>📊 Tableau CSV Live (Recommandé Power BI &amp; Excel)</option>
+                      <option value="html">🌐 Table Web HTML (Auto-Sync Excel / Power BI)</option>
+                      <option value="xlsx">📗 Classeur Excel Live (.xlsx)</option>
+                      <option value="json">🧩 JSON Plat (Développeurs / API)</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label class="form-label">Clé d'Accès &amp; Option</label>
+                    <div style="display:flex;gap:6px;">
+                      <select id="pbToken" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;"></select>
+                      <select id="pbExtraOpt" class="form-control" onchange="ZMC.buildPBUrl()" style="width:135px;">
                         <option value="">Standard</option>
-                        <option value="mode=legs">Missions → Étapes (Legs)</option>
-                        <option value="status=active">Statut: Actives</option>
-                        <option value="includeHistory=true">Chauffeurs → Historique</option>
-                        <option value="type=Vidange">Maint → Vidanges</option>
+                        <option value="mode=legs">Étapes (Legs)</option>
+                        <option value="status=active">Actives seul.</option>
+                        <option value="includeHistory=true">+ Historique</option>
+                        <option value="type=Vidange">Vidanges seul.</option>
                       </select>
                     </div>
                   </div>
                   <div class="form-group" id="pbCustomDates" style="margin:0;display:none;grid-column:1/-1;">
-                    <label class="form-label">Dates (Du / Au)</label>
+                    <label class="form-label">Dates fixes (Du / Au)</label>
                     <div style="display:flex;gap:8px;">
                       <input type="date" id="pbStart" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;">
                       <input type="date" id="pbEnd" class="form-control" onchange="ZMC.buildPBUrl()" style="flex:1;">
                     </div>
                   </div>
-                  <div class="form-group" style="margin:0;grid-column:1/-1;">
-                    <label class="form-label">Clé d'Accès (Token)</label>
-                    <select id="pbToken" class="form-control" onchange="ZMC.buildPBUrl()"></select>
-                  </div>
                 </div>
                 
-                <div class="pb-url-box" id="pbUrlBox" style="margin-top:16px;padding:14px;background:var(--bg-3);border:1px solid rgba(14,165,233,0.3);border-radius:12px;display:flex;flex-direction:column;gap:10px;cursor:default;">
-                  <label class="form-label" style="color:var(--teal);margin:0;"><i class="fa-solid fa-link"></i> URL API / Power BI Générée :</label>
-                  <input type="text" id="pbUrl" class="form-control" readonly placeholder="— sélectionnez une clé API —" style="font-family:var(--mono);color:var(--teal);background:var(--bg-card);border-color:rgba(14,165,233,0.25);font-size:11px;">
+                <!-- GENERATED READY-TO-SYNC BOX -->
+                <div class="pb-url-box" id="pbUrlBox" style="margin-top:14px;padding:14px;background:var(--bg-3);border:1.5px solid rgba(14,165,233,0.35);border-radius:12px;display:flex;flex-direction:column;gap:10px;cursor:default;">
+                  <label class="form-label" style="color:var(--teal);margin:0;"><i class="fa-solid fa-link"></i> Lien de Synchronisation Prêt à Coller :</label>
+                  <input type="text" id="pbUrl" class="form-control" readonly placeholder="— sélectionnez une option —" style="font-family:var(--mono);color:var(--teal);background:var(--bg-card);border-color:rgba(14,165,233,0.25);font-size:11px;font-weight:700;">
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div style="padding:10px;border-radius:10px;background:var(--bg-card);border:1px solid rgba(245,158,11,0.35);display:flex;flex-direction:column;gap:6px;">
+                      <div style="font-size:11.5px;font-weight:800;color:#d97706;">📊 Connecter Power BI Desktop</div>
+                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        <button type="button" class="hdr-btn" onclick="ZMC.copyPBUrl()" style="background:linear-gradient(135deg,#d97706,#f59e0b);color:#fff;border:none;font-weight:800;font-size:11px;flex:1;"><i class="fa-solid fa-copy"></i> Copier Lien Power BI</button>
+                        <button type="button" class="hdr-btn" onclick="ZMC.copyPBMQuery()" style="font-weight:700;font-size:11px;"><i class="fa-solid fa-code"></i> Script M</button>
+                      </div>
+                    </div>
+                    <div style="padding:10px;border-radius:10px;background:var(--bg-card);border:1px solid rgba(16,185,129,0.4);display:flex;flex-direction:column;gap:6px;">
+                      <div style="font-size:11.5px;font-weight:800;color:#059669;">📗 Connecter Microsoft Excel</div>
+                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        <button type="button" class="hdr-btn" onclick="ZMC.downloadExcelIqy()" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:800;font-size:11px;flex:1;"><i class="fa-solid fa-file-excel"></i> Synchro 1-Clic (.iqy)</button>
+                        <button type="button" class="hdr-btn" onclick="ZMC.copyExcelWebUrl()" style="font-weight:700;font-size:11px;" title="Copier lien Table HTML pour Excel → À partir du Web">Lien Web</button>
+                        <button type="button" class="hdr-btn" onclick="ZMC.downloadLiveXlsx()" style="font-weight:700;font-size:11px;" title="Télécharger fichier Excel .xlsx maintenant">.xlsx</button>
+                      </div>
+                    </div>
+                  </div>
                   <div style="display:flex;gap:7px;flex-wrap:wrap;">
-                    <button class="hdr-btn" onclick="ZMC.copyPBUrl()" style="background:var(--teal);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-copy"></i> Copier URL</button>
-                    <button class="hdr-btn" onclick="ZMC.testPBLive()" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-bolt"></i> Tester Live</button>
-                    <button class="hdr-btn" onclick="ZMC.copyPBMQuery()" style="font-weight:700;"><i class="fa-solid fa-code"></i> Power Query (M)</button>
-                    <button class="hdr-btn" onclick="ZMC.copyPBCurl()" style="font-weight:700;"><i class="fa-solid fa-terminal"></i> cURL</button>
-                    <button class="hdr-btn" onclick="ZMC.openPBUrl()" style="font-weight:700;"><i class="fa-solid fa-up-right-from-square"></i> Ouvrir / Télécharger</button>
+                    <button type="button" class="hdr-btn" onclick="ZMC.testPBLive()" style="background:var(--teal);color:#fff;border:none;font-weight:700;font-size:11px;"><i class="fa-solid fa-bolt"></i> Tester &amp; Prévisualiser</button>
+                    <button type="button" class="hdr-btn" onclick="ZMC.openPBUrl()" style="font-weight:700;font-size:11px;"><i class="fa-solid fa-up-right-from-square"></i> Ouvrir dans le navigateur</button>
+                    <button type="button" class="hdr-btn" onclick="ZMC.copyPBCurl()" style="font-weight:700;font-size:11px;"><i class="fa-solid fa-terminal"></i> cURL</button>
                   </div>
                   <div id="pbTestPreview" style="display:none;max-height:220px;overflow:auto;background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:10px;font-family:var(--mono);font-size:11px;color:var(--text-2);white-space:pre-wrap;"></div>
                 </div>
@@ -1277,43 +1307,44 @@
 
               <!-- ALL ENDPOINTS -->
               <div class="pb-section">
-                <div class="pb-section-title"><i class="fa-solid fa-plug" style="color:var(--purple);"></i> Points de terminaison natifs</div>
-                <div class="pb-endpoint-list" id="pbEndpoints" style="display:grid;grid-template-columns:1fr;gap:12px;margin-top:10px;"></div>
+                <div class="pb-section-title"><i class="fa-solid fa-plug" style="color:var(--purple);"></i> Accès Directs Prêts à l'Emploi (Power BI / Excel)</div>
+                <div class="pb-endpoint-list" id="pbEndpoints" style="display:grid;grid-template-columns:1fr;gap:10px;margin-top:10px;"></div>
               </div>
 
             </div>
 
-            <!-- RIGHT COLUMN: Quick Guide & Live Sync Explanation -->
-            <div style="display:flex;flex-direction:column;gap:20px;">
-              <!-- HOW TO CONNECT POWER BI -->
+            <!-- RIGHT COLUMN: CRYSTAL CLEAR 2-METHOD SYNC GUIDE -->
+            <div style="display:flex;flex-direction:column;gap:16px;">
               <div class="pb-section">
-                <div class="pb-section-title"><i class="fa-solid fa-graduation-cap" style="color:var(--blue);"></i> Guide Rapide — Synchro Temps Réel &amp; Power BI</div>
-                <div class="pb-how-grid" style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
-                  <div class="pb-how-card" style="padding:11px 14px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--green);border-radius:10px;">
-                    <div style="font-weight:800;font-size:12px;color:var(--green);margin-bottom:2px;">1. Créez votre Flux Sur Mesure</div>
-                    <div style="font-size:11px;color:var(--text-2);">Cliquez <b>+ Créer un Flux API Temps Réel</b> : choisissez vos zones exactes (ex: Guedila + Atelier), vos colonnes et la cadence (1s, 2s, 5s).</div>
+                <div class="pb-section-title"><i class="fa-solid fa-file-excel" style="color:#059669;"></i> Synchroniser dans Microsoft Excel (10 secondes)</div>
+                <div class="pb-how-grid" style="display:flex;flex-direction:column;gap:9px;margin-top:8px;">
+                  <div class="pb-how-card" style="padding:10px 13px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid #059669;border-radius:10px;">
+                    <div style="font-weight:800;font-size:12px;color:#059669;">Méthode Express (Zéro Config) : Fichier .iqy</div>
+                    <div style="font-size:11px;color:var(--text-2);margin-top:2px;">Cliquez <b>Synchro 1-Clic (.iqy)</b> → double-cliquez le fichier téléchargé → Excel ouvre le tableau en direct ! Cliquez <b>Données → Actualiser tout</b> à tout moment.</div>
                   </div>
-                  <div class="pb-how-card" style="padding:11px 14px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--teal);border-radius:10px;">
-                    <div style="font-weight:800;font-size:12px;color:var(--teal);margin-bottom:2px;">2. URL Permanente ou Flux Live (SSE)</div>
-                    <div style="font-size:11px;color:var(--text-2);"><b>URL JSON/CSV</b> : collez dans Power BI (<i>Obtenir données → Web</i>) ou Excel. <b>Stream SSE</b> : synchro push seconde par seconde pour écrans live &amp; scripts !</div>
-                  </div>
-                  <div class="pb-how-card" style="padding:11px 14px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--purple);border-radius:10px;">
-                    <div style="font-weight:800;font-size:12px;color:var(--purple);margin-bottom:2px;">3. Modifiez à tout moment sans casser l'URL</div>
-                    <div style="font-size:11px;color:var(--text-2);">Cliquez <b>✏️ Modifier</b> sur n'importe quel flux pour ajouter une zone ou ajuster les colonnes — votre lien Power BI reste identique.</div>
+                  <div class="pb-how-card" style="padding:10px 13px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--teal);border-radius:10px;">
+                    <div style="font-weight:800;font-size:12px;color:var(--teal);">Méthode Lien Web (Excel 365 / 2019+)</div>
+                    <div style="font-size:11px;color:var(--text-2);margin-top:2px;">Dans Excel : <b>Données → À partir du Web</b> → collez le lien (format <b>CSV</b> ou <b>HTML</b>, pas JSON brut) → cliquez <b>Charger</b>.</div>
                   </div>
                 </div>
               </div>
-                  <div class="pb-how-card" style="padding:12px 16px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:var(--radius);display:flex;align-items:center;gap:16px;">
-                    <div class="pb-how-num" style="font-size:20px;font-weight:900;color:var(--blue);opacity:0.5;">3</div>
-                    <div>
-                      <div class="pb-how-title" style="font-weight:700;color:var(--text-1);margin-bottom:2px;font-size:13px;">Actualisation Planifiée</div>
-                      <div class="pb-how-desc" style="font-size:11px;color:var(--text-2);">Configurez PBI Service pour actualiser automatiquement (jusqu'à 8×/jour gratuit).</div>
-                    </div>
+              <div class="pb-section">
+                <div class="pb-section-title"><i class="fa-solid fa-chart-column" style="color:#d97706;"></i> Synchroniser dans Power BI Desktop</div>
+                <div class="pb-how-grid" style="display:flex;flex-direction:column;gap:9px;margin-top:8px;">
+                  <div class="pb-how-card" style="padding:10px 13px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid #d97706;border-radius:10px;">
+                    <div style="font-weight:800;font-size:12px;color:#d97706;">1. Cliquez « Copier Lien Power BI »</div>
+                    <div style="font-size:11px;color:var(--text-2);margin-top:2px;">Le format <b>Tableau CSV Live</b> (par défaut) est reconnu instantanément en tableau propre avec colonnes typées, même si 0 camion est en zone.</div>
+                  </div>
+                  <div class="pb-how-card" style="padding:10px 13px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:10px;">
+                    <div style="font-weight:800;font-size:12px;color:var(--blue);">2. Dans Power BI : Obtenir les données → Web</div>
+                    <div style="font-size:11px;color:var(--text-2);margin-top:2px;">Collez l'URL → sélectionnez <b>Accès Anonyme</b> → cliquez <b>Charger</b>. La période est <b>glissante</b> (ex: 7 derniers jours automatiques à chaque Actualisation).</div>
+                  </div>
+                  <div class="pb-how-card" style="padding:10px 13px;background:var(--bg-3);border:1px solid var(--border);border-left:3px solid var(--purple);border-radius:10px;">
+                    <div style="font-weight:800;font-size:12px;color:var(--purple);">3. Flux Sauvegardés Modifiables</div>
+                    <div style="font-size:11px;color:var(--text-2);margin-top:2px;">Créez un flux en haut pour choisir des zones/colonnes précises : modifiez-le ensuite via <b>✏️ Modifier</b> sans jamais casser votre lien Power BI / Excel.</div>
                   </div>
                 </div>
-                
               </div>
-
             </div>
           </div>
 
@@ -4026,67 +4057,82 @@ const ZMC = (() => {
     window.print();
   }
 
+  function pickPBQuickType(val) {
+    const sel = document.getElementById('pbType');
+    if (sel) sel.value = val;
+    onPBTypeChange();
+  }
+
+  function highlightPBQuickTile(val) {
+    document.querySelectorAll('#pbQuickTiles .pb-qtile').forEach(btn => {
+      const on = btn.getAttribute('data-type') === val;
+      btn.style.background = on ? 'linear-gradient(135deg,#1e3a8a,#2563eb)' : '';
+      btn.style.color = on ? '#fff' : '';
+      btn.style.borderColor = on ? '#2563eb' : '';
+    });
+  }
+
   function buildPBEndpoints() {
     const epDiv = document.getElementById('pbEndpoints');
-    const token = document.getElementById('pbToken') ? document.getElementById('pbToken').value : '';
+    const token = (document.getElementById('pbToken') && document.getElementById('pbToken').value) || 'fleet_powerbi_2025';
     if (!epDiv) return;
-    if (!token) {
-      epDiv.innerHTML = '<div style="font-size:12px; color:var(--text-3); text-align:center; padding:22px; border:1px dashed var(--border); border-radius:10px;">Sélectionnez ou créez une <b>Clé d\'Accès</b> à droite pour débloquer les 12 flux API.</div>';
-      return;
-    }
     const baseUrl = window.location.origin;
     const endpoints = [
-      { ic: '📚', name: 'Historique Zones (Entrées/Sorties)', url: `${baseUrl}/api/zone-events/powerbi?token=${token}` },
-      { ic: '🟢', name: 'Camions en Zone (Live)', url: `${baseUrl}/api/zone-events/powerbi-live?token=${token}` },
-      { ic: '📋', name: 'Opérations Planifiées (Multi-Stops)', url: `${baseUrl}/api/zone-operations/powerbi?token=${token}` },
-      { ic: '🗺️', name: 'Référentiel Zones & Coords GPS', url: `${baseUrl}/api/zone-events/powerbi-zones?token=${token}` },
-      { ic: '🚀', name: 'Missions Multi-Étapes (Auto-GPS + Planifiées)', url: `${baseUrl}/api/powerbi/missions?token=${token}` },
-      { ic: '🔀', name: 'Détail Étapes Missions (Legs : Vidange/Arrêts/Livraisons)', url: `${baseUrl}/api/powerbi/missions?mode=legs&token=${token}` },
-      { ic: '🏢', name: 'Clients, Clients Finaux & Corrélations GPS', url: `${baseUrl}/api/powerbi/clients?token=${token}` },
-      { ic: '🚛', name: 'Flotte & Disponibilité Live (Camions/Chauffeurs/Remorques)', url: `${baseUrl}/api/powerbi/fleet?token=${token}` },
-      { ic: '👤', name: 'Chauffeurs & Historique Affectations', url: `${baseUrl}/api/powerbi/drivers?includeHistory=true&token=${token}` },
-      { ic: '🛢️', name: 'Vidanges & Maintenance (Historique immuable)', url: `${baseUrl}/api/powerbi/maintenance?token=${token}` },
-      { ic: '⛽', name: 'Gasoil & Remplissages Stations', url: `${baseUrl}/api/powerbi/refuels?token=${token}` },
-      { ic: '📈', name: 'KPI Exécutif & Excès de Vitesse', url: `${baseUrl}/api/powerbi/kpi-summary?token=${token}` }
+      { ic: '🟢', name: 'Camions en Zone (Live)', path: `/api/zone-events/powerbi-live?token=${token}` },
+      { ic: '📚', name: 'Historique Zones (7j glissant)', path: `/api/zone-events/powerbi?token=${token}&period=7d` },
+      { ic: '🚀', name: 'Missions Multi-Étapes', path: `/api/powerbi/missions?token=${token}&period=30d` },
+      { ic: '👤', name: 'KPI Séparés Chauffeurs (Repos/Maladie)', path: `/api/powerbi/kpi-drivers?token=${token}&days=90` },
+      { ic: '🚛', name: 'KPI Séparés Camions (Uptime/Zones/Coûts)', path: `/api/powerbi/kpi-trucks?token=${token}&days=90` },
+      { ic: '🔁', name: 'Règles Récurrentes & Anomalies', path: `/api/powerbi/recurring?token=${token}` },
+      { ic: '🚛', name: 'Flotte & Disponibilité Live', path: `/api/powerbi/fleet?token=${token}` },
+      { ic: '🛢️', name: 'Vidanges & Maintenance', path: `/api/powerbi/maintenance?token=${token}` },
+      { ic: '⛽', name: 'Gasoil & Remplissages Stations', path: `/api/powerbi/refuels?token=${token}&period=30d` },
+      { ic: '🏢', name: 'Clients, Clients Finaux & GPS', path: `/api/powerbi/clients?token=${token}` }
     ];
-    epDiv.innerHTML = endpoints.map((ep, i) => `
-      <div class="pb-ep-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+    epDiv.innerHTML = endpoints.map((ep, i) => {
+      const csvUrl = `${baseUrl}${ep.path}&format=csv`;
+      const iqyUrl = `${baseUrl}/api/powerbi/excel-connect?token=${encodeURIComponent(token)}&target=${encodeURIComponent(ep.path)}&name=${encodeURIComponent(ep.name)}`;
+      return `<div class="pb-ep-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <div style="font-size:12px; font-weight:800; color:var(--text);">${ep.ic} ${ep.name}</div>
-          <div style="display:flex;gap:5px;">
-            <button onclick="ZMC.testPBLive('${ep.url}')" style="background:var(--green-dim);border:1px solid rgba(16,185,129,0.3);color:var(--green);cursor:pointer;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;"><i class="fa-solid fa-bolt"></i> Tester</button>
-            <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${ep.url}');ZMC.toast('URL copiée !','success')" style="background:var(--teal-dim);border:1px solid rgba(14,165,233,0.3);color:var(--teal);cursor:pointer;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;"><i class="fa-solid fa-copy"></i> Copier</button>
-            <a href="${ep.url}&format=csv" target="_blank" style="background:var(--bg-3);border:1px solid var(--border);color:var(--text-2);font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;">CSV</a>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText('${csvUrl}');ZMC.toast('Lien Power BI copié !','success')" style="background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.4);color:#d97706;cursor:pointer;font-size:10px;font-weight:800;padding:4px 8px;border-radius:6px;">📊 Power BI</button>
+            <a href="${iqyUrl}" style="background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.4);color:#059669;text-decoration:none;font-size:10px;font-weight:800;padding:4px 8px;border-radius:6px;">📗 Excel 1-Clic</a>
+            <a href="${baseUrl}${ep.path}&format=xlsx&download=1" style="background:var(--bg-3);border:1px solid var(--border);color:var(--text-2);text-decoration:none;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;">.xlsx</a>
+            <button type="button" onclick="ZMC.testPBLive('${csvUrl}')" style="background:var(--teal-dim);border:1px solid rgba(14,165,233,0.3);color:var(--teal);cursor:pointer;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;">⚡</button>
           </div>
         </div>
-        <input type="text" id="pbEp${i}" value="${ep.url}" readonly style="width:100%;background:var(--bg-3);border:1px solid var(--border);border-radius:6px;padding:6px 9px;color:var(--teal);font-family:var(--mono);font-size:10px;outline:none;">
-      </div>
-    `).join('');
+        <input type="text" id="pbEp${i}" value="${csvUrl}" readonly style="width:100%;background:var(--bg-3);border:1px solid var(--border);border-radius:6px;padding:6px 9px;color:var(--teal);font-family:var(--mono);font-size:10px;outline:none;">
+      </div>`;
+    }).join('');
   }
-  
+
   function buildPBUrl() {
-    const type = document.getElementById('pbType')?.value || 'zone-events/powerbi';
+    const type = document.getElementById('pbType')?.value || 'zone-events/powerbi-live';
     const zone = document.getElementById('pbZone')?.value || '';
     const client = document.getElementById('pbClient')?.value || '';
     const truck = document.getElementById('pbTruck')?.value || '';
     const period = document.getElementById('pbPeriod')?.value || '7d';
-    const format = document.getElementById('pbFormat')?.value || 'json';
+    const format = document.getElementById('pbFormat')?.value || 'csv';
     const extraOpt = document.getElementById('pbExtraOpt')?.value || '';
     const start = document.getElementById('pbStart')?.value || '';
     const end = document.getElementById('pbEnd')?.value || '';
-    const key = document.getElementById('pbToken')?.value || '';
+    const key = document.getElementById('pbToken')?.value || 'fleet_powerbi_2025';
     const el = document.getElementById('pbUrl');
-    if (!key) { if (el) el.value = ''; buildPBEndpoints(); return; }
+    highlightPBQuickTile(type);
 
     let url = window.location.origin + '/api/' + type;
     if (zone && (type === 'zone-events/powerbi' || type === 'zone-events/powerbi-live')) url += '/' + encodeURIComponent(zone);
     url += '?token=' + encodeURIComponent(key);
 
-    if (period === 'today') url += '&period=today';
-    else if (period === 'custom') { if (start) url += '&start=' + start + 'T00:00:00'; if (end) url += '&end=' + end + 'T23:59:59'; }
-    else if (/^\d+d$/.test(period)) {
-      const days = parseInt(period, 10), now = new Date();
-      url += '&start=' + new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10) + 'T00:00:00&end=' + now.toISOString().slice(0, 10) + 'T23:59:59';
+    if (type === 'powerbi/kpi-drivers' || type === 'powerbi/kpi-trucks') {
+      const dMap = { today: '1', '3d': '3', '7d': '7', '30d': '30', '90d': '90', all: 'all' };
+      url += '&days=' + (dMap[period] || '90');
+    } else if (period === 'today' || /^\d+d$/.test(period)) {
+      url += '&period=' + period;
+    } else if (period === 'custom') {
+      if (start) url += '&start=' + start + 'T00:00:00';
+      if (end) url += '&end=' + end + 'T23:59:59';
     }
     if (truck && !['zone-events/powerbi-zones', 'powerbi/clients', 'powerbi/kpi-summary'].includes(type)) url += '&truck=' + encodeURIComponent(truck);
     if (client) {
@@ -4094,26 +4140,67 @@ const ZMC = (() => {
       else url += '&client=' + encodeURIComponent(client);
     }
     if (extraOpt) url += '&' + extraOpt;
-    if (format === 'csv') url += '&format=csv';
+    url += '&format=' + encodeURIComponent(format);
     if (el) el.value = url;
     buildPBEndpoints();
+  }
+
+  function _replaceUrlFormat(url, newFmt) {
+    try { const u = new URL(url); u.searchParams.set('format', newFmt); return u.toString(); } catch (_) { return url; }
+  }
+
+  function downloadExcelIqy(overrideUrl, label) {
+    const raw = overrideUrl || (document.getElementById('pbUrl')?.value || '');
+    if (!raw) return toast('Aucune URL générée.', 'warning');
+    try {
+      const u = new URL(raw);
+      const token = u.searchParams.get('token') || (document.getElementById('pbToken')?.value || 'fleet_powerbi_2025');
+      const target = u.pathname + u.search;
+      const nm = label || (document.getElementById('pbType')?.selectedOptions?.[0]?.textContent || 'Douroub_Live').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32);
+      const iqyEndpoint = `${window.location.origin}/api/powerbi/excel-connect?token=${encodeURIComponent(token)}&target=${encodeURIComponent(target)}&name=${encodeURIComponent(nm)}`;
+      window.location.href = iqyEndpoint;
+      toast('📗 Fichier Excel Live (.iqy) téléchargé ! Double-cliquez pour synchroniser dans Excel.', 'success');
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  function copyExcelWebUrl(overrideUrl) {
+    const raw = overrideUrl || (document.getElementById('pbUrl')?.value || '');
+    if (!raw) return toast('Aucune URL générée.', 'warning');
+    const htmlUrl = _replaceUrlFormat(raw, 'html');
+    if (navigator.clipboard) navigator.clipboard.writeText(htmlUrl);
+    toast('📗 Lien Table Web Excel copié ! Collez dans Excel → Données → À partir du Web.', 'success');
+  }
+
+  function downloadLiveXlsx(overrideUrl) {
+    const raw = overrideUrl || (document.getElementById('pbUrl')?.value || '');
+    if (!raw) return toast('Aucune URL générée.', 'warning');
+    const u = new URL(_replaceUrlFormat(raw, 'xlsx'));
+    u.searchParams.set('download', '1');
+    window.open(u.toString(), '_blank', 'noopener');
   }
 
   async function testPBLive(overrideUrl) {
     const url = overrideUrl || (document.getElementById('pbUrl')?.value || '');
     const box = document.getElementById('pbTestPreview');
-    if (!url || !box) { toast('Sélectionnez une clé API d\'abord.', 'warning'); return; }
+    if (!url || !box) { toast('Aucune URL générée.', 'warning'); return; }
     box.style.display = 'block';
-    box.textContent = '⏳ Requête en cours vers ' + url + ' ...';
+    box.textContent = '⏳ Test de connexion en cours vers ' + url + ' ...';
     const t0 = performance.now();
     try {
       const r = await fetch(url);
       const ms = Math.round(performance.now() - t0);
       const ct = r.headers.get('content-type') || '';
-      if (ct.includes('csv')) {
+      if (ct.includes('spreadsheetml')) {
+        const blob = await r.blob();
+        box.textContent = `✅ HTTP ${r.status} · ${ms} ms · Classeur Excel (.xlsx) prêt (${Math.round(blob.size / 1024)} Ko) — compatible Power BI & Excel !`;
+      } else if (ct.includes('text/html')) {
+        const txt = await r.text();
+        const rowsCnt = Math.max(0, (txt.match(/<tr>/g) || []).length - 1);
+        box.textContent = `✅ HTTP ${r.status} · ${ms} ms · Table Web HTML valide (${rowsCnt} lignes) — prête pour Excel (Données → À partir du Web) & Power BI !`;
+      } else if (ct.includes('csv')) {
         const txt = await r.text();
         const lines = txt.split(/\r?\n/).filter(Boolean);
-        box.textContent = `✅ HTTP ${r.status} · ${ms} ms · CSV (${Math.max(0, lines.length - 1)} lignes)\n\n` + lines.slice(0, 8).join('\n');
+        box.textContent = `✅ HTTP ${r.status} · ${ms} ms · Tableau CSV Live (${Math.max(0, lines.length - 1)} lignes) — prêt pour Power BI & Excel !\n\n` + lines.slice(0, 8).join('\n');
       } else {
         const j = await r.json();
         const cnt = Array.isArray(j) ? `${j.length} enregistrement(s)` : 'Objet JSON';
@@ -4126,12 +4213,18 @@ const ZMC = (() => {
   function copyPBMQuery() {
     const url = document.getElementById('pbUrl')?.value || '';
     if (!url) { toast('Aucune URL générée.', 'warning'); return; }
-    const isCsv = url.includes('format=csv');
-    const script = isCsv
-      ? `let\n  Source = Csv.Document(Web.Contents("${url}"),[Delimiter=";", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),\n  Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true])\nin\n  Headers`
-      : `let\n  Source = Json.Document(Web.Contents("${url}")),\n  AsTable = Table.FromList(Source, Splitter.SplitByNothing(), null, null, ExtraValues.Error),\n  Expanded = Table.ExpandRecordColumn(AsTable, "Column1", Record.FieldNames(AsTable{0}[Column1]))\nin\n  Expanded`;
-    navigator.clipboard ? navigator.clipboard.writeText(script) : null;
-    toast('📊 Script Power Query (M) copié pour Power BI !', 'success');
+    let script = '';
+    if (url.includes('format=csv')) {
+      script = `let\n  Source = Csv.Document(Web.Contents("${url}"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),\n  Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true])\nin\n  Headers`;
+    } else if (url.includes('format=xlsx')) {
+      script = `let\n  Source = Excel.Workbook(Web.Contents("${url}"), null, true),\n  Sheet = Source{0}[Data]\nin\n  Sheet`;
+    } else if (url.includes('format=html')) {
+      script = `let\n  Source = Web.BrowserContents("${url}"),\n  Tables = Html.Table(Source, {{"Col", "table#douroub_data tr"}})\nin\n  Tables`;
+    } else {
+      script = `let\n  Source = Json.Document(Web.Contents("${url}")),\n  AsList = if Value.Is(Source, type list) then Source else {Source},\n  Result = if List.IsEmpty(AsList) then #table({}, {}) else Table.FromRecords(AsList)\nin\n  Result`;
+    }
+    if (navigator.clipboard) navigator.clipboard.writeText(script);
+    toast('📊 Script Power Query (M) sans erreur copié pour Power BI !', 'success');
   }
 
   function copyPBCurl() {
@@ -4227,6 +4320,8 @@ const ZMC = (() => {
           list.innerHTML = state.apiKeys.map(k => {
             const meta = API_FEED_CATALOG.find(x => x.id === (k.feedType || 'zone-live-realtime')) || API_FEED_CATALOG[0];
             const feedUrl = `${origin}/api/powerbi/feed/${k.token}`;
+            const feedCsvUrl = `${feedUrl}?format=csv`;
+            const feedIqyUrl = `${origin}/api/powerbi/excel-connect?token=${encodeURIComponent(k.token)}&target=${encodeURIComponent('/api/powerbi/feed/' + k.token)}&name=${encodeURIComponent(k.name || 'Flux_Douroub')}`;
             const streamUrl = `${origin}/api/powerbi/stream/${k.token}`;
             const zChips = (k.zones && k.zones.length)
               ? k.zones.slice(0, 4).map(z => `<span class="zmc-pill" style="background:var(--teal-dim);color:var(--teal);">📍 ${z}</span>`).join('') + (k.zones.length > 4 ? `<span class="zmc-pill" style="background:var(--bg-3);color:var(--text-3);">+${k.zones.length - 4}</span>` : '')
@@ -4245,14 +4340,15 @@ const ZMC = (() => {
               </div>
               <div style="display:flex;gap:5px;flex-wrap:wrap;">${zChips}</div>
               <div style="display:flex;gap:6px;align-items:center;">
-                <input type="text" value="${feedUrl}" readonly style="flex:1;background:var(--bg-3);border:1px solid var(--border);border-radius:7px;padding:6px 9px;color:var(--teal);font-family:var(--mono);font-size:10px;outline:none;">
-                <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${feedUrl}');ZMC.toast('URL Flux copiée !','success')" class="op-action-btn" style="background:var(--teal);color:#fff;border:none;font-weight:700;"><i class="fa-solid fa-copy"></i> URL</button>
+                <input type="text" value="${feedCsvUrl}" readonly style="flex:1;background:var(--bg-3);border:1px solid var(--border);border-radius:7px;padding:6px 9px;color:var(--teal);font-family:var(--mono);font-size:10px;outline:none;">
+                <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${feedCsvUrl}');ZMC.toast('📊 Lien Power BI copié !','success')" class="op-action-btn" style="background:linear-gradient(135deg,#d97706,#f59e0b);color:#fff;border:none;font-weight:800;"><i class="fa-solid fa-copy"></i> Power BI</button>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:4px;">
-                <button onclick="ZMC.openLiveStreamMonitor('${k.token}')" class="op-action-btn" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:800;"><i class="fa-solid fa-tower-broadcast"></i> Monitor Live (${k.refreshSec || 2}s)</button>
-                <button onclick="ZMC.testPBLive('${feedUrl}')" class="op-action-btn" style="font-weight:700;"><i class="fa-solid fa-bolt"></i> Aperçu</button>
-                <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${streamUrl}');ZMC.toast('URL Stream SSE temps réel copiée !','success')" class="op-action-btn" style="font-weight:700;color:var(--purple);"><i class="fa-solid fa-wave-square"></i> Copier SSE</button>
-                <a href="${feedUrl}?format=csv" target="_blank" class="op-action-btn" style="font-weight:700;">CSV</a>
+                <a href="${feedIqyUrl}" class="op-action-btn" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;font-weight:800;text-decoration:none;"><i class="fa-solid fa-file-excel"></i> Excel 1-Clic (.iqy)</a>
+                <a href="${feedUrl}?format=xlsx&download=1" class="op-action-btn" style="font-weight:700;text-decoration:none;">⬇️ .xlsx</a>
+                <button onclick="ZMC.openLiveStreamMonitor('${k.token}')" class="op-action-btn" style="font-weight:800;color:var(--green);"><i class="fa-solid fa-tower-broadcast"></i> Live (${k.refreshSec || 2}s)</button>
+                <button onclick="ZMC.testPBLive('${feedCsvUrl}')" class="op-action-btn" style="font-weight:700;"><i class="fa-solid fa-bolt"></i> Aperçu</button>
+                <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${streamUrl}');ZMC.toast('URL Stream SSE copiée !','success')" class="op-action-btn" style="font-weight:700;color:var(--purple);">SSE</button>
               </div>
             </div>`;
           }).join('');
@@ -4262,8 +4358,10 @@ const ZMC = (() => {
       const select = document.getElementById('pbToken');
       if (select) {
         const currentVal = select.value;
-        select.innerHTML = state.apiKeys.map(k => `<option value="${k.token}">${k.name}</option>`).join('');
-        if (state.apiKeys.some(k => k.token === currentVal)) select.value = currentVal;
+        const opts = state.apiKeys.map(k => `<option value="${k.token}">🔑 ${k.name}</option>`);
+        opts.push('<option value="fleet_powerbi_2025">⚡ Clé Rapide par Défaut (Prête à l\'emploi)</option>');
+        select.innerHTML = opts.join('');
+        if (currentVal && (state.apiKeys.some(k => k.token === currentVal) || currentVal === 'fleet_powerbi_2025')) select.value = currentVal;
       }
       buildPBUrl();
     } catch(e) { console.error('loadApiKeys:', e); }
@@ -4318,7 +4416,7 @@ const ZMC = (() => {
         <div class="form-group"><label class="form-label">Cadence Temps Réel &amp; Format</label>
           <div style="display:flex;gap:6px;">
             <select id="af_refresh" class="form-control" style="flex:1;"><option value="1" ${existing&&existing.refreshSec===1?'selected':''}>⚡ 1 seconde (Ultra Live)</option><option value="2" ${!existing||existing.refreshSec===2?'selected':''}>⚡ 2 secondes (Recommandé)</option><option value="5" ${existing&&existing.refreshSec===5?'selected':''}>⏱️ 5 secondes</option><option value="15" ${existing&&existing.refreshSec===15?'selected':''}>⏱️ 15 secondes</option><option value="30" ${existing&&existing.refreshSec===30?'selected':''}>⏱️ 30 secondes</option></select>
-            <select id="af_format" class="form-control" style="width:120px;"><option value="json" ${!existing||existing.format==='json'?'selected':''}>JSON</option><option value="csv" ${existing&&existing.format==='csv'?'selected':''}>CSV Excel</option></select>
+            <select id="af_format" class="form-control" style="width:145px;"><option value="csv" ${!existing||existing.format==='csv'?'selected':''}>CSV (Power BI / Excel)</option><option value="html" ${existing&&existing.format==='html'?'selected':''}>HTML Table (Excel)</option><option value="xlsx" ${existing&&existing.format==='xlsx'?'selected':''}>Excel (.xlsx)</option><option value="json" ${existing&&existing.format==='json'?'selected':''}>JSON API</option></select>
             <select id="af_period" class="form-control" style="width:115px;"><option value="today" ${existing&&existing.period==='today'?'selected':''}>Aujourd'hui</option><option value="7d" ${!existing||existing.period==='7d'?'selected':''}>7 jours</option><option value="30d" ${existing&&existing.period==='30d'?'selected':''}>30 jours</option><option value="all" ${existing&&existing.period==='all'?'selected':''}>Tout</option></select>
           </div>
         </div>
@@ -4999,7 +5097,7 @@ const ZMC = (() => {
 
   function getCode() { return state.code || ''; }
 
-  return { login, autoLogin, switchTab, applyFilters, resetFilters, refreshAll, refreshLive, onClientChange, openEditHistory, saveEditHistory, openEditOp, saveEditOp, skipOpStop, exportOpPDF, downloadChart, exportAllChartsPNG, exportAnalyticsXLSX, exportAnalyticsCSV, printAnalytics, exportOpsXLSX, exportOpsCSV, checkPBFreshness, renderLive, exportLiveXLSX, exportLiveCSV, loadOperations, cancelOp, deleteOp, openNewOp, addRouteStop, createOperation, loadHistory, histPrevPage, histNextPage, histLastPage, exportHistoryXLSX, exportHistoryCSV, histSortBy, scanHistory, loadAnalytics, filterAnalytics, buildPBUrl, copyPBUrl, testPBLive, copyPBMQuery, copyPBCurl, openPBUrl, toggleTheme, toast, loadFleetData, renderFleetTable, reloadGPSHistory, launchGpsRadar, runCorrectifV5, exportFleetXLSX, exportFleetCSV, toggleGpsTruckSelect, checkAllGpsTrucks, updateGpsTrucksBtnText, renderGpsTruckSelect, filterGpsTrucks, onPBTypeChange, onPBPeriodChange, loadApiKeys, createApiKey, deleteApiKey, openApiFeedModal, _afSelectType, _afToggleAllZones, _afSelectFieldsPreset, saveApiFeedModal, openLiveStreamMonitor, closeLiveStreamMonitor, forceGlobalSync, initializeSystem, refreshSystemStatus, makeSortable, goBack, loadMissionsLive, renderMissionsBoard, addMissionLeg, completeMission, openQuickMissionModal, _onQMClient, saveQuickMission, loadClientsHub, renderClientsBoard, openQuickClientModal, saveQuickClient, downloadClientsTemplate, importClientsExcel, geocodeClientGaps, askAI, getCode };
+  return { login, autoLogin, switchTab, applyFilters, resetFilters, refreshAll, refreshLive, onClientChange, openEditHistory, saveEditHistory, openEditOp, saveEditOp, skipOpStop, exportOpPDF, downloadChart, exportAllChartsPNG, exportAnalyticsXLSX, exportAnalyticsCSV, printAnalytics, exportOpsXLSX, exportOpsCSV, checkPBFreshness, renderLive, exportLiveXLSX, exportLiveCSV, loadOperations, cancelOp, deleteOp, openNewOp, addRouteStop, createOperation, loadHistory, histPrevPage, histNextPage, histLastPage, exportHistoryXLSX, exportHistoryCSV, histSortBy, scanHistory, loadAnalytics, filterAnalytics, buildPBUrl, copyPBUrl, testPBLive, copyPBMQuery, copyPBCurl, openPBUrl, pickPBQuickType, downloadExcelIqy, copyExcelWebUrl, downloadLiveXlsx, toggleTheme, toast, loadFleetData, renderFleetTable, reloadGPSHistory, launchGpsRadar, runCorrectifV5, exportFleetXLSX, exportFleetCSV, toggleGpsTruckSelect, checkAllGpsTrucks, updateGpsTrucksBtnText, renderGpsTruckSelect, filterGpsTrucks, onPBTypeChange, onPBPeriodChange, loadApiKeys, createApiKey, deleteApiKey, openApiFeedModal, _afSelectType, _afToggleAllZones, _afSelectFieldsPreset, saveApiFeedModal, openLiveStreamMonitor, closeLiveStreamMonitor, forceGlobalSync, initializeSystem, refreshSystemStatus, makeSortable, goBack, loadMissionsLive, renderMissionsBoard, addMissionLeg, completeMission, openQuickMissionModal, _onQMClient, saveQuickMission, loadClientsHub, renderClientsBoard, openQuickClientModal, saveQuickClient, downloadClientsTemplate, importClientsExcel, geocodeClientGaps, askAI, getCode };
 })();
 
 // ── BOOTSTRAP ──
