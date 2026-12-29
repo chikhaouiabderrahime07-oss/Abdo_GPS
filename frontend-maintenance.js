@@ -3033,6 +3033,7 @@
       '</div><div class="mh-tabs">' +
       tab('pending', 'fa-inbox', 'À valider', c.pending, c.pending > 0) +
       tab('history', 'fa-clock-rotate-left', 'Historique & DA (.docx)', c.readyDa, false, 'grenat') +
+      tab('recurring', 'fa-repeat', 'Règles Récurrentes & Anomalies', 0, false) +
       tab('ai_parts', 'fa-brain', 'Pièces & Modales IA', 0, false) +
       tab('truck', 'fa-truck', 'Fiche camion') +
       tab('todo', 'fa-oil-can', 'État Flotte') +
@@ -3040,11 +3041,15 @@
     if (S.error) h += '<div class="mh-insight bad">Erreur de chargement : ' + esc(S.error) + '</div>';
     if (S.view === 'todo') h += viewTodo();
     else if (S.view === 'pending') h += viewPending();
+    else if (S.view === 'recurring') h += '<div id="recurringRulesMount" style="margin-top:6px"></div>';
     else if (S.view === 'ai_parts') h += '<div id="dynMaintMount" style="margin-top:6px"></div>';
     else if (S.view === 'truck') h += viewTruck();
     else h += viewHistory();
     h += '</div>';
     el.innerHTML = h;
+    if (S.view === 'recurring' && window.RecurringRulesUI && RecurringRulesUI.mount) {
+      RecurringRulesUI.mount();
+    }
     if (S.view === 'ai_parts' && window.DynamicMaintenanceUI && DynamicMaintenanceUI.mount) {
       DynamicMaintenanceUI.mount();
     }
@@ -4821,4 +4826,322 @@
   }
 
   window.AtelierExport = { pdf: pdf, xlsx: xlsx };
+})();
+
+/* ═══════════════════════════════════════════════════════════════════
+   UNIVERSAL RECURRING RULES & THEORETICAL-VS-ACTUAL ANOMALY ENGINE UI
+   ═══════════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+  var R = { data: null, loading: false, cat: 'all', sub: 'alerts', search: '', targetMount: 'recurringRulesMount' };
+  function apiBase() { return (typeof CONFIG !== 'undefined' && CONFIG.BACKEND_URL) ? CONFIG.BACKEND_URL : ''; }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function fmtN(n) { return (n === null || n === undefined || n === '') ? '—' : Number(n).toLocaleString('fr-FR'); }
+  function fmtD(d) { if (!d) return '—'; try { return new Date(d).toLocaleDateString('fr-FR'); } catch (_) { return '—'; } }
+  function trigLabel(t) {
+    return ({ km: 'Kilométrage (km)', days: 'Calendrier (jours)', fuel_liters: 'Gasoil consommé (L)', refill_count: 'Nb de pleins', missions: 'Nb de missions' })[t] || t;
+  }
+  function catLabel(c) {
+    return ({ maintenance: '🔧 Maintenance', transport: '🚛 Transport', papers: '📄 Papiers', fuel: '⛽ Carburant' })[c] || c;
+  }
+  function anomBadge(st) {
+    if (st === 'early_anomaly') return '<span style="background:rgba(239,68,68,.14);color:#dc2626;padding:3px 9px;border-radius:999px;font-weight:800;font-size:11px">🔴 Usure prématurée</span>';
+    if (st === 'late_anomaly') return '<span style="background:rgba(245,158,11,.15);color:#d97706;padding:3px 9px;border-radius:999px;font-weight:800;font-size:11px">🟠 Retard norme</span>';
+    if (st === 'normal') return '<span style="background:rgba(16,185,129,.14);color:#059669;padding:3px 9px;border-radius:999px;font-weight:800;font-size:11px">🟢 Conforme</span>';
+    return '<span style="background:rgba(100,116,139,.14);color:#475569;padding:3px 9px;border-radius:999px;font-weight:700;font-size:11px">📌 Référence</span>';
+  }
+  function notify(msg, type) {
+    if (window.ui && typeof window.ui.showToast === 'function') window.ui.showToast(msg, type || 'info');
+    else alert(msg);
+  }
+  function fleetTrucks() {
+    var list = (window.app && Array.isArray(window.app.trucks)) ? window.app.trucks : [];
+    return list.slice().sort(function (a, b) { return String(a.name || a.truckName || '').localeCompare(String(b.name || b.truckName || '')); });
+  }
+
+  async function load(mountId) {
+    if (mountId) R.targetMount = mountId;
+    R.loading = true;
+    render();
+    try {
+      var res = await fetch(apiBase() + '/api/recurring/status?category=' + encodeURIComponent(R.cat));
+      var j = await res.json();
+      if (!res.ok) throw new Error(j.error || ('HTTP ' + res.status));
+      R.data = j;
+      var em = document.getElementById('mhTabEm_recurring');
+      if (em && j.kpi) {
+        var due = (j.kpi.overdueCount || 0) + (j.kpi.warningCount || 0);
+        em.textContent = due ? String(due) : '';
+        em.style.display = due ? '' : 'none';
+        if (j.kpi.overdueCount > 0) em.classList.add('hot'); else em.classList.remove('hot');
+      }
+    } catch (e) {
+      R.data = { error: e.message };
+    } finally {
+      R.loading = false;
+      render();
+    }
+  }
+
+  function render() {
+    var el = document.getElementById(R.targetMount);
+    if (!el) return;
+    if (R.loading && !R.data) {
+      el.innerHTML = '<div style="padding:32px;text-align:center;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i> Chargement des règles récurrentes & anomalies…</div>';
+      return;
+    }
+    var d = R.data || {};
+    if (d.error) { el.innerHTML = '<div style="padding:18px;border-radius:12px;background:rgba(239,68,68,.1);color:#dc2626">❌ ' + esc(d.error) + '</div>'; return; }
+    var k = d.kpi || {};
+    var catPill = function (v, l) {
+      var on = R.cat === v;
+      return '<button onclick="RecurringRulesUI.setCat(\'' + v + '\')" style="padding:6px 12px;border-radius:999px;border:1px solid ' + (on ? '#1d4ed8' : 'var(--border)') + ';background:' + (on ? '#1d4ed8' : 'var(--bg-surface)') + ';color:' + (on ? '#fff' : 'var(--text-primary)') + ';font-size:12px;font-weight:700;cursor:pointer">' + l + '</button>';
+    };
+    var subBtn = function (v, l) {
+      var on = R.sub === v;
+      return '<button onclick="RecurringRulesUI.setSub(\'' + v + '\')" style="padding:7px 14px;border-radius:10px;border:1.5px solid ' + (on ? '#1e3a8a' : 'var(--border)') + ';background:' + (on ? 'linear-gradient(135deg,#1e3a8a,#1d4ed8)' : 'var(--bg-surface)') + ';color:' + (on ? '#fff' : 'var(--text-primary)') + ';font-size:12px;font-weight:700;cursor:pointer">' + l + '</button>';
+    };
+    var head = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        catPill('all', 'Toutes') + catPill('maintenance', '🔧 Maintenance') + catPill('transport', '🚛 Transport') + catPill('papers', '📄 Papiers') + catPill('fuel', '⛽ Carburant') +
+      '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        '<button onclick="RecurringRulesUI.openRuleModal()" style="padding:8px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-plus"></i> Nouvelle Règle</button>' +
+        '<button onclick="RecurringRulesUI.openLogModal()" style="padding:8px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#059669,#10b981);color:#fff;font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-check-double"></i> Enregistrer Changement</button>' +
+        '<button onclick="RecurringRulesUI.exportExcel()" style="padding:8px 14px;border-radius:9px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Export Excel</button>' +
+      '</div></div>';
+
+    var kpiBar = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px">' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #dc2626"><div style="font-size:22px;font-weight:900;color:#dc2626">' + (k.overdueCount || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">🔴 Dépassés</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #f59e0b"><div style="font-size:22px;font-weight:900;color:#d97706">' + (k.warningCount || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">🟠 Bientôt dus</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #ef4444"><div style="font-size:22px;font-weight:900;color:#ef4444">' + (k.earlyAnomalies || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">⚠️ Usure prématurée</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #ea580c"><div style="font-size:22px;font-weight:900;color:#ea580c">' + (k.lateAnomalies || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">⏱️ Changements tardifs</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #059669"><div style="font-size:22px;font-weight:900;color:#059669">' + (k.normalLogs || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">🟢 Conformes norme</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #2563eb"><div style="font-size:22px;font-weight:900;color:#2563eb">' + (k.activeRules || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">🔁 Règles actives</div></div>' +
+      '</div>';
+
+    var tabs = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">' +
+      subBtn('alerts', '🚨 Alertes & Échéances (' + ((d.dueAlerts || []).length) + ')') +
+      subBtn('anomalies', '📊 Théorique vs Réel & Anomalies (' + ((d.logs || []).length) + ')') +
+      subBtn('rules', '⚙️ Catalogue Règles (' + ((d.rules || []).length) + ')') +
+      '<span style="flex:1"></span>' +
+      '<input placeholder="Filtrer camion ou règle…" value="' + esc(R.search) + '" oninput="RecurringRulesUI.setSearch(this.value)" style="padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;min-width:200px">' +
+      '</div>';
+
+    el.innerHTML = head + kpiBar + tabs + renderSubBody(d);
+  }
+
+  function renderSubBody(d) {
+    var q = R.search.toLowerCase();
+    var matchQ = function (txt) { return !q || String(txt || '').toLowerCase().indexOf(q) >= 0; };
+    if (R.sub === 'alerts') {
+      var list = (d.alerts || []).filter(function (a) { return matchQ(a.truckName + ' ' + a.ruleName + ' ' + a.driverName); });
+      if (!list.length) return '<div style="padding:28px;text-align:center;color:var(--text-muted);background:var(--bg-elevated);border-radius:12px;border:1px solid var(--border)">Aucune alerte récurrente pour ce filtre.</div>';
+      return '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px">' + list.slice(0, 120).map(function (a) {
+        var clr = a.status === 'overdue' ? '#dc2626' : (a.status === 'warning' ? '#d97706' : '#059669');
+        var pct = Math.min(100, Math.max(0, a.progressPct || 0));
+        return '<div style="background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid ' + clr + ';border-radius:12px;padding:13px;display:flex;flex-direction:column;gap:8px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+            '<div style="font-weight:800;font-size:14px">' + esc(a.icon) + ' ' + esc(a.truckName) + ' <span style="font-weight:600;color:var(--text-muted);font-size:12px">· ' + esc(a.ruleName) + '</span></div>' +
+            '<span style="background:' + clr + ';color:#fff;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:800">' + (a.status === 'overdue' ? 'DÉPASSÉ' : (a.status === 'warning' ? 'BIENTÔT' : 'OK')) + '</span>' +
+          '</div>' +
+          '<div style="height:7px;background:var(--border);border-radius:99px;overflow:hidden"><div style="height:100%;width:' + pct + '%;background:' + clr + '"></div></div>' +
+          '<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted)">' +
+            '<span>Utilisé : <b style="color:var(--text-primary)">' + fmtN(a.usage) + ' / ' + fmtN(a.intervalValue) + ' ' + esc(a.unit) + '</b></span>' +
+            '<span style="color:' + clr + ';font-weight:700">' + (a.remaining < 0 ? 'Retard +' + fmtN(Math.abs(a.remaining)) : 'Reste ' + fmtN(a.remaining)) + ' ' + esc(a.unit) + '</span>' +
+          '</div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-muted)">' +
+            '<span>Dernier : ' + fmtD(a.lastDate) + (a.driverName ? ' · 👤 ' + esc(a.driverName) : '') + '</span>' +
+            '<button onclick="RecurringRulesUI.openLogModal(\'' + esc(a.ruleId) + '\',\'' + esc(a.deviceId) + '\')" style="padding:5px 10px;border-radius:7px;border:none;background:#1d4ed8;color:#fff;font-weight:700;font-size:11px;cursor:pointer">✓ Enregistrer</button>' +
+          '</div></div>';
+      }).join('') + '</div>';
+    }
+    if (R.sub === 'anomalies') {
+      var logs = (d.logs || []).filter(function (l) { return matchQ(l.truckName + ' ' + l.ruleName + ' ' + l.anomalyReason); });
+      if (!logs.length) return '<div style="padding:28px;text-align:center;color:var(--text-muted);background:var(--bg-elevated);border-radius:12px;border:1px solid var(--border)">Aucun remplacement enregistré pour le moment. Cliquez sur <b>« Enregistrer Changement »</b> pour démarrer le suivi Théorique vs Réel.</div>';
+      return '<div style="overflow-x:auto;background:var(--bg-elevated);border-radius:12px;border:1px solid var(--border)"><table style="width:100%;border-collapse:collapse;font-size:12px">' +
+        '<thead><tr style="background:rgba(30,58,138,.08);text-align:left">' +
+          '<th style="padding:10px">Date</th><th style="padding:10px">Camion</th><th style="padding:10px">Règle</th>' +
+          '<th style="padding:10px">Théorique</th><th style="padding:10px">Réel</th><th style="padding:10px">Écart</th>' +
+          '<th style="padding:10px">Statut Anomalie</th><th style="padding:10px">Analyse & Note</th><th style="padding:10px">Coût</th><th style="padding:10px"></th>' +
+        '</tr></thead><tbody>' + logs.map(function (l) {
+          var u = l.triggerType === 'km' ? 'km' : (l.triggerType === 'days' ? 'j' : (l.triggerType === 'fuel_liters' ? 'L' : l.triggerType));
+          var vStr = l.variancePct !== null && l.variancePct !== undefined ? ((l.variancePct >= 0 ? '+' : '') + l.variancePct + '% (' + (l.variance >= 0 ? '+' : '') + fmtN(l.variance) + ' ' + u + ')') : '—';
+          return '<tr style="border-top:1px solid var(--border)">' +
+            '<td style="padding:9px;white-space:nowrap">' + fmtD(l.date) + '</td>' +
+            '<td style="padding:9px;font-weight:800">' + esc(l.truckName) + '</td>' +
+            '<td style="padding:9px;font-weight:700">' + esc(l.ruleName) + '</td>' +
+            '<td style="padding:9px">' + fmtN(l.theoreticalTarget) + ' ' + u + '</td>' +
+            '<td style="padding:9px;font-weight:800">' + (l.actualDelta !== null && l.actualDelta !== undefined ? fmtN(l.actualDelta) + ' ' + u : fmtN(l.actualMetricValue) + ' ' + u) + '</td>' +
+            '<td style="padding:9px;font-weight:700;color:' + (l.anomalyStatus === 'early_anomaly' ? '#dc2626' : (l.anomalyStatus === 'late_anomaly' ? '#d97706' : '#059669')) + '">' + vStr + '</td>' +
+            '<td style="padding:9px">' + anomBadge(l.anomalyStatus) + '</td>' +
+            '<td style="padding:9px;max-width:260px;font-size:11px;color:var(--text-muted)">' + esc(l.anomalyReason) + (l.note ? '<br><i>' + esc(l.note) + '</i>' : '') + '</td>' +
+            '<td style="padding:9px;white-space:nowrap">' + (l.cost ? fmtN(l.cost) + ' DA' : '—') + '</td>' +
+            '<td style="padding:9px"><button onclick="RecurringRulesUI.deleteLog(\'' + esc(l.logId) + '\')" title="Supprimer cette ligne erronée" style="border:none;background:transparent;color:#dc2626;cursor:pointer;font-size:13px"><i class="fa-solid fa-trash"></i></button></td>' +
+          '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    var rules = (d.rules || []).filter(function (r) { return matchQ(r.name + ' ' + r.category + ' ' + r.notes); });
+    return '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px">' + rules.map(function (r) {
+      return '<div style="background:var(--bg-elevated);border:1px solid var(--border);border-top:4px solid ' + esc(r.color || '#3b82f6') + ';border-radius:12px;padding:14px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center">' +
+          '<div style="font-weight:800;font-size:14px">' + esc(r.icon || '🔁') + ' ' + esc(r.name) + '</div>' +
+          '<span style="font-size:11px;font-weight:700;color:var(--text-muted)">' + catLabel(r.category) + '</span>' +
+        '</div>' +
+        '<div style="margin:8px 0;font-size:12px;color:var(--text-secondary)">' +
+          '<div>Variable : <b>' + trigLabel(r.triggerType) + '</b> · Norme : <b>' + fmtN(r.intervalValue) + '</b></div>' +
+          '<div>Alerte avant : <b>' + fmtN(r.warnBefore) + '</b> · Tolérance : <b>-' + (r.earlyTolerancePct || 20) + '% / +' + (r.lateTolerancePct || 10) + '%</b></div>' +
+          '<div>Périmètre : <b>' + (r.scope === 'specific' ? (r.truckNames || []).join(', ') || 'Spécifique' : 'Toute la flotte') + '</b></div>' +
+        '</div>' +
+        (r.notes ? '<div style="font-size:11px;color:var(--text-muted);margin-bottom:10px">' + esc(r.notes) + '</div>' : '') +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button onclick="RecurringRulesUI.openLogModal(\'' + esc(r.ruleId) + '\')" style="flex:1;padding:6px 10px;border-radius:7px;border:none;background:#059669;color:#fff;font-weight:700;font-size:11px;cursor:pointer">✓ Enregistrer</button>' +
+          '<button onclick="RecurringRulesUI.openRuleModal(\'' + esc(r.ruleId) + '\')" style="padding:6px 10px;border-radius:7px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:700;font-size:11px;cursor:pointer">✏️</button>' +
+          '<button onclick="RecurringRulesUI.deleteRule(\'' + esc(r.ruleId) + '\')" style="padding:6px 10px;border-radius:7px;border:1px solid rgba(239,68,68,.3);background:rgba(239,68,68,.08);color:#dc2626;font-weight:700;font-size:11px;cursor:pointer">🗑️</button>' +
+        '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  async function deleteRule(ruleId) {
+    if (!confirm('Supprimer cette règle récurrente ? (Sauvegarde de sécurité 30j conservée)')) return;
+    var r = await fetch(apiBase() + '/api/recurring/rules/' + encodeURIComponent(ruleId), { method: 'DELETE' });
+    var j = await r.json();
+    if (!r.ok) return notify(j.error || 'Erreur suppression', 'error');
+    notify('Règle supprimée', 'success');
+    load();
+  }
+  async function deleteLog(logId) {
+    if (!confirm('Supprimer cette entrée erronée du journal récurrent ?')) return;
+    var r = await fetch(apiBase() + '/api/recurring/logs/' + encodeURIComponent(logId), { method: 'DELETE' });
+    var j = await r.json();
+    if (!r.ok) return notify(j.error || 'Erreur suppression', 'error');
+    notify('Entrée supprimée', 'success');
+    load();
+  }
+
+  function showDlg(title, bodyHtml) {
+    var old = document.getElementById('rrModalOverlay'); if (old) old.remove();
+    var ov = document.createElement('div');
+    ov.id = 'rrModalOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.58);display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML = '<div style="background:var(--bg-surface,#fff);color:var(--text-primary,#0f172a);border-radius:16px;max-width:560px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.35);border:1px solid var(--border)">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--border);background:linear-gradient(135deg,#1e3a8a,#1d4ed8);color:#fff">' +
+        '<strong style="font-size:15px">' + title + '</strong>' +
+        '<button onclick="document.getElementById(\'rrModalOverlay\').remove()" style="border:none;background:rgba(255,255,255,.18);color:#fff;width:28px;height:28px;border-radius:8px;cursor:pointer;font-weight:800">✕</button>' +
+      '</div><div style="padding:16px 18px">' + bodyHtml + '</div></div>';
+    document.body.appendChild(ov);
+  }
+
+  function openRuleModal(ruleId) {
+    var ex = ruleId && R.data && R.data.rules ? R.data.rules.find(function (x) { return x.ruleId === ruleId; }) : null;
+    var inp = 'width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text-primary);font-size:13px;box-sizing:border-box';
+    showDlg(ex ? '✏️ Modifier Règle Récurrente' : '➕ Nouvelle Règle Récurrente',
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
+        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Nom de l\'opération *</label><input id="rrName" style="' + inp + '" value="' + esc(ex ? ex.name : '') + '" placeholder="Ex: Pneus Avant, Plaquettes Frein, Graissage…"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Catégorie</label><select id="rrCat" style="' + inp + '">' +
+          ['maintenance', 'transport', 'papers', 'fuel'].map(function (c) { return '<option value="' + c + '"' + ((ex ? ex.category : 'maintenance') === c ? ' selected' : '') + '>' + catLabel(c) + '</option>'; }).join('') + '</select></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Variable GPS / App *</label><select id="rrTrig" style="' + inp + '">' +
+          ['km', 'days', 'fuel_liters', 'refill_count', 'missions'].map(function (t) { return '<option value="' + t + '"' + ((ex ? ex.triggerType : 'km') === t ? ' selected' : '') + '>' + trigLabel(t) + '</option>'; }).join('') + '</select></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Norme Théorique *</label><input id="rrInt" type="number" style="' + inp + '" value="' + (ex ? ex.intervalValue : 70000) + '"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Alerter avant (seuil)</label><input id="rrWarn" type="number" style="' + inp + '" value="' + (ex ? ex.warnBefore : 3500) + '"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Tolérance Usure Tôt (%)</label><input id="rrEarly" type="number" style="' + inp + '" value="' + (ex ? ex.earlyTolerancePct : 20) + '"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Tolérance Retard (%)</label><input id="rrLate" type="number" style="' + inp + '" value="' + (ex ? ex.lateTolerancePct : 10) + '"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Périmètre</label><select id="rrScope" style="' + inp + '"><option value="all"' + (!ex || ex.scope !== 'specific' ? ' selected' : '') + '>Toute la flotte</option><option value="specific"' + (ex && ex.scope === 'specific' ? ' selected' : '') + '>Camions spécifiques</option></select></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Camions (si spécifique, ex: T001, T012)</label><input id="rrTrucks" style="' + inp + '" value="' + esc(ex && ex.truckNames ? ex.truckNames.join(', ') : '') + '"></div>' +
+        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Notes</label><input id="rrNotes" style="' + inp + '" value="' + esc(ex ? ex.notes : '') + '"></div>' +
+      '</div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">' +
+        '<button onclick="document.getElementById(\'rrModalOverlay\').remove()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);cursor:pointer">Annuler</button>' +
+        '<button onclick="RecurringRulesUI.saveRule(\'' + esc(ex ? ex.ruleId : '') + '\')" style="padding:8px 18px;border-radius:8px;border:none;background:#1d4ed8;color:#fff;font-weight:800;cursor:pointer">💾 Enregistrer</button></div>');
+  }
+
+  async function saveRule(ruleId) {
+    var tNames = (document.getElementById('rrTrucks').value || '').split(/[,;\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    var body = {
+      name: document.getElementById('rrName').value.trim(),
+      category: document.getElementById('rrCat').value,
+      triggerType: document.getElementById('rrTrig').value,
+      intervalValue: Number(document.getElementById('rrInt').value),
+      warnBefore: Number(document.getElementById('rrWarn').value),
+      earlyTolerancePct: Number(document.getElementById('rrEarly').value),
+      lateTolerancePct: Number(document.getElementById('rrLate').value),
+      scope: document.getElementById('rrScope').value,
+      truckNames: tNames,
+      notes: document.getElementById('rrNotes').value.trim()
+    };
+    if (!body.name || !body.intervalValue) return notify('Nom et norme théorique (>0) requis.', 'warning');
+    var url = apiBase() + '/api/recurring/rules' + (ruleId ? ('/' + encodeURIComponent(ruleId)) : '');
+    var r = await fetch(url, { method: ruleId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var j = await r.json();
+    if (!r.ok) return notify(j.error || 'Erreur', 'error');
+    var ov = document.getElementById('rrModalOverlay'); if (ov) ov.remove();
+    notify('Règle enregistrée !', 'success');
+    load();
+  }
+
+  function openLogModal(ruleId, deviceId) {
+    var rules = (R.data && R.data.rules) || [];
+    var trucks = fleetTrucks();
+    var inp = 'width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text-primary);font-size:13px;box-sizing:border-box';
+    showDlg('✓ Enregistrer un Changement / Renouvellement (Théorique vs Réel)',
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
+        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Règle *</label><select id="rlRule" style="' + inp + '">' +
+          rules.map(function (r) { return '<option value="' + esc(r.ruleId) + '"' + (r.ruleId === ruleId ? ' selected' : '') + '>' + esc(r.icon || '🔁') + ' ' + esc(r.name) + ' (' + fmtN(r.intervalValue) + ' ' + esc(r.triggerType) + ')</option>'; }).join('') + '</select></div>' +
+        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Camion *</label><select id="rlTruck" style="' + inp + '">' +
+          trucks.map(function (t) { var id = String(t.id || t.deviceId); return '<option value="' + esc(id) + '" data-odo="' + (t.odometer || 0) + '"' + (id === String(deviceId || '') ? ' selected' : '') + '>' + esc(t.name || t.truckName || id) + ' (' + fmtN(t.odometer || 0) + ' km)</option>'; }).join('') + '</select></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Date</label><input id="rlDate" type="date" style="' + inp + '" value="' + new Date().toISOString().slice(0, 10) + '"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Compteur actuel (km / valeur)</label><input id="rlMetric" type="number" style="' + inp + '" placeholder="Auto GPS si vide"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Delta réel (optionnel, ex: 52000)</label><input id="rlDelta" type="number" style="' + inp + '" placeholder="Calculé auto vs précédent"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Coût (DA)</label><input id="rlCost" type="number" style="' + inp + '" value="0"></div>' +
+        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Note / Observation</label><input id="rlNote" style="' + inp + '" placeholder="Ex: Pneu avant droit éclaté, marque Michelin…"></div>' +
+      '</div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">' +
+        '<button onclick="document.getElementById(\'rrModalOverlay\').remove()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);cursor:pointer">Annuler</button>' +
+        '<button onclick="RecurringRulesUI.saveLog()" style="padding:8px 18px;border-radius:8px;border:none;background:#059669;color:#fff;font-weight:800;cursor:pointer">✓ Valider & Analyser Anomalie</button></div>');
+  }
+
+  async function saveLog() {
+    var sel = document.getElementById('rlTruck');
+    var opt = sel && sel.options[sel.selectedIndex];
+    var mVal = document.getElementById('rlMetric').value;
+    var dVal = document.getElementById('rlDelta').value;
+    var body = {
+      ruleId: document.getElementById('rlRule').value,
+      deviceId: sel ? sel.value : '',
+      date: document.getElementById('rlDate').value,
+      actualMetricValue: mVal !== '' ? Number(mVal) : (opt ? Number(opt.getAttribute('data-odo') || 0) : undefined),
+      actualDelta: dVal !== '' ? Number(dVal) : undefined,
+      cost: Number(document.getElementById('rlCost').value) || 0,
+      note: document.getElementById('rlNote').value.trim()
+    };
+    var r = await fetch(apiBase() + '/api/recurring/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var j = await r.json();
+    if (!r.ok) return notify(j.error || 'Erreur', 'error');
+    var ov = document.getElementById('rrModalOverlay'); if (ov) ov.remove();
+    notify((j.log && j.log.anomalyReason) || 'Enregistré avec succès', j.log && j.log.anomalyStatus === 'normal' ? 'success' : 'warning');
+    R.sub = 'anomalies';
+    load();
+  }
+
+  async function exportExcel() {
+    if (!R.data || !window.ExcelJS) return notify('ExcelJS ou données indisponibles', 'warning');
+    var wb = new ExcelJS.Workbook();
+    var ws1 = wb.addWorksheet('Alertes Échéances');
+    ws1.addRow(['Camion', 'Règle', 'Catégorie', 'Variable', 'Utilisé', 'Norme', 'Restant', 'Statut', 'Dernier Changement']);
+    (R.data.alerts || []).forEach(function (a) { ws1.addRow([a.truckName, a.ruleName, a.category, a.triggerType, a.usage, a.intervalValue, a.remaining, a.status, fmtD(a.lastDate)]); });
+    var ws2 = wb.addWorksheet('Théorique vs Réel');
+    ws2.addRow(['Date', 'Camion', 'Règle', 'Théorique', 'Réel', 'Écart', 'Écart %', 'Anomalie', 'Diagnostic', 'Coût DA', 'Note']);
+    (R.data.logs || []).forEach(function (l) { ws2.addRow([fmtD(l.date), l.truckName, l.ruleName, l.theoreticalTarget, l.actualDelta, l.variance, l.variancePct, l.anomalyStatus, l.anomalyReason, l.cost, l.note]); });
+    var buf = await wb.xlsx.writeBuffer();
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = 'Regles_Recurrentes_Anomalies_' + new Date().toISOString().slice(0, 10) + '.xlsx'; a.click();
+  }
+
+  window.RecurringRulesUI = {
+    mount: function (id) { load(id || 'recurringRulesMount'); },
+    refresh: function () { load(); },
+    setCat: function (c) { R.cat = c; load(); },
+    setSub: function (s) { R.sub = s; render(); },
+    setSearch: function (q) { R.search = q; render(); },
+    openRuleModal: openRuleModal, saveRule: saveRule, deleteRule: deleteRule,
+    openLogModal: openLogModal, saveLog: saveLog, deleteLog: deleteLog, exportExcel: exportExcel
+  };
 })();

@@ -1979,10 +1979,589 @@ function registerRoutes(app, deps) {
 return { generateDocxBuffer, closestVidangePackKm, buildDesignationTitle, formatTractorLabel, registerRoutes };
 })();
 
+// ─── SUBMODULE: recurring-rules-and-kpi.js ────────────────────────────────────────────
+const _recurringAndKpiMod = (() => {
+  const mongoose = require('mongoose');
+  const crypto = require('crypto');
+
+  const RecurringRuleSchema = new mongoose.Schema({
+    ruleId: { type: String, unique: true, index: true },
+    name: { type: String, required: true },
+    category: { type: String, enum: ['maintenance', 'transport', 'papers', 'fuel'], default: 'maintenance' },
+    icon: { type: String, default: '🔁' },
+    color: { type: String, default: '#3b82f6' },
+    triggerType: { type: String, enum: ['km', 'days', 'fuel_liters', 'refill_count', 'missions'], required: true },
+    intervalValue: { type: Number, required: true },
+    warnBefore: { type: Number, default: 0 },
+    scope: { type: String, enum: ['all', 'specific'], default: 'all' },
+    truckDeviceIds: { type: [String], default: [] },
+    truckNames: { type: [String], default: [] },
+    earlyTolerancePct: { type: Number, default: 20 },
+    lateTolerancePct: { type: Number, default: 10 },
+    enabled: { type: Boolean, default: true },
+    notifyUsers: { type: Boolean, default: true },
+    notes: { type: String, default: '' },
+    createdBy: { type: String, default: 'System' }
+  }, { timestamps: true });
+
+  const RecurringRuleLogSchema = new mongoose.Schema({
+    logId: { type: String, unique: true, index: true },
+    ruleId: { type: String, required: true, index: true },
+    ruleName: { type: String, required: true },
+    category: { type: String, default: 'maintenance' },
+    triggerType: { type: String, required: true },
+    intervalValue: { type: Number, required: true },
+    deviceId: { type: String, required: true, index: true },
+    truckName: { type: String, default: '' },
+    driverName: { type: String, default: '' },
+    date: { type: Date, default: Date.now, index: true },
+    previousMetricValue: { type: Number, default: null },
+    actualMetricValue: { type: Number, default: 0 },
+    actualDelta: { type: Number, default: null },
+    theoreticalTarget: { type: Number, default: null },
+    variance: { type: Number, default: null },
+    variancePct: { type: Number, default: null },
+    anomalyStatus: { type: String, enum: ['baseline', 'normal', 'early_anomaly', 'late_anomaly'], default: 'baseline', index: true },
+    anomalyReason: { type: String, default: '' },
+    cost: { type: Number, default: 0 },
+    technician: { type: String, default: '' },
+    location: { type: String, default: '' },
+    note: { type: String, default: '' },
+    recordedBy: { type: String, default: 'Admin' }
+  }, { timestamps: true });
+
+  const RecurringRule = mongoose.models.RecurringRule || mongoose.model('RecurringRule', RecurringRuleSchema);
+  const RecurringRuleLog = mongoose.models.RecurringRuleLog || mongoose.model('RecurringRuleLog', RecurringRuleLogSchema);
+
+  const DEFAULT_RULES = [
+    { ruleId: 'RULE_PNEUS_70K', name: 'Changement Pneus', category: 'maintenance', icon: '🛞', color: '#f59e0b', triggerType: 'km', intervalValue: 70000, warnBefore: 3500, earlyTolerancePct: 20, lateTolerancePct: 10, notes: 'Contrôle usure pneus & parallélisme tous les 70 000 km' },
+    { ruleId: 'RULE_PLAQUETTES_45K', name: 'Plaquettes de Frein', category: 'maintenance', icon: '🛑', color: '#ef4444', triggerType: 'km', intervalValue: 45000, warnBefore: 2500, earlyTolerancePct: 20, lateTolerancePct: 10, notes: 'Remplacement plaquettes de frein tous les 45 000 km' },
+    { ruleId: 'RULE_GRAISSAGE_15J', name: 'Graissage Châssis', category: 'maintenance', icon: '🧴', color: '#10b981', triggerType: 'days', intervalValue: 15, warnBefore: 3, earlyTolerancePct: 25, lateTolerancePct: 15, notes: 'Graissage complet sellette et pivots tous les 15 jours' },
+    { ruleId: 'RULE_FILTRE_10KL', name: 'Filtre Gasoil / Décanteur', category: 'fuel', icon: '⛽', color: '#8b5cf6', triggerType: 'fuel_liters', intervalValue: 10000, warnBefore: 800, earlyTolerancePct: 20, lateTolerancePct: 15, notes: 'Changement filtre gasoil tous les 10 000 L consommés' },
+    { ruleId: 'RULE_CT_180J', name: 'Contrôle Technique', category: 'papers', icon: '📄', color: '#0ea5e9', triggerType: 'days', intervalValue: 180, warnBefore: 15, earlyTolerancePct: 15, lateTolerancePct: 5, notes: 'Renouvellement Contrôle Technique semestriel' },
+    { ruleId: 'RULE_ASSUR_365J', name: 'Assurance Véhicule', category: 'transport', icon: '🛡️', color: '#6366f1', triggerType: 'days', intervalValue: 365, warnBefore: 20, earlyTolerancePct: 10, lateTolerancePct: 3, notes: 'Renouvellement annuel assurance flotte' }
+  ];
+
+  async function ensureDefaultRecurringRules(RuleM) {
+    const M = RuleM || RecurringRule;
+    try {
+      const cnt = await M.countDocuments({});
+      if (cnt === 0) await M.insertMany(DEFAULT_RULES);
+    } catch (_) {}
+  }
+
+  function unitLabel(t) {
+    return t === 'km' ? 'km' : (t === 'days' ? 'j' : (t === 'fuel_liters' ? 'L' : (t === 'refill_count' ? 'pleins' : 'missions')));
+  }
+
+  async function evaluateRecurringRules(deps, opts = {}) {
+    const RuleM = deps.RecurringRule || RecurringRule;
+    const LogM = deps.RecurringRuleLog || RecurringRuleLog;
+    const { Truck, Refuel, FleetAssignmentHistory } = deps;
+    await ensureDefaultRecurringRules(RuleM);
+
+    const ruleFilter = {};
+    if (opts.category && opts.category !== 'all') ruleFilter.category = opts.category;
+    if (opts.ruleId) ruleFilter.ruleId = opts.ruleId;
+    const [rules, logs, trucks, refuels, missions] = await Promise.all([
+      RuleM.find(ruleFilter).sort({ createdAt: 1 }).lean(),
+      LogM.find({}).sort({ date: -1 }).limit(2000).lean(),
+      Truck ? Truck.find({}).lean() : [],
+      Refuel ? Refuel.find({}).select('deviceId truckName addedLiters timestamp').lean() : [],
+      FleetAssignmentHistory ? FleetAssignmentHistory.find({ eventType: 'mission_start' }).select('truckDeviceId truckName timestamp').lean() : []
+    ]);
+
+    const latestLogMap = new Map();
+    logs.forEach((l) => {
+      const k = `${l.ruleId}::${String(l.deviceId)}`;
+      if (!latestLogMap.has(k)) latestLogMap.set(k, l);
+    });
+    const now = Date.now();
+    const alerts = [];
+
+    for (const rule of rules) {
+      if (rule.enabled === false) continue;
+      const targetTrucks = trucks.filter((t) => {
+        if (opts.deviceId && String(t.deviceId) !== String(opts.deviceId)) return false;
+        if (rule.scope !== 'specific') return true;
+        const devSet = new Set((rule.truckDeviceIds || []).map(String));
+        const nameSet = new Set((rule.truckNames || []).map((n) => String(n).toLowerCase()));
+        return devSet.has(String(t.deviceId)) || nameSet.has(String(t.truckName || '').toLowerCase());
+      });
+      const warnThr = Number(rule.warnBefore) > 0 ? Number(rule.warnBefore) : Math.round(rule.intervalValue * 0.1);
+      for (const t of targetTrucks) {
+        const last = latestLogMap.get(`${rule.ruleId}::${String(t.deviceId)}`);
+        const curOdo = Math.round(Number(t.odometer || t.manualOdometer) || 0);
+        const sinceMs = last ? new Date(last.date).getTime() : (t.createdAt ? new Date(t.createdAt).getTime() : (now - 30 * 86400000));
+        let usage = 0, currentMetric = curOdo;
+        if (rule.triggerType === 'km') {
+          usage = last ? Math.max(0, curOdo - Number(last.actualMetricValue || 0)) : (curOdo % rule.intervalValue);
+          currentMetric = curOdo;
+        } else if (rule.triggerType === 'days') {
+          usage = Math.max(0, Math.round((now - sinceMs) / 86400000));
+          currentMetric = usage;
+        } else if (rule.triggerType === 'fuel_liters') {
+          usage = Math.round(refuels.filter((r) => String(r.deviceId) === String(t.deviceId) && new Date(r.timestamp).getTime() >= sinceMs).reduce((s, r) => s + (Number(r.addedLiters) || 0), 0));
+          currentMetric = usage;
+        } else if (rule.triggerType === 'refill_count') {
+          usage = refuels.filter((r) => String(r.deviceId) === String(t.deviceId) && new Date(r.timestamp).getTime() >= sinceMs).length;
+          currentMetric = usage;
+        } else if (rule.triggerType === 'missions') {
+          usage = missions.filter((m) => String(m.truckDeviceId) === String(t.deviceId) && new Date(m.timestamp).getTime() >= sinceMs).length;
+          currentMetric = usage;
+        }
+        const remaining = rule.intervalValue - usage;
+        const pct = Math.min(200, Math.round((usage / Math.max(1, rule.intervalValue)) * 100));
+        const status = remaining <= 0 ? 'overdue' : (remaining <= warnThr ? 'warning' : 'ok');
+        alerts.push({
+          ruleId: rule.ruleId, ruleName: rule.name, icon: rule.icon || '🔁', color: rule.color || '#3b82f6',
+          category: rule.category, triggerType: rule.triggerType, unit: unitLabel(rule.triggerType),
+          intervalValue: rule.intervalValue, warnBefore: warnThr,
+          deviceId: String(t.deviceId), truckName: t.truckName || String(t.deviceId), driverName: t.driverName || '',
+          lastDate: last ? last.date : null, lastMetricValue: last ? last.actualMetricValue : null,
+          currentMetric, usage, remaining, progressPct: pct, status,
+          lastAnomaly: last ? last.anomalyStatus : 'none',
+          message: status === 'overdue'
+            ? `🔴 ${t.truckName || t.deviceId} — ${rule.name} dépassé de ${Math.abs(remaining).toLocaleString('fr-FR')} ${unitLabel(rule.triggerType)} (${usage.toLocaleString('fr-FR')} / ${rule.intervalValue.toLocaleString('fr-FR')} ${unitLabel(rule.triggerType)})`
+            : (status === 'warning' ? `🟠 ${t.truckName || t.deviceId} — ${rule.name} bientôt dû (reste ${remaining.toLocaleString('fr-FR')} ${unitLabel(rule.triggerType)})` : `🟢 Conforme (reste ${remaining.toLocaleString('fr-FR')} ${unitLabel(rule.triggerType)})`)
+        });
+      }
+    }
+    const order = { overdue: 0, warning: 1, ok: 2 };
+    alerts.sort((a, b) => (order[a.status] - order[b.status]) || (a.remaining - b.remaining));
+    const anomalies = logs.filter((l) => l.anomalyStatus === 'early_anomaly' || l.anomalyStatus === 'late_anomaly');
+    return {
+      rules, alerts,
+      dueAlerts: alerts.filter((a) => a.status !== 'ok'),
+      logs: logs.slice(0, 200),
+      anomalies: anomalies.slice(0, 100),
+      kpi: {
+        totalRules: rules.length, activeRules: rules.filter((r) => r.enabled !== false).length,
+        overdueCount: alerts.filter((a) => a.status === 'overdue').length,
+        warningCount: alerts.filter((a) => a.status === 'warning').length,
+        okCount: alerts.filter((a) => a.status === 'ok').length,
+        totalLogs: logs.length,
+        earlyAnomalies: logs.filter((l) => l.anomalyStatus === 'early_anomaly').length,
+        lateAnomalies: logs.filter((l) => l.anomalyStatus === 'late_anomaly').length,
+        normalLogs: logs.filter((l) => l.anomalyStatus === 'normal').length
+      }
+    };
+  }
+
+  async function logRecurringAction(deps, body = {}, actor = 'Admin') {
+    const RuleM = deps.RecurringRule || RecurringRule;
+    const LogM = deps.RecurringRuleLog || RecurringRuleLog;
+    const { Truck, Refuel, FleetAssignmentHistory } = deps;
+    await ensureDefaultRecurringRules(RuleM);
+
+    let rule = body.ruleId ? await RuleM.findOne({ ruleId: String(body.ruleId) }).lean() : null;
+    if (!rule && body.ruleName) {
+      const rx = new RegExp(String(body.ruleName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      rule = await RuleM.findOne({ name: rx }).lean();
+    }
+    if (!rule) throw new Error('Règle récurrente introuvable');
+
+    let truck = null;
+    if (Truck) {
+      if (body.deviceId) truck = await Truck.findOne({ deviceId: String(body.deviceId) }).lean();
+      if (!truck && body.truckName) {
+        const rx = new RegExp(`^${String(body.truckName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+        truck = await Truck.findOne({ truckName: rx }).lean();
+        if (!truck) {
+          const rx2 = new RegExp(String(body.truckName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+          truck = await Truck.findOne({ truckName: rx2 }).lean();
+        }
+      }
+    }
+    const deviceId = String(body.deviceId || (truck && truck.deviceId) || '');
+    const truckName = String((truck && truck.truckName) || body.truckName || deviceId);
+    if (!deviceId) throw new Error('Camion introuvable (deviceId ou truckName requis)');
+
+    const eventDate = body.date ? new Date(body.date) : new Date();
+    const prev = await LogM.findOne({ ruleId: rule.ruleId, deviceId, date: { $lte: eventDate } }).sort({ date: -1 }).lean();
+
+    let actualMetricValue = Number(body.actualMetricValue ?? body.odometer);
+    let actualDelta = (body.actualDelta !== undefined && body.actualDelta !== null && body.actualDelta !== '') ? Number(body.actualDelta) : null;
+    if (rule.triggerType === 'km') {
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = Math.round(Number((truck && (truck.odometer || truck.manualOdometer)) || 0));
+      if (actualDelta === null && prev) actualDelta = Math.max(0, Math.round(actualMetricValue - Number(prev.actualMetricValue || 0)));
+    } else if (rule.triggerType === 'days') {
+      if (actualDelta === null && prev) actualDelta = Math.max(0, Math.round((eventDate.getTime() - new Date(prev.date).getTime()) / 86400000));
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
+    } else if (rule.triggerType === 'fuel_liters') {
+      if (actualDelta === null && prev && Refuel) {
+        const refs = await Refuel.find({ deviceId, timestamp: { $gte: prev.date, $lte: eventDate } }).select('addedLiters').lean();
+        actualDelta = Math.round(refs.reduce((s, r) => s + (Number(r.addedLiters) || 0), 0));
+      }
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
+    } else if (rule.triggerType === 'refill_count') {
+      if (actualDelta === null && prev && Refuel) {
+        actualDelta = await Refuel.countDocuments({ deviceId, timestamp: { $gte: prev.date, $lte: eventDate } });
+      }
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
+    } else if (rule.triggerType === 'missions') {
+      if (actualDelta === null && prev && FleetAssignmentHistory) {
+        actualDelta = await FleetAssignmentHistory.countDocuments({ truckDeviceId: deviceId, eventType: 'mission_start', timestamp: { $gte: prev.date, $lte: eventDate } });
+      }
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
+    }
+
+    const theoreticalTarget = Number(rule.intervalValue);
+    let variance = null, variancePct = null, anomalyStatus = 'baseline';
+    let anomalyReason = 'Point de référence initial enregistré — les prochains changements seront comparés à la norme théorique.';
+    if (actualDelta !== null && !Number.isNaN(actualDelta)) {
+      variance = Math.round((actualDelta - theoreticalTarget) * 10) / 10;
+      variancePct = Math.round(((actualDelta - theoreticalTarget) / Math.max(1, theoreticalTarget)) * 1000) / 10;
+      const earlyTol = Number(rule.earlyTolerancePct ?? 20);
+      const lateTol = Number(rule.lateTolerancePct ?? 10);
+      const u = unitLabel(rule.triggerType);
+      if (variancePct < -earlyTol) {
+        anomalyStatus = 'early_anomaly';
+        anomalyReason = `🔴 Usure prématurée : effectué après ${actualDelta} ${u} au lieu de ${theoreticalTarget} ${u} (${variancePct}% — ${Math.abs(variance)} ${u} trop tôt)`;
+      } else if (variancePct > lateTol) {
+        anomalyStatus = 'late_anomaly';
+        anomalyReason = `🟠 Dépassement de norme : effectué après ${actualDelta} ${u} au lieu de ${theoreticalTarget} ${u} (+${variancePct}% — +${variance} ${u} de retard)`;
+      } else {
+        anomalyStatus = 'normal';
+        anomalyReason = `🟢 Conforme : ${actualDelta} ${u} / ${theoreticalTarget} ${u} (${variancePct >= 0 ? '+' : ''}${variancePct}%)`;
+      }
+    }
+
+    const doc = await LogM.create({
+      logId: `RLOG-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      ruleId: rule.ruleId, ruleName: rule.name, category: rule.category,
+      triggerType: rule.triggerType, intervalValue: theoreticalTarget,
+      deviceId, truckName, driverName: String(body.driverName || (truck && truck.driverName) || ''),
+      date: eventDate, previousMetricValue: prev ? prev.actualMetricValue : null,
+      actualMetricValue: Number.isNaN(actualMetricValue) ? 0 : actualMetricValue,
+      actualDelta, theoreticalTarget, variance, variancePct, anomalyStatus, anomalyReason,
+      cost: Number(body.cost) || 0, technician: String(body.technician || ''),
+      location: String(body.location || ''), note: String(body.note || ''),
+      recordedBy: actor
+    });
+    return { success: true, log: doc.toObject ? doc.toObject() : doc, rule };
+  }
+
+  function normSit(raw) {
+    const s = String(raw || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    if (!s) return '';
+    if (s.includes('malad')) return 'maladie';
+    if (s.includes('cong')) return 'conge';
+    if (s.includes('recup')) return 'recup';
+    if (s.includes('repos')) return 'repos';
+    if (s.includes('form')) return 'formation';
+    if (s.includes('suspen')) return 'suspendu';
+    if (s.includes('sans')) return 'sans_camion';
+    if (s.includes('pann')) return 'panne';
+    if (s.includes('maint') || s.includes('atel') || s.includes('vidang')) return 'maintenance';
+    if (s.includes('charg') || s.includes('decharg')) return 'chargement';
+    if (s.includes('miss')) return 'mission';
+    if (s.includes('disp')) return 'disponible';
+    return s;
+  }
+
+  function buildSituationStats(events, currentSit, fallbackStartMs, windowStartMs, nowMs, keys) {
+    const stats = {};
+    keys.forEach((k) => { stats[k] = { count: 0, days: 0 }; });
+    const ensure = (k) => { if (!stats[k]) stats[k] = { count: 0, days: 0 }; return stats[k]; };
+    const sitEvents = events.map((e) => {
+      const ts = new Date(e.timestamp || e.startDate || e.createdAt || nowMs).getTime();
+      let ns = normSit(e.newSituation);
+      if (!ns && e.eventType === 'mission_start') ns = 'mission';
+      if (!ns && e.eventType === 'mission_complete') ns = 'disponible';
+      return ns ? { ts, sit: ns, prev: normSit(e.previousSituation) } : null;
+    }).filter(Boolean).sort((a, b) => a.ts - b.ts);
+
+    const before = sitEvents.filter((e) => e.ts < windowStartMs);
+    const inWin = sitEvents.filter((e) => e.ts >= windowStartMs && e.ts <= nowMs);
+    let cursorMs = Math.max(windowStartMs, Math.min(nowMs, fallbackStartMs || windowStartMs));
+    let activeSit = before.length ? before[before.length - 1].sit : (inWin.length && inWin[0].prev ? inWin[0].prev : normSit(currentSit || 'disponible'));
+
+    if (inWin.length === 0) {
+      const s = activeSit || 'disponible';
+      const d = Math.max(0, (nowMs - cursorMs) / 86400000);
+      ensure(s).count += 1;
+      ensure(s).days += d;
+    } else {
+      if (inWin[0].ts > cursorMs && activeSit) {
+        ensure(activeSit).count += 1;
+        ensure(activeSit).days += (inWin[0].ts - cursorMs) / 86400000;
+      }
+      for (let i = 0; i < inWin.length; i++) {
+        const cur = inWin[i];
+        const nextTs = i + 1 < inWin.length ? inWin[i + 1].ts : nowMs;
+        ensure(cur.sit).count += 1;
+        ensure(cur.sit).days += Math.max(0, (nextTs - cur.ts) / 86400000);
+      }
+    }
+    let totalDays = 0;
+    Object.keys(stats).forEach((k) => {
+      stats[k].days = Math.round(stats[k].days * 10) / 10;
+      totalDays += stats[k].days;
+    });
+    return { stats, totalDays: Math.round(totalDays * 10) / 10 };
+  }
+
+  async function computeDriverAndTruckKPIs(deps, opts = {}) {
+    const LogM = deps.RecurringRuleLog || RecurringRuleLog;
+    const { Driver, Truck, FleetAssignmentHistory, Refuel, Maintenance, SpeedViolation } = deps;
+    const nowMs = Date.now();
+    const isAll = String(opts.days || '90').toLowerCase() === 'all';
+    const daysNum = isAll ? 3650 : Math.max(1, Math.min(3650, Number(opts.days) || 90));
+    const windowStartMs = isAll ? (nowMs - 365 * 86400000) : (nowMs - daysNum * 86400000);
+    const dateFilter = isAll ? {} : { $gte: new Date(windowStartMs) };
+
+    const [drivers, trucks, allHist, refuels, maints, speeds, rLogs] = await Promise.all([
+      Driver ? Driver.find({}).lean() : [],
+      Truck ? Truck.find({}).lean() : [],
+      FleetAssignmentHistory ? FleetAssignmentHistory.find({}).sort({ timestamp: 1 }).lean() : [],
+      Refuel ? Refuel.find(isAll ? {} : { timestamp: dateFilter }).select('deviceId truckName addedLiters cost timestamp').lean() : [],
+      Maintenance ? Maintenance.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName type status date exitDate cost totalCost').lean() : [],
+      SpeedViolation ? SpeedViolation.find(isAll ? {} : { timestamp: dateFilter }).select('deviceId truckName driverName speed timestamp').lean() : [],
+      LogM.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName anomalyStatus cost date').lean()
+    ]);
+
+    const earliestHistMs = isAll && allHist.length ? new Date(allHist[0].timestamp || windowStartMs).getTime() : windowStartMs;
+    const effStartMs = isAll ? Math.min(windowStartMs, earliestHistMs) : windowStartMs;
+    const driverKeys = ['disponible', 'mission', 'repos', 'maladie', 'conge', 'recup', 'formation', 'sans_camion', 'suspendu'];
+    const truckKeys = ['disponible', 'mission', 'maintenance', 'panne', 'chargement', 'repos'];
+
+    const driverReports = drivers.filter((d) => !opts.driverName || String(d.name || '').toLowerCase().includes(String(opts.driverName).toLowerCase())).map((d) => {
+      const dNameLc = String(d.name || '').toLowerCase().trim();
+      const evs = allHist.filter((h) => (d.driverId && h.driverId === d.driverId) || (dNameLc && String(h.driverName || '').toLowerCase().trim() === dNameLc));
+      const winEvs = evs.filter((h) => new Date(h.timestamp || h.createdAt || 0).getTime() >= effStartMs);
+      const fallbackMs = d.statusUpdatedAt ? new Date(d.statusUpdatedAt).getTime() : (d.createdAt ? new Date(d.createdAt).getTime() : effStartMs);
+      const { stats, totalDays } = buildSituationStats(evs, d.situation || 'disponible', fallbackMs, effStartMs, nowMs, driverKeys);
+      const truckSet = new Set();
+      if (d.assignedTruckName) truckSet.add(d.assignedTruckName);
+      winEvs.forEach((h) => { [h.truckName, h.fromTruckName, h.toTruckName].filter(Boolean).forEach((n) => truckSet.add(n)); });
+      const swapEvents = winEvs.filter((h) => ['assignment', 'assign_driver', 'swap_driver', 'swap_truck'].includes(h.eventType));
+      const missionEvs = winEvs.filter((h) => h.eventType === 'mission_start' || h.eventType === 'mission_complete');
+      const totalKm = Math.round(missionEvs.reduce((s, h) => s + (Number(h.distanceKm || h.estimatedDistanceKm) || 0), 0));
+      const speedCount = speeds.filter((sp) => (dNameLc && String(sp.driverName || '').toLowerCase().trim() === dNameLc) || (d.assignedTruckDeviceId && String(sp.deviceId) === String(d.assignedTruckDeviceId))).length;
+      const absenceDays = Math.round(((stats.repos.days + stats.maladie.days + stats.conge.days + stats.recup.days + stats.suspendu.days)) * 10) / 10;
+      const activeDays = stats.mission.days + stats.disponible.days;
+      return {
+        driverId: d.driverId, name: d.name, phone: d.phone || '', currentSituation: normSit(d.situation || 'disponible'),
+        assignedTruckName: d.assignedTruckName || '', assignedTrailer: d.assignedTrailer || '',
+        situations: stats, totalTrackedDays: totalDays, absenceDays,
+        availabilityPct: totalDays > 0 ? Math.min(100, Math.round((activeDays / totalDays) * 100)) : 100,
+        trucksDriven: Array.from(truckSet), trucksDrivenCount: truckSet.size,
+        truckSwapsCount: swapEvents.length, missionsCount: winEvs.filter((h) => h.eventType === 'mission_start').length,
+        totalKm, speedViolations: speedCount
+      };
+    });
+
+    const truckReports = trucks.filter((t) => !opts.truckName || String(t.truckName || t.deviceId || '').toLowerCase().includes(String(opts.truckName).toLowerCase())).map((t) => {
+      const devId = String(t.deviceId || '');
+      const tNameLc = String(t.truckName || '').toLowerCase().trim();
+      const evs = allHist.filter((h) => (devId && (String(h.truckDeviceId) === devId || String(h.toTruckDeviceId) === devId)) || (tNameLc && String(h.truckName || '').toLowerCase().trim() === tNameLc));
+      const winEvs = evs.filter((h) => new Date(h.timestamp || h.createdAt || 0).getTime() >= effStartMs);
+      const fallbackMs = t.updatedAt ? new Date(t.updatedAt).getTime() : (t.createdAt ? new Date(t.createdAt).getTime() : effStartMs);
+      const { stats, totalDays } = buildSituationStats(evs, t.situation || 'disponible', fallbackMs, effStartMs, nowMs, truckKeys);
+      const tMaints = maints.filter((m) => String(m.deviceId) === devId || (tNameLc && String(m.truckName || '').toLowerCase().trim() === tNameLc));
+      const maintCostDA = Math.round(tMaints.reduce((s, m) => s + (Number(m.cost || m.totalCost) || 0), 0));
+      if (stats.maintenance.count === 0 && tMaints.length > 0) {
+        stats.maintenance.count = tMaints.length;
+        const mDays = tMaints.reduce((s, m) => {
+          const st = m.date ? new Date(m.date).getTime() : nowMs;
+          const en = m.exitDate ? new Date(m.exitDate).getTime() : (st + 86400000);
+          return s + Math.max(0.2, (en - st) / 86400000);
+        }, 0);
+        stats.maintenance.days = Math.round(mDays * 10) / 10;
+      }
+      const driverSet = new Set();
+      if (t.driverName) driverSet.add(t.driverName);
+      winEvs.forEach((h) => { if (h.driverName) driverSet.add(h.driverName); });
+      const tRefs = refuels.filter((r) => String(r.deviceId) === devId);
+      const fuelLiters = Math.round(tRefs.reduce((s, r) => s + (Number(r.addedLiters) || 0), 0));
+      const fuelCostDA = Math.round(tRefs.reduce((s, r) => s + (Number(r.cost) || (Number(r.addedLiters) || 0) * 29.01), 0));
+      const tRLogs = rLogs.filter((l) => String(l.deviceId) === devId);
+      const earlyAnom = tRLogs.filter((l) => l.anomalyStatus === 'early_anomaly').length;
+      const lateAnom = tRLogs.filter((l) => l.anomalyStatus === 'late_anomaly').length;
+      const downtimeDays = Math.round((stats.maintenance.days + stats.panne.days) * 10) / 10;
+      const denom = Math.max(0.1, totalDays);
+      return {
+        deviceId: devId, truckName: t.truckName || devId, chassisNumber: t.chassisNumber || '',
+        immatriculation: t.immatriculation || '', currentDriver: t.driverName || '',
+        currentSituation: normSit(t.situation || 'disponible'), odometer: Math.round(Number(t.odometer || t.manualOdometer) || 0),
+        situations: stats, totalTrackedDays: totalDays, downtimeDays,
+        uptimePct: Math.max(0, Math.min(100, Math.round(((denom - downtimeDays) / denom) * 100))),
+        driversRotated: Array.from(driverSet), driversRotatedCount: driverSet.size,
+        missionsCount: winEvs.filter((h) => h.eventType === 'mission_start').length,
+        totalKm: Math.round(winEvs.reduce((s, h) => s + (Number(h.distanceKm || h.estimatedDistanceKm) || 0), 0)),
+        fuelLiters, refillCount: tRefs.length, fuelCostDA,
+        maintenanceCount: tMaints.length, maintenanceCostDA: maintCostDA + Math.round(tRLogs.reduce((s, l) => s + (Number(l.cost) || 0), 0)),
+        recurringAnomaliesCount: earlyAnom + lateAnom, earlyAnomalies: earlyAnom, lateAnomalies: lateAnom
+      };
+    });
+
+    const avg = (arr, fn) => arr.length ? Math.round(arr.reduce((s, x) => s + fn(x), 0) / arr.length) : 0;
+    const sum = (arr, fn) => Math.round(arr.reduce((s, x) => s + fn(x), 0) * 10) / 10;
+    const summary = {
+      periodDays: isAll ? 'all' : daysNum,
+      transport: {
+        totalDrivers: driverReports.length, totalTrucks: truckReports.length,
+        totalMissions: sum(driverReports, (d) => d.missionsCount),
+        totalKm: Math.round(sum(truckReports, (t) => t.totalKm)),
+        avgDriverAvailabilityPct: avg(driverReports, (d) => d.availabilityPct),
+        avgTruckUptimePct: avg(truckReports, (t) => t.uptimePct),
+        totalDriverReposDays: sum(driverReports, (d) => d.situations.repos.days),
+        totalDriverMaladieDays: sum(driverReports, (d) => d.situations.maladie.days),
+        totalDriverCongeDays: sum(driverReports, (d) => d.situations.conge.days),
+        totalDriverSwaps: sum(driverReports, (d) => d.truckSwapsCount),
+        topActiveDriver: [...driverReports].sort((a, b) => (b.missionsCount - a.missionsCount) || (b.availabilityPct - a.availabilityPct))[0]?.name || '—',
+        mostAbsentDriver: [...driverReports].sort((a, b) => b.absenceDays - a.absenceDays)[0]?.name || '—'
+      },
+      maintenance: {
+        totalMaintenanceEvents: sum(truckReports, (t) => t.maintenanceCount),
+        totalMaintenanceCostDA: Math.round(sum(truckReports, (t) => t.maintenanceCostDA)),
+        totalFuelLiters: Math.round(sum(truckReports, (t) => t.fuelLiters)),
+        totalPanneDays: sum(truckReports, (t) => t.situations.panne.days),
+        totalMaintDays: sum(truckReports, (t) => t.situations.maintenance.days),
+        totalRecurringAnomalies: sum(truckReports, (t) => t.recurringAnomaliesCount),
+        earlyAnomalies: sum(truckReports, (t) => t.earlyAnomalies),
+        lateAnomalies: sum(truckReports, (t) => t.lateAnomalies),
+        mostCostlyTruck: [...truckReports].sort((a, b) => b.maintenanceCostDA - a.maintenanceCostDA)[0]?.truckName || '—',
+        mostBrokenTruck: [...truckReports].sort((a, b) => b.downtimeDays - a.downtimeDays)[0]?.truckName || '—'
+      }
+    };
+    return { summary, drivers: driverReports, trucks: truckReports };
+  }
+
+  function registerRecurringAndKpiRoutes(app, deps) {
+    const { checkAccess, auditSafety } = deps;
+    const RuleM = deps.RecurringRule || RecurringRule;
+    const LogM = deps.RecurringRuleLog || RecurringRuleLog;
+
+    app.get('/api/recurring/status', checkAccess, async (req, res) => {
+      try {
+        const data = await evaluateRecurringRules(deps, {
+          category: req.query.category || 'all',
+          ruleId: req.query.ruleId || '',
+          deviceId: req.query.deviceId || ''
+        });
+        res.json(data);
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
+    app.get('/api/recurring/rules', checkAccess, async (req, res) => {
+      try {
+        await ensureDefaultRecurringRules(RuleM);
+        res.json(await RuleM.find({}).sort({ createdAt: 1 }).lean());
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
+    app.post('/api/recurring/rules', checkAccess, async (req, res) => {
+      try {
+        const b = req.body || {};
+        if (!b.name || !b.triggerType || !Number(b.intervalValue)) {
+          return res.status(400).json({ error: 'name, triggerType et intervalValue (>0) sont requis.' });
+        }
+        const actor = auditSafety ? auditSafety.getReqUsername(req) : 'Admin';
+        const ruleId = b.ruleId || `RULE_${Date.now().toString(36).toUpperCase()}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const doc = await RuleM.create({
+          ruleId, name: String(b.name).trim(), category: b.category || 'maintenance',
+          icon: b.icon || '🔁', color: b.color || '#3b82f6', triggerType: b.triggerType,
+          intervalValue: Number(b.intervalValue),
+          warnBefore: Number(b.warnBefore) || Math.round(Number(b.intervalValue) * 0.1),
+          scope: b.scope === 'specific' ? 'specific' : 'all',
+          truckDeviceIds: Array.isArray(b.truckDeviceIds) ? b.truckDeviceIds.map(String) : [],
+          truckNames: Array.isArray(b.truckNames) ? b.truckNames.map(String) : [],
+          earlyTolerancePct: Number(b.earlyTolerancePct ?? 20),
+          lateTolerancePct: Number(b.lateTolerancePct ?? 10),
+          enabled: b.enabled !== false, notifyUsers: b.notifyUsers !== false,
+          notes: String(b.notes || ''), createdBy: actor
+        });
+        res.json({ success: true, rule: doc });
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
+    app.put('/api/recurring/rules/:ruleId', checkAccess, async (req, res) => {
+      try {
+        const b = req.body || {};
+        const upd = {};
+        ['name', 'category', 'icon', 'color', 'triggerType', 'scope', 'notes'].forEach((k) => { if (b[k] !== undefined) upd[k] = b[k]; });
+        ['intervalValue', 'warnBefore', 'earlyTolerancePct', 'lateTolerancePct'].forEach((k) => { if (b[k] !== undefined) upd[k] = Number(b[k]); });
+        if (b.enabled !== undefined) upd.enabled = !!b.enabled;
+        if (b.notifyUsers !== undefined) upd.notifyUsers = !!b.notifyUsers;
+        if (Array.isArray(b.truckDeviceIds)) upd.truckDeviceIds = b.truckDeviceIds.map(String);
+        if (Array.isArray(b.truckNames)) upd.truckNames = b.truckNames.map(String);
+        const rule = await RuleM.findOneAndUpdate({ ruleId: req.params.ruleId }, { $set: upd }, { new: true });
+        if (!rule) return res.status(404).json({ error: 'Règle introuvable' });
+        res.json({ success: true, rule });
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
+    app.delete('/api/recurring/rules/:ruleId', checkAccess, async (req, res) => {
+      try {
+        const existing = await RuleM.findOne({ ruleId: req.params.ruleId }).lean();
+        if (!existing) return res.status(404).json({ error: 'Règle introuvable' });
+        if (auditSafety) {
+          await auditSafety.recordSafetyBackup({
+            modelName: 'RecurringRule', docId: existing._id, action: 'delete',
+            previousDoc: existing, summary: `Suppression règle récurrente ${existing.name}`,
+            performedBy: auditSafety.getReqUsername(req)
+          });
+        }
+        await RuleM.deleteOne({ ruleId: req.params.ruleId });
+        res.json({ success: true, deletedRuleId: req.params.ruleId });
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
+    app.post('/api/recurring/log', checkAccess, async (req, res) => {
+      try {
+        const actor = auditSafety ? auditSafety.getReqUsername(req) : 'Admin';
+        const result = await logRecurringAction(deps, req.body || {}, actor);
+        res.json(result);
+      } catch (e) { res.status(400).json({ error: e.message }); }
+    });
+
+    app.delete('/api/recurring/logs/:logId', checkAccess, async (req, res) => {
+      try {
+        const existing = await LogM.findOne({ logId: req.params.logId }).lean();
+        if (!existing) return res.status(404).json({ error: 'Entrée introuvable' });
+        if (auditSafety) {
+          await auditSafety.recordSafetyBackup({
+            modelName: 'RecurringRuleLog', docId: existing._id, action: 'delete',
+            previousDoc: existing, summary: `Suppression log récurrent ${existing.ruleName} (${existing.truckName})`,
+            performedBy: auditSafety.getReqUsername(req)
+          });
+        }
+        await LogM.deleteOne({ logId: req.params.logId });
+        res.json({ success: true, deletedLogId: req.params.logId });
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
+    app.get('/api/kpi/drivers-trucks', checkAccess, async (req, res) => {
+      try {
+        const data = await computeDriverAndTruckKPIs(deps, {
+          days: req.query.days || '90',
+          driverName: req.query.driverName || '',
+          truckName: req.query.truckName || ''
+        });
+        res.json(data);
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+  }
+
+  return {
+    RecurringRule, RecurringRuleLog, ensureDefaultRecurringRules,
+    evaluateRecurringRules, logRecurringAction, computeDriverAndTruckKPIs,
+    registerRecurringAndKpiRoutes, unitLabel
+  };
+})();
+
 module.exports = {
   registerAtelierRoutes: _atelierRoutesMod,
   registerVidangeSmartRoutes: _vidangeSmartMod.registerRoutes,
   registerDemandeServiceRoutes: _demandeServiceMod.registerRoutes,
+  registerRecurringAndKpiRoutes: _recurringAndKpiMod.registerRecurringAndKpiRoutes,
+  evaluateRecurringRules: _recurringAndKpiMod.evaluateRecurringRules,
+  logRecurringAction: _recurringAndKpiMod.logRecurringAction,
+  computeDriverAndTruckKPIs: _recurringAndKpiMod.computeDriverAndTruckKPIs,
+  RecurringRule: _recurringAndKpiMod.RecurringRule,
+  RecurringRuleLog: _recurringAndKpiMod.RecurringRuleLog,
   generateDocxBuffer: _demandeServiceMod.generateDocxBuffer,
   closestVidangePackKm: _demandeServiceMod.closestVidangePackKm,
   buildDesignationTitle: _demandeServiceMod.buildDesignationTitle,

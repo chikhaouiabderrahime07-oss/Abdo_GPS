@@ -1419,6 +1419,9 @@
             <button class="btn-primary" onclick="ui.openAddDriverModal()" style="background:linear-gradient(135deg, #0284c7, #0369a1); border:none; box-shadow:0 4px 12px rgba(2,132,199,0.3); padding:8px 14px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer;">
               <i class="fa-solid fa-user-plus"></i> + Chauffeur
             </button>
+            <button class="btn-primary" onclick="FleetLifecycleUI.openFleetRegistryModal()" style="background:linear-gradient(135deg, #1e3a8a, #1d4ed8); border:none; box-shadow:0 4px 12px rgba(29,78,216,0.3); padding:8px 14px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer; color:#fff;">
+              <i class="fa-solid fa-truck-front"></i> Parc Camions &amp; Châssis
+            </button>
             <button class="btn-primary" onclick="ui.openAddTrailerModal()" style="background:linear-gradient(135deg, #7c3aed, #6d28d9); border:none; box-shadow:0 4px 12px rgba(124,58,237,0.3); padding:8px 14px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer;">
               <i class="fa-solid fa-trailer"></i> + Remorque
             </button>
@@ -2036,6 +2039,9 @@
             <div id="chartLocations" style="min-height:180px;"></div>
           </div>
         </div>
+
+        <!-- SEPARATED DRIVER & TRUCK LIFECYCLE KPIs + RECURRING RULES -->
+        <div id="dispoKpiLifecyclePanel" style="background:var(--bg-elevated); border-radius:14px; padding:18px; border:1px solid var(--border); margin-bottom:20px;"></div>
 
         <!-- DRIVER SITUATION SUMMARY -->
         <div style="background:var(--bg-elevated); border-radius:12px; padding:20px; border:1px solid var(--border); margin-bottom:20px;">
@@ -3451,9 +3457,9 @@ window.addEventListener('unhandledrejection', function(e) {
   </script>
 
   <script src="frontend-core.js?v=1"></script>
-  <script src="frontend-app.js?v=2"></script>
+  <script src="frontend-app.js?v=3"></script>
   <script src="frontend-fuel-transport.js?v=1"></script>
-  <script src="frontend-maintenance.js?v=1"></script>
+  <script src="frontend-maintenance.js?v=2"></script>
   <script src="frontend-system-ui.js?v=1" defer></script>
   <script src="frontend-ai.js?v=3"></script>
 
@@ -4356,6 +4362,9 @@ window.addEventListener('unhandledrejection', function(e) {
           }
         }
 
+        if (window.FleetLifecycleUI && typeof FleetLifecycleUI.mountKpi === 'function') {
+          FleetLifecycleUI.mountKpi('dispoKpiLifecyclePanel');
+        }
       } catch (e) {
         console.error('loadAnalyticsDb error:', e);
       }

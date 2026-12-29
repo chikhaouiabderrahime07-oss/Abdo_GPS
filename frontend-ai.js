@@ -1243,6 +1243,8 @@
     try { if (window.ZMC && typeof window.ZMC.refreshAll === 'function') window.ZMC.refreshAll(); } catch (_) {}
     try { if (window.ZMC && typeof window.ZMC.loadMissionsLive === 'function') window.ZMC.loadMissionsLive(); } catch (_) {}
     try { if (window.ZMC && typeof window.ZMC.loadClientsHub === 'function') window.ZMC.loadClientsHub(); } catch (_) {}
+    try { if (window.RecurringRulesUI && typeof window.RecurringRulesUI.refresh === 'function') window.RecurringRulesUI.refresh(); } catch (_) {}
+    try { if (window.FleetLifecycleUI && typeof window.FleetLifecycleUI.mountKpi === 'function' && document.getElementById('dispoKpiLifecyclePanel')) window.FleetLifecycleUI.mountKpi('dispoKpiLifecyclePanel'); } catch (_) {}
   }
 
   async function execProposal(msgIdx, actIdx) {

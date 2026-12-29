@@ -709,7 +709,7 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
     assert.equal(stores.VehicleReference._store.length, 6);
   });
 
-  test('Immutable history enforcement: 403 on vidange delete/cancel/strip, restoreBackupById protection, and driver delete history', async () => {
+  test('Erroneous vidange single-entry fix/delete succeeds without 403 disconnect while restoreBackupById & driver history stay protected', async () => {
     const vidDoc = await stores.Maintenance.create({
       deviceId: '1001',
       truckName: 'T001',
@@ -719,33 +719,35 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
       status: 'termine'
     });
 
-    // 1. POST /api/maintenance/delete returns 403 on vidange
-    const delRes = await requestJson(baseUrl, 'POST', '/api/maintenance/delete', { id: vidDoc._id });
-    assert.equal(delRes.status, 403);
-    assert.equal(delRes.body.protectedHistory, true);
-    assert.equal(stores.Maintenance._store.length, 1);
+    // 1. POST /api/maintenance/update allows fixing a wrong vidange entry
+    const updTypeRes = await requestJson(baseUrl, 'POST', '/api/maintenance/update', { id: vidDoc._id, type: 'Vidange + Filtre', odometer: 120500 });
+    assert.equal(updTypeRes.status, 200);
+    assert.equal(stores.Maintenance._store[0].odometer, 120500);
 
-    // 2. PATCH /api/maintenance/:id/cancel returns 403 on vidange
-    const cancelRes = await requestJson(baseUrl, 'PATCH', `/api/maintenance/${vidDoc._id}/cancel`, {});
-    assert.equal(cancelRes.status, 403);
-    assert.equal(cancelRes.body.protectedHistory, true);
-    assert.equal(stores.Maintenance._store[0].status, 'termine');
-
-    // 3. POST /api/maintenance/update returns 403 when stripping /vidange/i or zeroing odometer
-    const updTypeRes = await requestJson(baseUrl, 'POST', '/api/maintenance/update', { id: vidDoc._id, type: 'Réparation Freins' });
-    assert.equal(updTypeRes.status, 403);
-    assert.equal(updTypeRes.body.protectedHistory, true);
-
-    const updOdoRes = await requestJson(baseUrl, 'POST', '/api/maintenance/update', { id: vidDoc._id, odometer: 0 });
-    assert.equal(updOdoRes.status, 403);
-
-    // 4. PATCH /api/maintenance/:id/classify returns 403 when stripping /vidange/i
+    // 2. PATCH /api/maintenance/:id/classify succeeds cleanly without 403
     const clsRes = await requestJson(baseUrl, 'PATCH', `/api/maintenance/${vidDoc._id}/classify`, { type: 'Pneus' });
-    assert.equal(clsRes.status, 403);
-    assert.equal(clsRes.body.protectedHistory, true);
-    assert.equal(stores.Maintenance._store[0].type, 'Vidange Complète');
+    assert.equal(clsRes.status, 200);
+    assert.equal(stores.Maintenance._store[0].type, 'Pneus');
+
+    // 3. PATCH /api/maintenance/:id/cancel succeeds cleanly without 403
+    const cancelRes = await requestJson(baseUrl, 'PATCH', `/api/maintenance/${vidDoc._id}/cancel`, {});
+    assert.equal(cancelRes.status, 200);
+    assert.equal(stores.Maintenance._store[0].status, 'annule');
+
+    // 4. POST /api/maintenance/delete succeeds cleanly on single wrong entry (no 403 disconnect)
+    const delRes = await requestJson(baseUrl, 'POST', '/api/maintenance/delete', { id: vidDoc._id });
+    assert.equal(delRes.status, 200);
+    assert.equal(stores.Maintenance._store.length, 0);
 
     // 5. restoreBackupById NEVER deletes FleetAssignmentHistory or vidange Maintenance in createdIds
+    const vidKeep = await stores.Maintenance.create({
+      deviceId: '1001',
+      truckName: 'T001',
+      type: 'Vidange Complète',
+      odometer: 125000,
+      date: new Date(),
+      status: 'termine'
+    });
     const histDoc = await stores.FleetAssignmentHistory.create({
       historyId: 'HIST-IMMUT-1',
       eventType: 'swap_truck',
@@ -765,7 +767,7 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
       targetSummary: 'Test protected rollback',
       beforeSnapshots: [
         { collectionName: 'Truck', docs: [structuredClone(truckSnap)], createdIds: [] },
-        { collectionName: 'Maintenance', docs: [], createdIds: [vidDoc._id] },
+        { collectionName: 'Maintenance', docs: [], createdIds: [vidKeep._id] },
         { collectionName: 'FleetAssignmentHistory', docs: [], createdIds: [histDoc._id] }
       ]
     });

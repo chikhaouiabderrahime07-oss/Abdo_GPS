@@ -2507,15 +2507,22 @@ window.fetch = async function(url, options) {
     try {
         const response = await originalFetch(url, options);
 
-        // 5. CHECK FOR REJECTION (401/403) — only from OUR server
-        // Exclude naftal-specific auth endpoints from main session revocation
+        // 5. CHECK FOR REJECTION (401/403) — only revoke session on actual Access Code denial (never on Superuser OTP / business 403!)
         const isNaftalAuthRoute = typeof url === 'string' && url.includes('/api/naftal/auth');
         if ((response.status === 401 || response.status === 403) && isOwnApiRequest && !isNaftalAuthRoute) {
-            console.warn("⛔ Access Revoked or Invalid Code");
-            localStorage.removeItem('fleetAccessCode');
-            // If we are not already on the lock screen
-            if (document.getElementById('loginOverlay') && document.getElementById('loginOverlay').style.display === 'none') {
-                location.reload();
+            let isAccessCodeError = response.status === 401;
+            if (response.status === 403) {
+                try {
+                    const body = await response.clone().json().catch(() => ({}));
+                    isAccessCodeError = typeof body.error === 'string' && /Access Denied/i.test(body.error);
+                } catch (_) { isAccessCodeError = false; }
+            }
+            if (isAccessCodeError) {
+                console.warn("⛔ Access Revoked or Invalid Code");
+                localStorage.removeItem('fleetAccessCode');
+                if (document.getElementById('loginOverlay') && document.getElementById('loginOverlay').style.display === 'none') {
+                    location.reload();
+                }
             }
         }
         return response;
@@ -21317,4 +21324,259 @@ function ui_showPrompt(msg, defaultVal, title) {
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(hookMap, 600); });
   else setTimeout(hookMap, 600);
+})();
+
+/* ═══════════════════════════════════════════════════════════════════
+   TRANSPORT FLEET/CHASSIS REGISTRY & SEPARATED DRIVER/TRUCK KPI UI
+   ═══════════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+  var K = { data: null, days: '90', tab: 'drivers', q: '', mountId: 'dispoKpiLifecyclePanel', regTrucks: [], regQ: '' };
+  function apiBase() { return (typeof CONFIG !== 'undefined' && CONFIG.BACKEND_URL) ? CONFIG.BACKEND_URL : ((window.FLEET_CONFIG && window.FLEET_CONFIG.API && window.FLEET_CONFIG.API.baseUrl) || ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function fmtN(n) { return (n === null || n === undefined || n === '') ? '—' : Number(n).toLocaleString('fr-FR'); }
+  function toast(m, t) { if (window.ui && ui.showToast) ui.showToast(m, t || 'info'); else alert(m); }
+
+  async function openFleetRegistryModal() {
+    var old = document.getElementById('fleetRegistryOverlay'); if (old) old.remove();
+    var ov = document.createElement('div');
+    ov.id = 'fleetRegistryOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10040;background:rgba(15,23,42,.62);display:flex;align-items:center;justify-content:center;padding:14px';
+    ov.innerHTML = '<div style="background:var(--bg-surface,#fff);color:var(--text-primary,#0f172a);border-radius:16px;width:96%;max-width:1240px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.38);border:1px solid var(--border)">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff">' +
+        '<div><strong style="font-size:15px"><i class="fa-solid fa-truck-front"></i> Gestion Parc Camions, N° Châssis & Affectations (Transport)</strong>' +
+        '<div style="font-size:11px;opacity:.85;margin-top:2px">Ajoutez un camion ou mettez à jour directement le N° châssis, immatriculation, remorque, chauffeur & situation.</div></div>' +
+        '<button onclick="document.getElementById(\'fleetRegistryOverlay\').remove()" style="border:none;background:rgba(255,255,255,.18);color:#fff;width:30px;height:30px;border-radius:8px;cursor:pointer;font-weight:800">✕</button>' +
+      '</div>' +
+      '<div style="padding:12px 18px;border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--bg-elevated)">' +
+        '<input id="frAddName" placeholder="Nouveau camion (ex: T085)" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;width:165px">' +
+        '<input id="frAddChassis" placeholder="N° Châssis (VIN)" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;width:185px">' +
+        '<input id="frAddImmat" placeholder="Immatriculation" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;width:140px">' +
+        '<input id="frAddNaftal" placeholder="Carte Naftal" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;width:130px">' +
+        '<button onclick="FleetLifecycleUI.addManualTruck()" style="padding:7px 14px;border-radius:8px;border:none;background:#059669;color:#fff;font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-plus"></i> Ajouter Camion</button>' +
+        '<span style="flex:1"></span>' +
+        '<input id="frSearch" placeholder="Rechercher camion / châssis / chauffeur…" oninput="FleetLifecycleUI.filterRegistry(this.value)" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;min-width:220px">' +
+        '<button onclick="FleetLifecycleUI.exportRegistryExcel()" style="padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel</button>' +
+      '</div>' +
+      '<div id="fleetRegistryBody" style="flex:1;overflow:auto;padding:12px 18px"><div style="text-align:center;padding:30px;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i> Chargement du parc…</div></div>' +
+    '</div>';
+    document.body.appendChild(ov);
+    await loadRegistryData();
+  }
+
+  async function loadRegistryData() {
+    try {
+      var r = await fetch(apiBase() + '/api/trucks/all');
+      var list = await r.json();
+      K.regTrucks = Array.isArray(list) ? list.sort(function (a, b) { return String(a.truckName || '').localeCompare(String(b.truckName || '')); }) : [];
+      renderRegistryTable();
+    } catch (e) {
+      var b = document.getElementById('fleetRegistryBody');
+      if (b) b.innerHTML = '<div style="color:#dc2626;padding:16px">❌ ' + esc(e.message) + '</div>';
+    }
+  }
+
+  function renderRegistryTable() {
+    var b = document.getElementById('fleetRegistryBody'); if (!b) return;
+    var q = (K.regQ || '').toLowerCase();
+    var rows = K.regTrucks.filter(function (t) {
+      return !q || (String(t.truckName || '') + ' ' + String(t.chassisNumber || '') + ' ' + String(t.immatriculation || '') + ' ' + String(t.driverName || '') + ' ' + String(t.trailer || '')).toLowerCase().indexOf(q) >= 0;
+    });
+    var inp = 'width:100%;padding:5px 7px;border-radius:6px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:11.5px;box-sizing:border-box';
+    var sits = ['disponible', 'mission', 'chargement', 'repos', 'maintenance', 'panne'];
+    b.innerHTML = '<div style="font-size:12px;color:var(--text-muted);margin-bottom:8px"><b>' + rows.length + '</b> camion(s) affiché(s) — modifiez n\'importe quel champ et cliquez sur 💾 pour enregistrer.</div>' +
+      '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:rgba(30,58,138,.08);text-align:left">' +
+        '<th style="padding:8px">Camion</th><th style="padding:8px">N° Châssis</th><th style="padding:8px">Immatriculation</th>' +
+        '<th style="padding:8px">Chauffeur</th><th style="padding:8px">Remorque</th><th style="padding:8px">Situation</th><th style="padding:8px">Action</th>' +
+      '</tr></thead><tbody>' + rows.map(function (t) {
+        var id = String(t.deviceId || t.id || '');
+        var sid = id.replace(/[^a-zA-Z0-9_-]/g, '_');
+        return '<tr style="border-top:1px solid var(--border)">' +
+          '<td style="padding:6px;font-weight:800;white-space:nowrap">' + esc(t.truckName || id) + '</td>' +
+          '<td style="padding:6px;min-width:155px"><input id="fr_ch_' + sid + '" style="' + inp + '" value="' + esc(t.chassisNumber || '') + '" placeholder="N° Châssis"></td>' +
+          '<td style="padding:6px;min-width:120px"><input id="fr_im_' + sid + '" style="' + inp + '" value="' + esc(t.immatriculation || '') + '" placeholder="Plaque"></td>' +
+          '<td style="padding:6px;min-width:140px"><input id="fr_dr_' + sid + '" style="' + inp + '" value="' + esc(t.driverName || '') + '" placeholder="Chauffeur"></td>' +
+          '<td style="padding:6px;min-width:110px"><input id="fr_tr_' + sid + '" style="' + inp + '" value="' + esc(t.trailer || '') + '" placeholder="Remorque"></td>' +
+          '<td style="padding:6px;min-width:115px"><select id="fr_st_' + sid + '" style="' + inp + '">' +
+            sits.map(function (s) { return '<option value="' + s + '"' + ((t.situation || 'disponible') === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></td>' +
+          '<td style="padding:6px"><button onclick="FleetLifecycleUI.saveTruckRow(\'' + esc(id) + '\',\'' + esc(t.truckName || '') + '\')" style="padding:5px 10px;border-radius:6px;border:none;background:#1d4ed8;color:#fff;font-weight:700;font-size:11px;cursor:pointer">💾</button></td>' +
+        '</tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  async function saveTruckRow(deviceId, truckName) {
+    var sid = String(deviceId).replace(/[^a-zA-Z0-9_-]/g, '_');
+    var payload = {
+      deviceId: deviceId, truckName: truckName,
+      chassisNumber: (document.getElementById('fr_ch_' + sid) || {}).value || '',
+      immatriculation: (document.getElementById('fr_im_' + sid) || {}).value || '',
+      driverName: (document.getElementById('fr_dr_' + sid) || {}).value || '',
+      trailer: (document.getElementById('fr_tr_' + sid) || {}).value || '',
+      situation: (document.getElementById('fr_st_' + sid) || {}).value || 'disponible'
+    };
+    var r = await fetch(apiBase() + '/api/trucks/update-info', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    var j = await r.json();
+    if (!r.ok) return toast(j.error || 'Erreur sauvegarde', 'error');
+    toast('✅ ' + truckName + ' mis à jour !', 'success');
+    if (window.ui && ui.fetchAndUpdateTrucks) ui.fetchAndUpdateTrucks();
+  }
+
+  async function addManualTruck() {
+    var truckName = (document.getElementById('frAddName').value || '').trim();
+    if (!truckName) return toast('Nom du camion requis (ex: T085)', 'warning');
+    var r = await fetch(apiBase() + '/api/trucks/manual', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        truckName: truckName,
+        chassisNumber: (document.getElementById('frAddChassis').value || '').trim(),
+        immatriculation: (document.getElementById('frAddImmat').value || '').trim(),
+        carteNaftal: (document.getElementById('frAddNaftal').value || '').trim()
+      })
+    });
+    var j = await r.json();
+    if (!r.ok) return toast(j.error || 'Erreur création', 'error');
+    toast('✅ Camion ' + truckName + ' ajouté au parc !', 'success');
+    ['frAddName', 'frAddChassis', 'frAddImmat', 'frAddNaftal'].forEach(function (id) { var el = document.getElementById(id); if (el) el.value = ''; });
+    await loadRegistryData();
+  }
+
+  async function exportRegistryExcel() {
+    if (!window.ExcelJS) return toast('ExcelJS non chargé', 'warning');
+    var wb = new ExcelJS.Workbook();
+    var ws = wb.addWorksheet('Parc Camions');
+    ws.addRow(['Camion', 'Device ID', 'N° Châssis', 'Immatriculation', 'Carte Naftal', 'Chauffeur', 'Remorque', 'Situation']);
+    K.regTrucks.forEach(function (t) { ws.addRow([t.truckName, t.deviceId, t.chassisNumber || '', t.immatriculation || '', t.carteNaftal || '', t.driverName || '', t.trailer || '', t.situation || 'disponible']); });
+    var buf = await wb.xlsx.writeBuffer();
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = 'Parc_Camions_Chassis_' + new Date().toISOString().slice(0, 10) + '.xlsx'; a.click();
+  }
+
+  async function loadKpi(mountId) {
+    if (mountId) K.mountId = mountId;
+    var el = document.getElementById(K.mountId);
+    if (!el) return;
+    el.innerHTML = '<div style="padding:24px;text-align:center;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i> Calcul des KPI séparés Chauffeurs & Camions…</div>';
+    try {
+      var r = await fetch(apiBase() + '/api/kpi/drivers-trucks?days=' + encodeURIComponent(K.days));
+      var j = await r.json();
+      if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      K.data = j;
+      renderKpi();
+    } catch (e) {
+      el.innerHTML = '<div style="padding:16px;border-radius:12px;background:rgba(239,68,68,.1);color:#dc2626">❌ Erreur KPI : ' + esc(e.message) + '</div>';
+    }
+  }
+
+  function cellStat(obj, color) {
+    if (!obj || (!obj.count && !obj.days)) return '<span style="color:var(--text-muted)">—</span>';
+    return '<span style="color:' + (color || 'var(--text-primary)') + ';font-weight:700">' + obj.count + 'x</span> <span style="font-size:11px;color:var(--text-muted)">(' + obj.days + 'j)</span>';
+  }
+
+  function renderKpi() {
+    var el = document.getElementById(K.mountId); if (!el || !K.data) return;
+    var s = K.data.summary || {}, tr = s.transport || {}, mn = s.maintenance || {};
+    var q = (K.q || '').toLowerCase();
+    var pBtn = function (v, l) {
+      var on = String(K.days) === String(v);
+      return '<button onclick="FleetLifecycleUI.setDays(\'' + v + '\')" style="padding:5px 11px;border-radius:999px;border:1px solid ' + (on ? '#1d4ed8' : 'var(--border)') + ';background:' + (on ? '#1d4ed8' : 'var(--bg-surface)') + ';color:' + (on ? '#fff' : 'var(--text-primary)') + ';font-size:11.5px;font-weight:700;cursor:pointer">' + l + '</button>';
+    };
+    var tBtn = function (v, l) {
+      var on = K.tab === v;
+      return '<button onclick="FleetLifecycleUI.setTab(\'' + v + '\')" style="padding:7px 14px;border-radius:9px;border:1.5px solid ' + (on ? '#1e3a8a' : 'var(--border)') + ';background:' + (on ? 'linear-gradient(135deg,#1e3a8a,#2563eb)' : 'var(--bg-surface)') + ';color:' + (on ? '#fff' : 'var(--text-primary)') + ';font-size:12px;font-weight:700;cursor:pointer">' + l + '</button>';
+    };
+
+    var execCards = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0">' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-surface);border:1px solid var(--border);border-left:4px solid #10b981"><div style="font-size:20px;font-weight:900;color:#059669">' + (tr.avgDriverAvailabilityPct || 0) + '%</div><div style="font-size:11px;color:var(--text-muted);font-weight:700">👤 Dispo Moy. Chauffeurs</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-surface);border:1px solid var(--border);border-left:4px solid #2563eb"><div style="font-size:20px;font-weight:900;color:#1d4ed8">' + (tr.avgTruckUptimePct || 0) + '%</div><div style="font-size:11px;color:var(--text-muted);font-weight:700">🚛 Uptime Moy. Camions</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-surface);border:1px solid var(--border);border-left:4px solid #f59e0b"><div style="font-size:20px;font-weight:900;color:#d97706">' + (tr.totalDriverReposDays || 0) + 'j / ' + (tr.totalDriverMaladieDays || 0) + 'j</div><div style="font-size:11px;color:var(--text-muted);font-weight:700">🛌 Repos / 🏥 Maladie</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-surface);border:1px solid var(--border);border-left:4px solid #7c3aed"><div style="font-size:20px;font-weight:900;color:#7c3aed">' + (tr.totalDriverSwaps || 0) + '</div><div style="font-size:11px;color:var(--text-muted);font-weight:700">🔄 Rotations Chauffeurs</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-surface);border:1px solid var(--border);border-left:4px solid #dc2626"><div style="font-size:20px;font-weight:900;color:#dc2626">' + (mn.totalMaintDays || 0) + 'j / ' + (mn.totalPanneDays || 0) + 'j</div><div style="font-size:11px;color:var(--text-muted);font-weight:700">🔧 Atelier / ⚠️ Panne</div></div>' +
+      '<div style="padding:12px;border-radius:12px;background:var(--bg-surface);border:1px solid var(--border);border-left:4px solid #ea580c"><div style="font-size:20px;font-weight:900;color:#ea580c">' + (mn.totalRecurringAnomalies || 0) + '</div><div style="font-size:11px;color:var(--text-muted);font-weight:700">🔁 Anomalies Récurrentes</div></div>' +
+    '</div>';
+
+    var bodyHtml = '';
+    if (K.tab === 'drivers') {
+      var drvs = (K.data.drivers || []).filter(function (d) { return !q || (d.name + ' ' + d.assignedTruckName + ' ' + (d.trucksDriven || []).join(' ')).toLowerCase().indexOf(q) >= 0; });
+      bodyHtml = '<div style="overflow-x:auto;border:1px solid var(--border);border-radius:12px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:rgba(30,58,138,.08);text-align:left">' +
+        '<th style="padding:9px">Chauffeur</th><th style="padding:9px">Statut</th><th style="padding:9px">Dispo %</th><th style="padding:9px">Missions</th><th style="padding:9px">Repos</th><th style="padding:9px">Maladie</th><th style="padding:9px">Congé</th><th style="padding:9px">Récup</th><th style="padding:9px">Camions Conduits</th><th style="padding:9px">Excès V.</th></tr></thead><tbody>' +
+        drvs.map(function (d) {
+          var st = d.situations || {};
+          return '<tr style="border-top:1px solid var(--border)">' +
+            '<td style="padding:8px;font-weight:800">' + esc(d.name) + '</td>' +
+            '<td style="padding:8px"><span style="padding:2px 8px;border-radius:999px;background:rgba(59,130,246,.12);color:#1d4ed8;font-weight:700;font-size:11px">' + esc(d.currentSituation) + '</span></td>' +
+            '<td style="padding:8px;font-weight:800;color:' + (d.availabilityPct >= 75 ? '#059669' : '#d97706') + '">' + d.availabilityPct + '%</td>' +
+            '<td style="padding:8px">' + cellStat(st.mission, '#059669') + '</td>' +
+            '<td style="padding:8px">' + cellStat(st.repos, '#d97706') + '</td>' +
+            '<td style="padding:8px">' + cellStat(st.maladie, '#dc2626') + '</td>' +
+            '<td style="padding:8px">' + cellStat(st.conge, '#64748b') + '</td>' +
+            '<td style="padding:8px">' + cellStat(st.recup, '#0284c7') + '</td>' +
+            '<td style="padding:8px;font-size:11px">' + esc((d.trucksDriven || []).join(', ') || '—') + (d.truckSwapsCount ? ' <b style="color:#7c3aed">(' + d.truckSwapsCount + ' rot.)</b>' : '') + '</td>' +
+            '<td style="padding:8px;font-weight:700;color:' + (d.speedViolations ? '#dc2626' : 'var(--text-muted)') + '">' + (d.speedViolations || 0) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else if (K.tab === 'trucks') {
+      var trks = (K.data.trucks || []).filter(function (t) { return !q || (t.truckName + ' ' + t.chassisNumber + ' ' + t.currentDriver + ' ' + (t.driversRotated || []).join(' ')).toLowerCase().indexOf(q) >= 0; });
+      bodyHtml = '<div style="overflow-x:auto;border:1px solid var(--border);border-radius:12px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:rgba(136,19,55,.08);text-align:left">' +
+        '<th style="padding:9px">Camion</th><th style="padding:9px">Uptime %</th><th style="padding:9px">Missions</th><th style="padding:9px">Maintenance</th><th style="padding:9px">Panne</th><th style="padding:9px">Chauffeurs (Rotations)</th><th style="padding:9px">Gasoil (L)</th><th style="padding:9px">Coût Maint</th><th style="padding:9px">Anomalies</th></tr></thead><tbody>' +
+        trks.map(function (t) {
+          var st = t.situations || {};
+          return '<tr style="border-top:1px solid var(--border)">' +
+            '<td style="padding:8px;font-weight:800">' + esc(t.truckName) + (t.chassisNumber ? '<div style="font-size:10px;color:var(--text-muted)">' + esc(t.chassisNumber) + '</div>' : '') + '</td>' +
+            '<td style="padding:8px;font-weight:800;color:' + (t.uptimePct >= 85 ? '#059669' : '#dc2626') + '">' + t.uptimePct + '%</td>' +
+            '<td style="padding:8px">' + cellStat(st.mission, '#059669') + '</td>' +
+            '<td style="padding:8px">' + cellStat(st.maintenance, '#d97706') + '</td>' +
+            '<td style="padding:8px">' + cellStat(st.panne, '#dc2626') + '</td>' +
+            '<td style="padding:8px;font-size:11px">' + esc((t.driversRotated || []).join(', ') || '—') + '</td>' +
+            '<td style="padding:8px;font-weight:700">' + fmtN(t.fuelLiters) + ' L</td>' +
+            '<td style="padding:8px;font-weight:700">' + fmtN(t.maintenanceCostDA) + ' DA</td>' +
+            '<td style="padding:8px;font-weight:700;color:' + (t.recurringAnomaliesCount ? '#dc2626' : '#059669') + '">' + (t.recurringAnomaliesCount ? ('⚠️ ' + t.recurringAnomaliesCount + ' (' + t.earlyAnomalies + ' tôt / ' + t.lateAnomalies + ' tard)') : '🟢 0') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else {
+      bodyHtml = '<div id="transportRecurringMount"></div>';
+    }
+
+    el.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">' +
+      '<div><h4 style="margin:0;font-size:14px;color:var(--text-primary)"><i class="fa-solid fa-ranking-star" style="color:#1d4ed8"></i> KPI Séparés — Cycle de Vie Chauffeurs vs Camions & Règles Récurrentes</h4>' +
+      '<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">Comptage automatique des occurrences et jours exacts par chauffeur ET séparément par camion (même en cas de changement de chauffeur).</div></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+        pBtn('30', '30j') + pBtn('90', '90j') + pBtn('365', '1 an') + pBtn('all', 'Tout') +
+        '<button onclick="FleetLifecycleUI.exportKpiExcel()" style="padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:700;font-size:11.5px;cursor:pointer"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Export KPI Excel</button>' +
+      '</div></div>' + execCards +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">' +
+        tBtn('drivers', '👤 Par Chauffeur (' + (K.data.drivers || []).length + ')') +
+        tBtn('trucks', '🚛 Par Camion (' + (K.data.trucks || []).length + ')') +
+        tBtn('recurring', '🔁 Règles Récurrentes & Papiers') +
+        '<span style="flex:1"></span>' +
+        '<input placeholder="Filtrer chauffeur ou camion…" value="' + esc(K.q) + '" oninput="FleetLifecycleUI.setQ(this.value)" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;min-width:190px">' +
+      '</div>' + bodyHtml;
+    if (K.tab === 'recurring' && window.RecurringRulesUI && RecurringRulesUI.mount) RecurringRulesUI.mount('transportRecurringMount');
+  }
+
+  async function exportKpiExcel() {
+    if (!K.data || !window.ExcelJS) return toast('Données ou ExcelJS indisponibles', 'warning');
+    var wb = new ExcelJS.Workbook();
+    var wsD = wb.addWorksheet('KPI Chauffeurs');
+    wsD.addRow(['Chauffeur', 'Statut', 'Dispo %', 'Missions (x)', 'Missions (j)', 'Repos (x)', 'Repos (j)', 'Maladie (x)', 'Maladie (j)', 'Congé (x)', 'Congé (j)', 'Récup (x)', 'Récup (j)', 'Camions Conduits', 'Rotations', 'Excès Vitesse']);
+    (K.data.drivers || []).forEach(function (d) {
+      var st = d.situations || {};
+      wsD.addRow([d.name, d.currentSituation, d.availabilityPct + '%', st.mission.count, st.mission.days, st.repos.count, st.repos.days, st.maladie.count, st.maladie.days, st.conge.count, st.conge.days, st.recup.count, st.recup.days, (d.trucksDriven || []).join(', '), d.truckSwapsCount, d.speedViolations]);
+    });
+    var wsT = wb.addWorksheet('KPI Camions');
+    wsT.addRow(['Camion', 'Châssis', 'Uptime %', 'Missions (x)', 'Missions (j)', 'Maint (x)', 'Maint (j)', 'Panne (x)', 'Panne (j)', 'Chauffeurs Rotat.', 'Gasoil (L)', 'Coût Maint (DA)', 'Anomalies Récurr.']);
+    (K.data.trucks || []).forEach(function (t) {
+      var st = t.situations || {};
+      wsT.addRow([t.truckName, t.chassisNumber, t.uptimePct + '%', st.mission.count, st.mission.days, st.maintenance.count, st.maintenance.days, st.panne.count, st.panne.days, (t.driversRotated || []).join(', '), t.fuelLiters, t.maintenanceCostDA, t.recurringAnomaliesCount]);
+    });
+    var buf = await wb.xlsx.writeBuffer();
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = 'KPI_Separes_Chauffeurs_Camions_' + K.days + 'j_' + new Date().toISOString().slice(0, 10) + '.xlsx'; a.click();
+  }
+
+  window.FleetLifecycleUI = {
+    openFleetRegistryModal: openFleetRegistryModal, saveTruckRow: saveTruckRow,
+    addManualTruck: addManualTruck, exportRegistryExcel: exportRegistryExcel,
+    filterRegistry: function (v) { K.regQ = v; renderRegistryTable(); },
+    mountKpi: loadKpi, setDays: function (d) { K.days = d; loadKpi(); },
+    setTab: function (t) { K.tab = t; renderKpi(); }, setQ: function (q) { K.q = q; renderKpi(); },
+    exportKpiExcel: exportKpiExcel
+  };
 })();

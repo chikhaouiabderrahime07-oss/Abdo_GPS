@@ -5026,7 +5026,7 @@ const POSSIBILITY_TREE = [
     domain: '6. Maintenance & Atelier',
     nodes: [
       { id: 'maint_history_read', intent: 'View maintenance history, dynamic component history, repair orders, atelier bons & catalog', tools: ['get_maintenance_records', 'get_dynamic_maintenance_history', 'get_repair_orders', 'get_operational_datasets'], executionMode: 'read', targets: ['Maintenance', 'RepairOrder', 'AtelierBon', 'AtelierCatalog', '/api/atelier/*'], rules: 'Read-only lookup across maintenance & atelier records.' },
-      { id: 'maint_manage', intent: 'Create/update/complete/close maintenance, repair order, or atelier bon; open dynamic modal', tools: ['manage_maintenance_and_orders', 'propose_add_maintenance_record', 'open_dynamic_maintenance_modal'], executionMode: 'direct_single', targets: ['Maintenance', 'RepairOrder', 'AtelierBon', 'DynamicMaintenanceTemplate'], rules: 'Executes directly with SafetyBackup; strictly forbids deleting/cancelling/stripping vidange history.' }
+      { id: 'maint_manage', intent: 'Create/update/complete/close maintenance, repair order, atelier bon, recurring rules (tires/brakes/grease/fuel-filter/papers) & theoretical-vs-actual anomaly logs; open dynamic modal', tools: ['manage_maintenance_and_orders', 'propose_add_maintenance_record', 'open_dynamic_maintenance_modal', 'manage_recurring_rules'], executionMode: 'direct_single', targets: ['Maintenance', 'RepairOrder', 'AtelierBon', 'DynamicMaintenanceTemplate', 'RecurringRule', 'RecurringRuleLog'], rules: 'Executes directly with SafetyBackup; computes theoretical vs actual variance & classifies early/normal/late anomalies.' }
     ]
   },
   {
@@ -5049,7 +5049,7 @@ const POSSIBILITY_TREE = [
     domainId: 'analytics_exports',
     domain: '9. Analytics & Exports',
     nodes: [
-      { id: 'analytics_bi', intent: 'Morning briefing, truck comparison, TCO/ROI costs, cross-collection BI, dynamic query', tools: ['get_morning_briefing', 'compare_trucks', 'fleet_financial_and_roi_calculator', 'get_fleet_cost_summary', 'run_cross_collection_analytics', 'run_fleet_analytics_query'], executionMode: 'read', targets: ['Truck', 'Refuel', 'Maintenance', 'Driver', 'Trailer', 'RepairOrder', 'TransportReportEntry'], rules: 'Read-only BI analytics across operational collections (protected settings/passwords excluded).' },
+      { id: 'analytics_bi', intent: 'Morning briefing, truck comparison, TCO/ROI costs, separated per-driver & per-truck lifecycle KPI reports (repos/maladie/conge/mission/panne times & days), cross-collection BI, dynamic query', tools: ['get_morning_briefing', 'compare_trucks', 'fleet_financial_and_roi_calculator', 'get_fleet_cost_summary', 'run_cross_collection_analytics', 'run_fleet_analytics_query', 'get_driver_and_truck_kpi_report'], executionMode: 'read', targets: ['Truck', 'Refuel', 'Maintenance', 'Driver', 'Trailer', 'RepairOrder', 'TransportReportEntry', 'FleetAssignmentHistory', 'RecurringRuleLog'], rules: 'Read-only BI analytics & separated driver/truck KPI reports across operational collections (protected settings/passwords excluded).' },
       { id: 'exports_utilities', intent: 'Excel, PDF, corporate document drafts, email reports, road hazards, notifications, web/image, UI navigation', tools: ['generate_excel_report', 'generate_pdf_report', 'draft_official_company_document', 'propose_send_email_alert', 'report_road_hazard', 'get_road_hazards_and_weather', 'configure_user_notifications', 'web_search', 'generate_image', 'navigate_app'], executionMode: 'export_utility', targets: ['/api/ai/download/:id', '/api/ai/send-report-email', 'RoadHazard'], rules: 'Generates downloadable artifacts, personal notification prefs, or UI navigation.' }
     ]
   },
@@ -5069,11 +5069,12 @@ function registerRoutes(app, deps) {
   const {
     checkAccess, requireSuperuser, auditSafety, Truck, Refuel, Maintenance, ZoneEvent, SpeedViolation, Driver, Trailer,
     RepairOrder, Decouchage, AtelierBon, Settings, VehicleReference, TransportReportEntry, FleetAssignmentHistory, emailAlerts,
-    reconcileVidangeOverrideForDevice, reloadSettingsInMemory,
+    reconcileVidangeOverrideForDevice, reloadSettingsInMemory, recurringEngine: injectedRecurringEngine,
     getSettings, getTruckConfig, calculateVidangeStatus,
     resolveLocationName, getLiveTrucksSnapshot, fetchGpsHistoryWindow,
     normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, httpFetch, getDefaultGeminiKeys
   } = deps;
+  const recurringEngine = injectedRecurringEngine || require('./backend-maintenance');
 
   // Prefer native Node fetch (HTTP keep-alive + native AbortSignal.timeout) unless a custom mock fetch was injected for tests
   const isNodeFetchV2 = httpFetch && /node-fetch/i.test(String(httpFetch.name || '')) || (httpFetch && typeof httpFetch.isRedirect === 'function');
@@ -6615,6 +6616,48 @@ function registerRoutes(app, deps) {
           },
           required: ['targetType']
         }
+      },
+      {
+        name: 'manage_recurring_rules',
+        description: 'Gère les règles récurrentes prédictives (Pneus 70k km, Plaquettes 45k km, Graissage 15j, Filtre Gasoil 10k L, Contrôle Technique, Assurance ou toute règle sur km/days/fuel_liters/refill_count/missions), enregistre un remplacement avec analyse automatique Théorique vs Réel (usure prématurée / retard / normal), et génère le rapport d\'anomalies.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            action: { type: 'STRING', description: 'status | create_rule | update_rule | delete_rule | log_action | anomalies_report' },
+            ruleId: { type: 'STRING' },
+            name: { type: 'STRING', description: 'Nom de la règle (ex: Changement Pneus, Graissage Châssis)' },
+            category: { type: 'STRING', description: 'maintenance | transport | papers | fuel | all' },
+            triggerType: { type: 'STRING', description: 'km | days | fuel_liters | refill_count | missions' },
+            intervalValue: { type: 'NUMBER', description: 'Seuil théorique (ex: 70000 km, 15 jours, 10000 L)' },
+            warnBefore: { type: 'NUMBER' },
+            scope: { type: 'STRING', description: 'all | specific' },
+            truckNames: { type: 'ARRAY', items: { type: 'STRING' } },
+            truckName: { type: 'STRING', description: 'Nom du camion pour log_action ou filtre' },
+            actualMetricValue: { type: 'NUMBER', description: 'Kilométrage ou compteur actuel lors du changement' },
+            actualDelta: { type: 'NUMBER', description: 'Delta réel parcouru/consommé depuis le précédent changement (optionnel)' },
+            cost: { type: 'NUMBER' },
+            note: { type: 'STRING' },
+            date: { type: 'STRING' },
+            earlyTolerancePct: { type: 'NUMBER' },
+            lateTolerancePct: { type: 'NUMBER' },
+            enabled: { type: 'BOOLEAN' }
+          },
+          required: ['action']
+        }
+      },
+      {
+        name: 'get_driver_and_truck_kpi_report',
+        description: 'Calcule le rapport KPI séparé par Chauffeur (nb de fois & jours en repos, maladie, congé, mission, dispo, récup, camions conduits, rotations, % disponibilité) ET par Camion (nb de fois & jours en mission, maintenance, panne, dispo, chauffeurs ayant conduit ce camion, gasoil L/DA, coût maintenance, anomalies récurrentes, % uptime), avec export Excel optionnel.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            scope: { type: 'STRING', description: 'both | drivers | trucks' },
+            days: { type: 'STRING', description: '30 | 90 | 365 | all' },
+            driverName: { type: 'STRING' },
+            truckName: { type: 'STRING' },
+            exportExcel: { type: 'BOOLEAN' }
+          }
+        }
       }
     ]
   }];
@@ -7307,6 +7350,112 @@ function registerRoutes(app, deps) {
         activeMissions: activeMissions.slice(0, 20)
       };
     }
+    if (name === 'manage_recurring_rules') {
+      collector.steps.push(`🔁 Règles récurrentes (${args.action || 'status'})`);
+      const act = String(args.action || 'status').toLowerCase();
+      const engDeps = { Truck, Driver, Trailer, Maintenance, Refuel, SpeedViolation, FleetAssignmentHistory, auditSafety };
+      if (act === 'create_rule') {
+        const RuleM = recurringEngine.RecurringRule;
+        const ruleId = args.ruleId || `RULE_${Date.now().toString(36).toUpperCase()}`;
+        const scope = (args.scope === 'specific' || (Array.isArray(args.truckNames) && args.truckNames.length)) ? 'specific' : 'all';
+        const matched = scope === 'specific' ? filterTrucksByNames(fleet, args.truckNames || []) : [];
+        const doc = await RuleM.create({
+          ruleId, name: String(args.name || 'Nouvelle règle récurrente').trim(),
+          category: args.category || 'maintenance', triggerType: args.triggerType || 'km',
+          intervalValue: Number(args.intervalValue) || 10000,
+          warnBefore: Number(args.warnBefore) || Math.round((Number(args.intervalValue) || 10000) * 0.1),
+          scope, truckDeviceIds: matched.map((t) => String(t.id)),
+          truckNames: matched.map((t) => t.name).concat(Array.isArray(args.truckNames) ? args.truckNames : []).filter((v, i, a) => a.indexOf(v) === i),
+          earlyTolerancePct: Number(args.earlyTolerancePct ?? 20), lateTolerancePct: Number(args.lateTolerancePct ?? 10),
+          enabled: args.enabled !== false, notes: String(args.note || ''), createdBy: 'Douroub AI'
+        });
+        return { applied: true, action: 'create_rule', rule: doc.toObject ? doc.toObject() : doc };
+      }
+      if (act === 'update_rule' && (args.ruleId || args.name)) {
+        const RuleM = recurringEngine.RecurringRule;
+        const q = args.ruleId ? { ruleId: args.ruleId } : { name: new RegExp(String(args.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') };
+        const upd = {};
+        ['name', 'category', 'triggerType', 'scope', 'notes'].forEach((k) => { if (args[k] !== undefined) upd[k] = args[k]; });
+        ['intervalValue', 'warnBefore', 'earlyTolerancePct', 'lateTolerancePct'].forEach((k) => { if (args[k] !== undefined) upd[k] = Number(args[k]); });
+        if (args.enabled !== undefined) upd.enabled = !!args.enabled;
+        const rule = await RuleM.findOneAndUpdate(q, { $set: upd }, { new: true }).lean();
+        return rule ? { applied: true, action: 'update_rule', rule } : { error: 'Règle introuvable' };
+      }
+      if (act === 'delete_rule' && (args.ruleId || args.name)) {
+        const RuleM = recurringEngine.RecurringRule;
+        const q = args.ruleId ? { ruleId: args.ruleId } : { name: new RegExp(String(args.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') };
+        const ex = await RuleM.findOne(q).lean();
+        if (!ex) return { error: 'Règle introuvable' };
+        if (auditSafety) await auditSafety.recordSafetyBackup({ modelName: 'RecurringRule', docId: ex._id, action: 'delete', previousDoc: ex, summary: `IA suppression règle ${ex.name}`, performedBy: 'Douroub AI' });
+        await RuleM.deleteOne({ _id: ex._id });
+        return { applied: true, action: 'delete_rule', deletedRuleId: ex.ruleId, name: ex.name };
+      }
+      if (act === 'log_action') {
+        const target = args.truckName ? filterTrucksByNames(fleet, [args.truckName])[0] : null;
+        const res = await recurringEngine.logRecurringAction(engDeps, {
+          ruleId: args.ruleId, ruleName: args.name,
+          deviceId: target ? String(target.id) : undefined, truckName: target ? target.name : args.truckName,
+          actualMetricValue: args.actualMetricValue, actualDelta: args.actualDelta,
+          cost: args.cost, note: args.note, date: args.date
+        }, 'Douroub AI');
+        return { applied: true, action: 'log_action', ...res };
+      }
+      const target = args.truckName ? filterTrucksByNames(fleet, [args.truckName])[0] : null;
+      const st = await recurringEngine.evaluateRecurringRules(engDeps, { category: args.category || 'all', ruleId: args.ruleId || '', deviceId: target ? String(target.id) : '' });
+      if (act === 'anomalies_report') return { kpi: st.kpi, anomalies: st.anomalies.slice(0, 60), totalAnomalies: st.anomalies.length };
+      return { kpi: st.kpi, rules: st.rules, dueAlerts: st.dueAlerts.slice(0, 50), recentAnomalies: st.anomalies.slice(0, 20) };
+    }
+    if (name === 'get_driver_and_truck_kpi_report') {
+      collector.steps.push(`📊 KPI Séparés Chauffeurs & Camions (${args.days || 90}j)`);
+      const engDeps = { Truck, Driver, Trailer, Maintenance, Refuel, SpeedViolation, FleetAssignmentHistory };
+      const kpiData = await recurringEngine.computeDriverAndTruckKPIs(engDeps, {
+        days: args.days || '90', driverName: args.driverName || '', truckName: args.truckName || ''
+      });
+      const scope = String(args.scope || 'both').toLowerCase();
+      if (args.exportExcel) {
+        const wb = new ExcelJS.Workbook();
+        if (scope !== 'trucks') {
+          const wsD = wb.addWorksheet('KPI Chauffeurs');
+          wsD.columns = [
+            { header: 'Chauffeur', key: 'name', width: 22 }, { header: 'Situation Actuelle', key: 'cur', width: 16 },
+            { header: 'Camion Actuel', key: 'truck', width: 14 }, { header: 'Dispo %', key: 'avail', width: 10 },
+            { header: 'Missions (x / j)', key: 'miss', width: 16 }, { header: 'Repos (x / j)', key: 'repos', width: 14 },
+            { header: 'Maladie (x / j)', key: 'mal', width: 15 }, { header: 'Congé (x / j)', key: 'cong', width: 14 },
+            { header: 'Récup (x / j)', key: 'rec', width: 14 }, { header: 'Camions Conduits', key: 'trucks', width: 22 },
+            { header: 'Rotations', key: 'swaps', width: 11 }, { header: 'Excès Vitesse', key: 'spd', width: 13 }
+          ];
+          kpiData.drivers.forEach((d) => wsD.addRow({
+            name: d.name, cur: d.currentSituation, truck: d.assignedTruckName || '—', avail: `${d.availabilityPct}%`,
+            miss: `${d.situations.mission.count}x / ${d.situations.mission.days}j`, repos: `${d.situations.repos.count}x / ${d.situations.repos.days}j`,
+            mal: `${d.situations.maladie.count}x / ${d.situations.maladie.days}j`, cong: `${d.situations.conge.count}x / ${d.situations.conge.days}j`,
+            rec: `${d.situations.recup.count}x / ${d.situations.recup.days}j`, trucks: d.trucksDriven.join(', ') || '—',
+            swaps: d.truckSwapsCount, spd: d.speedViolations
+          }));
+        }
+        if (scope !== 'drivers') {
+          const wsT = wb.addWorksheet('KPI Camions');
+          wsT.columns = [
+            { header: 'Camion', key: 'name', width: 14 }, { header: 'Châssis', key: 'ch', width: 20 },
+            { header: 'Chauffeur Actuel', key: 'drv', width: 20 }, { header: 'Uptime %', key: 'up', width: 10 },
+            { header: 'Missions (x / j)', key: 'miss', width: 16 }, { header: 'Maint (x / j)', key: 'mnt', width: 14 },
+            { header: 'Panne (x / j)', key: 'pan', width: 14 }, { header: 'Chauffeurs Rotat.', key: 'rot', width: 24 },
+            { header: 'Gasoil (L)', key: 'fuel', width: 12 }, { header: 'Coût Maint (DA)', key: 'cost', width: 16 },
+            { header: 'Anomalies Récurr.', key: 'anom', width: 16 }
+          ];
+          kpiData.trucks.forEach((t) => wsT.addRow({
+            name: t.truckName, ch: t.chassisNumber || '—', drv: t.currentDriver || '—', up: `${t.uptimePct}%`,
+            miss: `${t.situations.mission.count}x / ${t.situations.mission.days}j`, mnt: `${t.situations.maintenance.count}x / ${t.situations.maintenance.days}j`,
+            pan: `${t.situations.panne.count}x / ${t.situations.panne.days}j`, rot: t.driversRotated.join(', ') || '—',
+            fuel: t.fuelLiters, cost: t.maintenanceCostDA, anom: `${t.recurringAnomaliesCount} (${t.earlyAnomalies} tôt / ${t.lateAnomalies} tard)`
+          }));
+        }
+        const buf = await wb.xlsx.writeBuffer();
+        const saved = storeDownload(Buffer.from(buf), `KPI_Chauffeurs_Camions_${kpiData.summary.periodDays}j_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        collector.downloads.push(saved);
+        return { summary: kpiData.summary, drivers: scope === 'trucks' ? [] : kpiData.drivers.slice(0, 40), trucks: scope === 'drivers' ? [] : kpiData.trucks.slice(0, 40), excelDownload: saved };
+      }
+      return { summary: kpiData.summary, drivers: scope === 'trucks' ? [] : kpiData.drivers.slice(0, 45), trucks: scope === 'drivers' ? [] : kpiData.trucks.slice(0, 45) };
+    }
     return { error: 'Unknown tool' };
   }
 
@@ -7954,7 +8103,7 @@ function registerRoutes(app, deps) {
         `   - Pour les questions par ville/commune (ex: Guedila, Biskra, Oran), appelle TOUJOURS \`find_trucks(locationQuery:...)\` et distingue les camions avec GPS actif de ceux en GPS coupé.\n` +
         `2. **IA OUVERTE + IMAGES + FICHIERS** : Réponds à TOUTE question générale/technique/logistique/code/rédaction (utilise \`web_search\` si besoin), génère des images via \`generate_image\`, analyse fichiers/images joints, utilise tes outils flotte (dont \`run_fleet_analytics_query\`).\n` +
         `2b. **EXÉCUTION AUTONOME SUR TOUTE L'APPLICATION (SINGLE AUTO vs BULK CONFIRMATION)** : Tu PEUX modifier les données opérationnelles normales (chauffeurs, camions, remorques, Clients + Clients Finaux + corrélations + Zones GPS via \`propose_manage_clients_and_zones\` ou Excel \`mode:"clients"\`, reconstruction complète Dispo via Excel \`mode:"dispo"\`, papiers, vidanges, maintenance, ordres de réparation, bons atelier, gasoil manuel, missions multi-étapes avec vidange/arrêt/multi-clients via \`manage_fleet_missions(action:"start"|"add_leg"|"complete")\`, Excel/ZIP/OCR) avec Safety Backup 30j + Historique permanent \`FleetAssignmentHistory\` ("moved from <A> to <B>") ! Les modifications **unitaires** (\`applied: true\`) sont appliquées immédiatement avec bouton **Annuler (1-Clic Undo)**. Les modifications **en masse** (\`isBulk: true\`, \`previewReady: true\`, ex: papiers pour toute la flotte, Excel/ZIP/OCR, \`propose_bulk_fleet_update\`, multi-clients) retournent une carte de prévisualisation SANS modifier la base : ne dis JAMAIS qu'elles sont déjà appliquées, invite l'utilisateur à cliquer **"Confirmer et Appliquer"** ou à répondre **"Oui / Confirmer"** dans le chat.\n` +
-        `2c. **SUPER-MOTEURS AUTONOMES (60 OUTILS · 1000+ SCÉNARIOS)** : Pour TOUTE demande complexe ou imprévue, combine tes 60 outils : \`propose_manage_clients_and_zones\` (clients, sous-clients, zones GPS, auto-géocodage des manques), \`create_watch_mission\` / \`manage_watch_missions\` (surveillance temps réel chauffeur suspect/ivre, conduite nocturne, vitesse custom, arrêt prolongé, sortie zone), \`analyze_driver_behavior_and_safety\` (audit GPS erratique/fatigue/zig-zag), \`run_cross_collection_analytics\` (requêtes BI & comparaisons Période A vs B sur 10 collections), \`fleet_financial_and_roi_calculator\` (TCO, camions gouffres, hausse prix gasoil), \`smart_dispatch_and_route_optimizer\` (affectation optimale & plan multi-étapes), \`predictive_maintenance_and_fleet_health\` (prévision dates vidanges & conformité), \`fuel_forensics_and_station_auditor\` (anti-fraude pleins nuit/débordement), \`draft_official_company_document\` (Ordre de Mission, Avertissement, PV, Rapport DG en PDF), \`universal_math_convert_and_scenario_simulator\` (rotations tonnage & rentabilité).\n` +
+        `2c. **SUPER-MOTEURS AUTONOMES (62 OUTILS · 1000+ SCÉNARIOS)** : Pour TOUTE demande complexe ou imprévue, combine tes 62 outils : \`manage_recurring_rules\` (règles récurrentes Pneus/Freins/Graissage/Filtre Gasoil/Papiers sur km/jours/litres/pleins/missions + enregistrement changements + anomalies Théorique vs Réel), \`get_driver_and_truck_kpi_report\` (KPI séparés par Chauffeur : nb fois & jours repos/maladie/congé/mission/rotations ET par Camion : panne/maintenance/gasoil/coûts/chauffeurs ayant conduit + export Excel), \`propose_manage_clients_and_zones\` (clients, sous-clients, zones GPS, auto-géocodage des manques), \`create_watch_mission\` / \`manage_watch_missions\` (surveillance temps réel chauffeur suspect/ivre, conduite nocturne, vitesse custom, arrêt prolongé, sortie zone), \`analyze_driver_behavior_and_safety\` (audit GPS erratique/fatigue/zig-zag), \`run_cross_collection_analytics\` (requêtes BI & comparaisons Période A vs B sur 10 collections), \`fleet_financial_and_roi_calculator\` (TCO, camions gouffres, hausse prix gasoil), \`smart_dispatch_and_route_optimizer\` (affectation optimale & plan multi-étapes), \`predictive_maintenance_and_fleet_health\` (prévision dates vidanges & conformité), \`fuel_forensics_and_station_auditor\` (anti-fraude pleins nuit/débordement), \`draft_official_company_document\` (Ordre de Mission, Avertissement, PV, Rapport DG en PDF), \`universal_math_convert_and_scenario_simulator\` (rotations tonnage & rentabilité).\n` +
         `3. **ACTIONS CARTE & EXPORTS** : Historique GPS -> \`get_truck_history_and_draw_map(drawOnMap:true)\` ; Localiser/isoler -> \`navigate_app(target:"map", truckNames:[...])\` ; Trajet gasoil -> \`calculate_trip_fuel(drawOnMap:true)\` ; Excel -> \`generate_excel_report\`.\n` +
         `4. **MÉMOIRE LONG-TERME & NOTIFICATIONS ADAPTATIVES** : Si l'utilisateur demande d'activer/couper/régler des notifications (ex: "نبهني كي يفوت كاميو 90", "je ne m'intéresse pas aux alertes GPS, garde seulement vidanges et gasoil", "alerte-moi sur le trafic"), appelle OBLIGATOIREMENT \`configure_user_notifications\` pour mettre à jour ses réglages réels et ses centres d'intérêt ! Pour toute préférence générale ou règle à retenir, ajoute aussi \`[[MEMORY_SAVE:{"type":"watcher"|"fact","text":"résumé concis"}]]\`.\n` +
         `5. **SUGGESTIONS DYNAMIQUES DANS LA LANGUE EXACTE DE L'UTILISATEUR (OBLIGATOIRE)** : À la toute fin de chaque réponse, ajoute UNE ligne technique invisible au format exact \`[[FOLLOWUPS:["question 1","question 2","question 3"]]]\` contenant 3 suggestions courtes, naturelles et vraiment utiles pour continuer, **STRICTEMENT dans la même langue/dialecte que l'utilisateur** (si l'utilisateur parle en Darija/Arabe → suggestions en Darija/Arabe ; si en Français → en Français ; si en Anglais → en Anglais).\n` +

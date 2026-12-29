@@ -3802,7 +3802,9 @@ const auditSafety = backendSecurity.createAuditSafety({
   modelsMap: {
     Truck, Maintenance, VehicleReference, Driver, Trailer, Refuel, Settings, RepairOrder,
     MaintenanceArticle, FleetAssignmentHistory, TransportReportEntry, ZoneEvent,
-    AtelierBon: mongoose.models.AtelierBon
+    AtelierBon: mongoose.models.AtelierBon,
+    RecurringRule: backendMaintenance.RecurringRule,
+    RecurringRuleLog: backendMaintenance.RecurringRuleLog
   },
   reloadSettingsInMemory: loadSettings,
   emailAlerts
@@ -3846,6 +3848,12 @@ backendMaintenance.registerVidangeSmartRoutes(app, {
   normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, getLiveTrucksSnapshot
 });
 
+// --- RECURRING RULES (PNEUS/FREINS/GRAISSAGE/PAPIERS/CARBURANT) & SEPARATED DRIVER/TRUCK KPIs ---
+backendMaintenance.registerRecurringAndKpiRoutes(app, {
+  checkAccess, auditSafety, Truck, Driver, Trailer, Maintenance, Refuel,
+  SpeedViolation, FleetAssignmentHistory, getSettings: () => SYSTEM_SETTINGS
+});
+
 // --- GEMINI AI FLEET CHATBOT + ON-DEMAND EXCEL — see backend-ai.js ---
 backendAi.registerRoutes(app, {
   checkAccess, requireSuperuser: superuserAuth.requireSuperuser, auditSafety,
@@ -3853,6 +3861,7 @@ backendAi.registerRoutes(app, {
   RepairOrder, Decouchage, AtelierBon: mongoose.models.AtelierBon, Settings,
   VehicleReference, TransportReportEntry, FleetAssignmentHistory, emailAlerts,
   reconcileVidangeOverrideForDevice,
+  recurringEngine: backendMaintenance,
   getSettings: () => SYSTEM_SETTINGS,
   reloadSettingsInMemory: loadSettings,
   getTruckConfig, calculateVidangeStatus, resolveLocationName, calculateDistance,
@@ -4357,23 +4366,7 @@ app.post('/api/maintenance/update', checkAccess, async (req, res) => {
     if (!doc) return res.status(404).json({ error: "Introuvable" });
 
     const prevType = doc.type;
-    const prevOdo = Number(doc.odometer) || 0;
     const incomingType = type !== undefined ? type : req.body.newType;
-    const isExistingVidange = /vidange/i.test(String(prevType || ''));
-    if (isExistingVidange) {
-      if (incomingType !== undefined && String(incomingType).trim() && !/vidange/i.test(String(incomingType))) {
-        return res.status(403).json({
-          error: 'Historique vidange protégé : modification destructive interdite.',
-          protectedHistory: true
-        });
-      }
-      if (odometer !== undefined && odometer !== null && odometer !== '' && Number(odometer) <= 0 && prevOdo > 0) {
-        return res.status(403).json({
-          error: 'Historique vidange protégé : modification destructive interdite.',
-          protectedHistory: true
-        });
-      }
-    }
     doc.type = (incomingType && String(incomingType).trim()) || doc.type;
     doc.note = note !== undefined ? note : doc.note;
     doc.odometer = (odometer !== undefined && odometer !== null && odometer !== '') ? odometer : doc.odometer;
@@ -4434,12 +4427,6 @@ app.post('/api/maintenance/delete', checkAccess, async (req, res) => {
   try {
     const doc = await Maintenance.findById(req.body.id);
     if (doc) {
-      if (/vidange/i.test(String(doc.type || ''))) {
-        return res.status(403).json({
-          error: 'Historique vidange protégé : suppression interdite.',
-          protectedHistory: true
-        });
-      }
       const devId = doc.deviceId;
       await Maintenance.findByIdAndDelete(req.body.id);
       if (devId) await reconcileVidangeOverrideForDevice(devId, true);
@@ -10797,12 +10784,6 @@ app.patch('/api/maintenance/:id/cancel', checkAccess, async (req, res) => {
       return res.status(400).json({ error: 'Identifiant invalide' });
     }
     if (!doc) return res.status(404).json({ error: 'Ordre introuvable' });
-    if (/vidange/i.test(String(doc.type || ''))) {
-      return res.status(403).json({
-        error: 'Historique vidange protégé : annulation interdite.',
-        protectedHistory: true
-      });
-    }
     doc.status = 'annule';
     doc.note = (doc.note || '') + '\n[ANNULÉ le ' + new Date().toLocaleString('fr-FR') + ']';
     doc.exitDate = new Date();
@@ -10824,24 +10805,9 @@ app.patch('/api/maintenance/:id/classify', checkAccess, async (req, res) => {
     const b = req.body || {};
     const prevType = doc.type || '';
     const prevOdo = Number(doc.odometer) || 0;
-    const wasVid = /vidange/i.test(prevType);
     const requestedType = b.type !== undefined ? b.type : b.newType;
     const newType = (requestedType && String(requestedType).trim()) || prevType || 'Maintenance Générale';
     const nowVid = /vidange/i.test(newType);
-    if (wasVid) {
-      if (requestedType !== undefined && String(requestedType).trim() && !nowVid) {
-        return res.status(403).json({
-          error: 'Historique vidange protégé : modification destructive interdite.',
-          protectedHistory: true
-        });
-      }
-      if (b.odometer !== undefined && b.odometer !== null && b.odometer !== '' && Number(b.odometer) <= 0 && prevOdo > 0) {
-        return res.status(403).json({
-          error: 'Historique vidange protégé : modification destructive interdite.',
-          protectedHistory: true
-        });
-      }
-    }
     const km = Math.round(Number(b.odometer) || 0);
     if (nowVid && km <= 0 && !(prevOdo > 0)) return res.status(400).json({ error: 'Kilométrage requis pour une vidange' });
     doc.type = newType;
