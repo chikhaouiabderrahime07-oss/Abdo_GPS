@@ -1071,6 +1071,7 @@
       '<div class="fai-ctrlbar">' +
         PERSONAS.map(function (p) { return '<button type="button" class="fai-pbtn' + (S.persona === p.id ? ' on' : '') + '" onclick="FleetAIChat.setPersona(\'' + p.id + '\')">' + p.label + '</button>'; }).join('') +
         '<span style="flex:1"></span>' +
+        '<button type="button" class="fai-pbtn' + (S.forcePro ? ' on' : '') + '" title="Forcer Gemini 2.5 Pro sur le prochain message (Auto par défaut sur fichiers & tâches complexes)" onclick="FleetAIChat.toggleForcePro()" style="' + (S.forcePro ? 'background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;border-color:#7c3aed' : '') + '">🧠 ' + (S.forcePro ? 'Pro ON' : 'Auto Pro') + '</button>' +
         '<label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;color:' + (S.autoExec ? '#10b981' : 'var(--fai-muted)') + ';cursor:pointer;white-space:nowrap" title="Tracer automatiquement sur carte"><input type="checkbox" ' + (S.autoExec ? 'checked' : '') + ' onchange="FleetAIChat.toggleAutoExec(this.checked)" style="accent-color:#10b981">🗺️</label>' +
         '<button type="button" class="fai-pbtn" title="Signaler une route coupée / danger" onclick="if(window.FleetCompanion)FleetCompanion.openHazardModal()">🚧</button>' +
       '</div>' +
@@ -1148,8 +1149,13 @@
           var hasTable = !!extractMarkdownTable(m.text);
           var aiTagHtml = '<div class="fai-ai-tag"><span>🤖 Douroub AI' + (m.isWelcome ? ' · Beta' : '') + '</span>' +
             (m.ts ? '<span style="font-weight:600;opacity:.75;white-space:nowrap">' + esc(formatRelTime(m.ts)) + '</span>' : '') + '</div>';
-          var toolsBar = '<div class="fai-mtools">' +
-            (m.tier === 'basic' ? '<span class="fai-meta-pill" style="color:#f59e0b">⚠️ Basique</span>' : (m.modelUsed ? '<span class="fai-meta-pill" style="color:#10b981">🧠 Smart</span>' : '')) +
+          var tierBadge = m.orchestratorMode === 'pro_to_flash' ? '<span class="fai-meta-pill" style="color:#7c3aed">🔀 Pro→Flash</span>'
+            : (m.tier === 'pro' || m.orchestratorMode === 'pro_planner' ? '<span class="fai-meta-pill" style="color:#7c3aed">🧠 Pro</span>'
+            : (m.tier === 'openrouter' ? '<span class="fai-meta-pill" style="color:#0284c7">🌐 OpenRouter</span>'
+            : (m.orchestratorMode === 'local_deterministic' ? '<span class="fai-meta-pill" style="color:#059669">⚡ 0-Quota</span>'
+            : (m.tier === 'basic' ? '<span class="fai-meta-pill" style="color:#f59e0b">⚠️ Basique</span>'
+            : (m.modelUsed ? '<span class="fai-meta-pill" style="color:#10b981">⚡ Flash</span>' : '')))));
+          var toolsBar = '<div class="fai-mtools">' + tierBadge +
             (m.latencyMs ? '<span class="fai-meta-pill">⚡ ' + (m.latencyMs / 1000).toFixed(1) + 's</span>' : '') +
             (m.keyLabel ? '<span class="fai-meta-pill">🔑 ' + esc(m.keyLabel) + '</span>' : '') +
             '<button type="button" class="fai-mtbtn" title="Répondre / Suivi ciblé sur ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')"><i class="fa-solid fa-reply"></i> Répondre</button>' +
@@ -1387,6 +1393,9 @@
     var replyMsg = null;
     var anyApplied = false;
     try {
+      if (/هه+|lol|mdr|xd|😂|🤣/i.test(txt) && window.FleetNotifications && FleetNotifications.recordLaugh) {
+        FleetNotifications.recordLaugh();
+      }
       var activeTabEl = document.querySelector('.tab-content.active');
       var r = await fetch(baseUrl() + '/api/ai/chat', {
         method: 'POST',
@@ -1394,7 +1403,7 @@
         signal: ctrl ? ctrl.signal : undefined,
         body: JSON.stringify({
           message: txt, history: hist, persona: S.persona,
-          language: S.language, replyTo: rep,
+          language: S.language, replyTo: rep, forcePro: !!S.forcePro,
           pendingProposalId: pendingPropId || undefined,
           userMemory: buildUserMemoryPayload(),
           attachments: files.map(function (f) { return { name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64 }; }),
@@ -1434,7 +1443,8 @@
         downloads: j.downloads || [], images: j.images || [], actions: j.actions || [],
         uiCommands: j.uiCommands || [], steps: j.steps || [],
         followUps: j.followUps || [], keyLabel: j.keyLabel || '',
-        modelUsed: j.model || '', tier: j.tier || 'smart', latencyMs: j.latencyMs || 0, ts: Date.now()
+        modelUsed: j.model || '', tier: j.tier || 'smart', orchestratorMode: j.orchestratorMode || '',
+        latencyMs: j.latencyMs || 0, ts: Date.now()
       };
       sess.messages.push(replyMsg);
       sess.updatedAt = Date.now();
@@ -1700,6 +1710,7 @@
     },
     toggleAutoExec: function (v) { S.autoExec = !!v; renderAll(); },
     setPersona: function (p) { S.persona = p; renderAll(); },
+    toggleForcePro: function () { S.forcePro = !S.forcePro; renderAll(); toast(S.forcePro ? '🧠 Mode Pro forcé activé (Gemini 2.5 Pro)' : '🔀 Auto-Orchestrator actif (Pro sur tâches lourdes + Flash rapide)', 'info'); },
     newSession: function () { S.editingMsgIdx = null; S.historyOpen = false; createSession('Discussion ' + (S.sessions.length + 1)); renderAll(); },
     switchSession: function (id) { S.activeSessionId = id; S.editingMsgIdx = null; S.historyOpen = false; renderAll(); },
     renameSession: function (id) {
@@ -1784,6 +1795,7 @@
     openSettings: function () { S.open = false; S.quotaOpen = false; S.historyOpen = false; renderAll(); openAppTab('settings'); },
     refreshStatus: refreshStatus
   };
+  window.DouroubAI = window.FleetAIChat;
 
   function init() {
     loadFavs(); loadMemory(); loadSessions(); ensureDom(); renderAll(); refreshStatus();
@@ -2068,7 +2080,11 @@
       if (!j.event.urgent && (Date.now() - C.lastCardAt) < cdMs) return;
       C.seenIds.push(j.event.id);
       if (C.seenIds.length > 60) C.seenIds.shift();
-      showCard(j.event);
+      if (window.FleetNotifications && typeof FleetNotifications.ingestAiAlert === 'function') {
+        FleetNotifications.ingestAiAlert(j.event);
+      } else {
+        showCard(j.event);
+      }
     } catch (_) {}
   }
 

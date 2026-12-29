@@ -995,7 +995,7 @@ function create(deps) {
       hasCustomAppPassword: Boolean(s.appAccessPassword && String(s.appAccessPassword).trim()),
       appPasswordUpdatedAt: s.appPasswordUpdatedAt || null,
       hasGeminiKey: Boolean((s.geminiApiKey && String(s.geminiApiKey).trim()) || process.env.GEMINI_API_KEY),
-      geminiModel: s.geminiModel || 'gemini-3.5-flash',
+      geminiModel: s.geminiModel || 'gemini-2.5-flash',
       geminiKeySource: (s.geminiApiKey && String(s.geminiApiKey).trim()) ? 'settings' : (process.env.GEMINI_API_KEY ? 'env' : 'none')
     };
   }
@@ -1201,8 +1201,11 @@ function create(deps) {
         hasKey: enabledCount > 0,
         totalKeys: pool.length + (envKey && !pool.some((k) => k.key === envKey) ? 1 : 0),
         enabledKeys: enabledCount,
-        model: s.geminiModel || 'gemini-3.5-flash',
+        model: s.geminiModel || 'gemini-2.5-flash',
         autoFallback: s.geminiAutoFallback !== false,
+        hasOpenRouterKey: !!String(s.openRouterApiKey || '').trim(),
+        openRouterMasked: s.openRouterApiKey ? maskApiKey(s.openRouterApiKey) : '',
+        openRouterModel: s.openRouterModel || 'deepseek/deepseek-chat-v3-0324:free',
         updatedAt: s.geminiUpdatedAt || null,
         keys: pool.map((k) => ({
           id: k.id, label: k.label || 'Compte Google', maskedKey: maskApiKey(k.key),
@@ -1218,7 +1221,7 @@ function create(deps) {
 
     app.post('/api/superuser/ai-config', checkAccess, requireSuperuser, async (req, res) => {
       try {
-        const { apiKey, bulkKeys, model, autoFallback, toggleId, deleteId, clearAll } = req.body || {};
+        const { apiKey, bulkKeys, model, autoFallback, toggleId, deleteId, clearAll, openRouterApiKey, openRouterModel } = req.body || {};
         const s = getSettings();
         const pool = normalizeKeyPool(s);
 
@@ -1267,9 +1270,12 @@ function create(deps) {
           }
         });
 
-        const allowedModels = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.1-pro-preview', 'gemini-pro-latest'];
+        const allowedModels = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest', 'gemini-3-flash-preview'];
         if (model && allowedModels.includes(String(model))) s.geminiModel = String(model);
         if (autoFallback !== undefined) s.geminiAutoFallback = !!autoFallback;
+        if (typeof openRouterApiKey === 'string' && openRouterApiKey.trim()) s.openRouterApiKey = openRouterApiKey.trim();
+        else if (openRouterApiKey === '') s.openRouterApiKey = '';
+        if (typeof openRouterModel === 'string' && openRouterModel.trim()) s.openRouterModel = openRouterModel.trim();
         s.geminiUpdatedAt = new Date().toISOString();
         if (saveSettings) await saveSettings();
         res.json(serializeAiConfig(s));
@@ -1283,7 +1289,7 @@ function create(deps) {
         const s = getSettings();
         const pool = normalizeKeyPool(s).filter((k) => k && k.enabled !== false && k.key);
         if (!pool.length) return res.status(400).json({ error: 'Aucune clé Gemini active dans le pool.' });
-        const model = String(s.geminiModel || 'gemini-3.5-flash');
+        const model = String(s.geminiModel || 'gemini-2.5-flash');
         const results = [];
         for (const item of pool) {
           try {

@@ -2491,7 +2491,7 @@
         tabBtn('missed', '⚠️ Manqués / Hors-GPS (' + (d.missedTrucks || []).length + ')') +
         tabBtn('audit', '📋 Audit Complet (' + (d.fleetAudit || []).length + ')') +
         '<span style="flex:1"></span>' +
-        '<input type="text" placeholder="Filtrer résultats…" value="' + esc(DS.search) + '" oninput="VidangeSmart.setDsSearch(this.value)" style="width:185px!important;padding:6px 10px">' +
+        '<input id="vcDsSearch" type="text" placeholder="Filtrer résultats…" value="' + esc(DS.search) + '" oninput="VidangeSmart.setDsSearch(this.value)" style="width:185px!important;padding:6px 10px">' +
       '</div>' +
       bodyHtml;
   }
@@ -2600,7 +2600,12 @@
     openDeepScanModal: openDeepScanModal,
     runDeepScan: runDeepScan,
     setDsTab: function (t) { DS.tab = t; renderDeepScanResults(); },
-    setDsSearch: function (q) { DS.search = (q || '').trim().toLowerCase(); renderDeepScanResults(); },
+    setDsSearch: function (q) {
+      DS.search = (q || '').toLowerCase();
+      renderDeepScanResults();
+      var inp = $('vcDsSearch');
+      if (inp) { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {} }
+    },
     closeSingleOpen: closeSingleOpen,
     closeAllExited: closeAllExited,
     quickLogVisitIdx: quickLogVisitIdx,
@@ -3005,38 +3010,35 @@
     var isHist = S.view === 'history';
     var bannerHtml = isHist
       ? '<div class="mh-banner grenat">' +
-          '<div><h3><i class="fa-solid fa-clock-rotate-left"></i> Historique Complet — Maintenance, Vidanges &amp; DA (.docx)</h3>' +
-          '<p>Consultez toutes les opérations passées, filtrez par camion/site/date et téléchargez vos Demandes de Service (.docx).</p></div>' +
+          '<div><h3><i class="fa-solid fa-clock-rotate-left"></i> Historique Complet — Maintenance &amp; Interventions</h3>' +
+          '<p>Consultez toutes les opérations passées, filtrez par camion, atelier ou date et exportez vos fiches.</p></div>' +
           '<div class="mh-acts">' +
-            '<button class="mh-btn" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border-color:transparent" onclick="MaintenanceHub.go(\'ai_parts\')"><i class="fa-solid fa-brain"></i> Pièces &amp; Modales IA</button>' +
-            '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="ui.openVidangeScanModal()"><i class="fa-solid fa-satellite-dish"></i> Scan GPS</button>' +
+            '<button class="mh-btn" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border-color:transparent" onclick="if(window.FleetAIChat)FleetAIChat.openWithPrompt(\'Fais un résumé complet des maintenances, anomalies récurrentes et interventions en attente.\')"><i class="fa-solid fa-robot"></i> Aide IA</button>' +
             '<button class="mh-btn" style="background:#dc2626;color:#fff;border-color:#dc2626" onclick="MaintenanceHub.newVidange()"><i class="fa-solid fa-plus"></i> Ajouter Opération</button>' +
             '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="MaintenanceHub.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
           '</div>' +
         '</div>'
       : '<div class="mh-banner blue">' +
-          '<div><h3><i class="fa-solid fa-screwdriver-wrench"></i> Maintenance — Validations Garage Externe</h3>' +
-          '<p>Validez les entrées atelier détectées par GPS, consultez la fiche d\'un camion ou basculez vers Atelier Biskra ci-dessus.</p></div>' +
+          '<div><h3><i class="fa-solid fa-screwdriver-wrench"></i> Maintenance — Validations, Suivi Récurrent &amp; Pièces IA</h3>' +
+          '<p>Validez les entrées atelier GPS, gérez vos propres règles récurrentes (pneus, freins, graissage…) et consultez l\'historique. Pour les vidanges, utilisez l\'onglet dédié <b>Vidanges</b>.</p></div>' +
           '<div class="mh-acts">' +
-            '<button class="mh-btn" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border-color:transparent" onclick="MaintenanceHub.go(\'ai_parts\')"><i class="fa-solid fa-brain"></i> Pièces &amp; Modales IA</button>' +
-            '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="ui.openVidangeScanModal()"><i class="fa-solid fa-satellite-dish"></i> Scan GPS</button>' +
+            '<button class="mh-btn" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border-color:transparent" onclick="if(window.FleetAIChat)FleetAIChat.openWithPrompt(\'Analyse l\\\'état maintenance de la flotte : entrées à valider, règles récurrentes et anomalies.\')"><i class="fa-solid fa-robot"></i> Aide IA</button>' +
             '<button class="mh-btn" style="background:#9f1239;color:#fff;border-color:#be123c" onclick="MaintenanceHub.newVidange()"><i class="fa-solid fa-plus"></i> Nouvelle Intervention</button>' +
             '<button class="mh-btn" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)" onclick="MaintenanceHub.refresh()" title="Actualiser"><i class="fa-solid fa-rotate' + (S.loading ? ' fa-spin' : '') + '"></i></button>' +
           '</div>' +
         '</div>';
 
     var h = '<div id="mhMainRoot" class="mh">' + bannerHtml + '<div class="mh-kpis">' +
-      kp('mhKpiPending', c.pending, 'À valider maintenant', c.pending ? '#dc2626' : '#059669', 'pending') +
-      kp('mhKpiReady', c.readyDa, 'Historique (prêtes DA)', '#881337', 'history') +
-      kp('mhKpiUrgent', c.urgent, 'Vidanges urgentes', '#dc2626', 'todo', 'urgent') +
-      kp('mhKpiSoon', c.soon, 'Vidanges bientôt dues', '#1e3a8a', 'todo', 'soon') +
+      kp('mhKpiPending', c.pending, 'Entrées à valider', c.pending ? '#dc2626' : '#059669', 'pending') +
+      kp('mhKpiReady', c.readyDa, 'Interventions validées', '#881337', 'history') +
+      '<div class="mh-kpi" style="--k:#2563eb" onclick="MaintenanceHub.go(\'recurring\')"><b>🔁</b><span>Suivi Récurrent</span></div>' +
+      '<div class="mh-kpi" style="--k:#7c3aed" onclick="MaintenanceHub.go(\'ai_parts\')"><b>🧠</b><span>Pièces &amp; Modales IA</span></div>' +
       '</div><div class="mh-tabs">' +
       tab('pending', 'fa-inbox', 'À valider', c.pending, c.pending > 0) +
-      tab('history', 'fa-clock-rotate-left', 'Historique & DA (.docx)', c.readyDa, false, 'grenat') +
-      tab('recurring', 'fa-repeat', 'Règles Récurrentes & Anomalies', 0, false) +
-      tab('ai_parts', 'fa-brain', 'Pièces & Modales IA', 0, false) +
-      tab('truck', 'fa-truck', 'Fiche camion') +
-      tab('todo', 'fa-oil-can', 'État Flotte') +
+      tab('history', 'fa-clock-rotate-left', 'Historique Interventions', c.readyDa, false, 'grenat') +
+      tab('recurring', 'fa-repeat', 'Suivi Récurrent', 0, false) +
+      tab('ai_parts', 'fa-brain', 'Pièces IA', 0, false) +
+      tab('truck', 'fa-truck', 'Fiche Camion') +
       '</div>';
     if (S.error) h += '<div class="mh-insight bad">Erreur de chargement : ' + esc(S.error) + '</div>';
     if (S.view === 'todo') h += viewTodo();
@@ -4982,49 +4984,72 @@
     var el = document.getElementById(R.targetMount);
     if (!el) return;
     if (R.loading && !R.data) {
-      el.innerHTML = '<div style="padding:32px;text-align:center;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i> Chargement des règles récurrentes & anomalies…</div>';
+      el.innerHTML = '<div style="padding:28px;text-align:center;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i> Chargement du suivi récurrent…</div>';
       return;
     }
     var d = R.data || {};
-    if (d.error) { el.innerHTML = '<div style="padding:18px;border-radius:12px;background:rgba(239,68,68,.1);color:#dc2626">❌ ' + esc(d.error) + '</div>'; return; }
-    var k = d.kpi || {};
-    var catPill = function (v, l) {
-      var on = R.cat === v;
-      return '<button class="rr-root-btn' + (on ? ' on' : '') + '" onclick="RecurringRulesUI.setCat(\'' + v + '\')" style="padding:6px 12px;border-radius:999px;border:1.5px solid ' + (on ? '#1d4ed8' : 'var(--border)') + ';background:' + (on ? '#1d4ed8' : 'var(--bg-surface)') + ';color:' + (on ? '#fff' : 'var(--text-primary)') + ';font-size:12px;font-weight:700;cursor:pointer">' + l + '</button>';
-    };
+    if (d.error) { el.innerHTML = '<div style="padding:16px;border-radius:12px;background:rgba(239,68,68,.1);color:#dc2626">❌ ' + esc(d.error) + '</div>'; return; }
+    var rules = d.rules || [];
+    var hasSysDefaults = rules.some(function (r) { return r.createdBy === 'System'; });
+    var head = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">' +
+      '<div style="display:flex;gap:7px;flex-wrap:wrap">' +
+        '<button type="button" onclick="RecurringRulesUI.openRuleModal()" style="padding:8px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;font-weight:800;font-size:12px;cursor:pointer"><i class="fa-solid fa-plus"></i> Créer une Règle</button>' +
+        (rules.length ? '<button type="button" onclick="RecurringRulesUI.openLogModal()" style="padding:8px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#059669,#10b981);color:#fff;font-weight:800;font-size:12px;cursor:pointer"><i class="fa-solid fa-check-double"></i> Enregistrer Fait</button>' : '') +
+        (rules.length ? '<button type="button" class="rr-root-btn" onclick="RecurringRulesUI.exportExcel()" style="padding:8px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel</button>' : '') +
+        (hasSysDefaults ? '<button type="button" onclick="RecurringRulesUI.purgeDefaults()" style="padding:8px 12px;border-radius:9px;border:1px solid rgba(239,68,68,.35);background:rgba(239,68,68,.08);color:#dc2626;font-weight:700;font-size:12px;cursor:pointer" title="Supprimer les exemples créés automatiquement">🧹 Effacer exemples auto</button>' : '') +
+        '<button type="button" onclick="if(window.FleetAIChat)FleetAIChat.openWithPrompt(\'Aide-moi à gérer mes règles récurrentes et vérifier les anomalies.\')" style="padding:8px 12px;border-radius:9px;border:none;background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-robot"></i> IA</button>' +
+      '</div>' +
+      (rules.length ? '<input id="rrSearchInput" placeholder="🔍 Filtrer camion ou règle…" value="' + esc(R.search) + '" oninput="RecurringRulesUI.setSearch(this.value)" style="padding:7px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;min-width:210px">' : '') +
+      '</div>';
+
+    if (!rules.length) {
+      el.innerHTML = head + '<div style="padding:34px 20px;text-align:center;background:var(--bg-elevated);border:1.5px dashed var(--border);border-radius:14px">' +
+        '<div style="font-size:32px;margin-bottom:8px">🔁</div>' +
+        '<div style="font-size:15px;font-weight:800;color:var(--text-primary);margin-bottom:4px">Aucune règle récurrente configurée</div>' +
+        '<div style="font-size:12.5px;color:var(--text-muted);max-width:460px;margin:0 auto 14px">Créez uniquement les suivis qui vous intéressent (ex: Pneus tous les 70 000 km, Graissage tous les 15 jours, Visites d\'une zone…). Les compteurs démarrent à <b>0</b> dès la création (aucun faux retard !).</div>' +
+        '<button type="button" onclick="RecurringRulesUI.openRuleModal()" style="padding:10px 20px;border-radius:10px;border:none;background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;font-weight:800;font-size:13px;cursor:pointer">➕ Créer ma première règle</button>' +
+      '</div>';
+      return;
+    }
+
+    var rulesStrip = '<div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:12px">' + rules.map(function (r) {
+      var tm = TRIG_META[r.triggerType] || TRIG_META.km;
+      var rDue = (d.alerts || []).filter(function (a) { return a.ruleId === r.ruleId && a.status !== 'ok'; }).length;
+      return '<div style="min-width:230px;flex:0 0 auto;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid ' + esc(r.color || '#2563eb') + ';border-radius:11px;padding:10px 12px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px">' +
+          '<b style="font-size:12.5px;color:var(--text-primary)">' + esc(r.icon || '🔁') + ' ' + esc(r.name) + '</b>' +
+          (rDue ? '<span style="background:#dc2626;color:#fff;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800">' + rDue + '</span>' : '<span style="background:#059669;color:#fff;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800">OK</span>') +
+        '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin:4px 0 8px">Tous les <b>' + fmtN(r.intervalValue) + ' ' + tm.short + '</b>' + (r.targetZoneName ? ' · 📍 ' + esc(r.targetZoneName) : '') + ' · ' + (r.scope === 'specific' ? ((r.truckNames || []).length + ' camion(s)') : 'Toute la flotte') + '</div>' +
+        '<div style="display:flex;gap:5px">' +
+          '<button type="button" onclick="RecurringRulesUI.openLogModal(\'' + esc(r.ruleId) + '\')" style="flex:1;padding:4px 8px;border-radius:6px;border:none;background:#059669;color:#fff;font-weight:700;font-size:11px;cursor:pointer">✓ Fait</button>' +
+          '<button type="button" class="rr-root-btn" onclick="RecurringRulesUI.openRuleModal(\'' + esc(r.ruleId) + '\')" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-surface);font-size:11px;cursor:pointer">✏️</button>' +
+          '<button type="button" onclick="RecurringRulesUI.deleteRule(\'' + esc(r.ruleId) + '\')" style="padding:4px 8px;border-radius:6px;border:1px solid rgba(239,68,68,.3);background:rgba(239,68,68,.08);color:#dc2626;font-size:11px;cursor:pointer">🗑️</button>' +
+        '</div></div>';
+    }).join('') + '</div>';
+
     var subBtn = function (v, l) {
       var on = R.sub === v;
-      return '<button class="rr-root-btn' + (on ? ' on' : '') + '" onclick="RecurringRulesUI.setSub(\'' + v + '\')" style="padding:7px 14px;border-radius:10px;border:1.5px solid ' + (on ? '#1e3a8a' : 'var(--border)') + ';background:' + (on ? 'linear-gradient(135deg,#1e3a8a,#1d4ed8)' : 'var(--bg-surface)') + ';color:' + (on ? '#fff' : 'var(--text-primary)') + ';font-size:12px;font-weight:700;cursor:pointer">' + l + '</button>';
+      return '<button type="button" class="rr-root-btn' + (on ? ' on' : '') + '" onclick="RecurringRulesUI.setSub(\'' + v + '\')" style="padding:6px 13px;border-radius:9px;border:1.5px solid ' + (on ? '#1e3a8a' : 'var(--border)') + ';background:' + (on ? 'linear-gradient(135deg,#1e3a8a,#1d4ed8)' : 'var(--bg-surface)') + ';color:' + (on ? '#fff' : 'var(--text-primary)') + ';font-size:12px;font-weight:700;cursor:pointer">' + l + '</button>';
     };
-    var pillsHtml = R.context === 'transport'
-      ? (catPill('transport_hub', '🚛 Tout Transport & Zones') + catPill('zones', '📍 Visites Zones') + catPill('transport', '🚛 Missions & Sécurité') + catPill('papers', '📄 Papiers') + catPill('all', '🌐 Toute l\'App'))
-      : (catPill('maintenance_hub', '🔧 Tout Maintenance') + catPill('maintenance', '🔧 Mécanique / Pneus') + catPill('fuel', '⛽ Carburant / Filtres'));
-    var head = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">' +
-      '<div style="display:flex;gap:6px;flex-wrap:wrap">' + pillsHtml + '</div>' +
-      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-        '<button onclick="RecurringRulesUI.openRuleModal()" style="padding:8px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-plus"></i> Nouvelle Règle</button>' +
-        '<button onclick="RecurringRulesUI.openLogModal()" style="padding:8px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#059669,#10b981);color:#fff;font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-check-double"></i> Enregistrer Changement</button>' +
-        '<button class="rr-root-btn" onclick="RecurringRulesUI.exportExcel()" style="padding:8px 14px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:700;font-size:12px;cursor:pointer"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Export Excel</button>' +
-      '</div></div>';
-
-    var kpiBar = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px">' +
-      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #dc2626"><div style="font-size:22px;font-weight:900;color:#dc2626">' + (k.overdueCount || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">🔴 Dépassés</div></div>' +
-      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #f59e0b"><div style="font-size:22px;font-weight:900;color:#d97706">' + (k.warningCount || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">🟠 Bientôt dus</div></div>' +
-      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #ef4444"><div style="font-size:22px;font-weight:900;color:#ef4444">' + (k.earlyAnomalies || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">⚠️ Usure prématurée</div></div>' +
-      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #ea580c"><div style="font-size:22px;font-weight:900;color:#ea580c">' + (k.lateAnomalies || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">⏱️ Changements tardifs</div></div>' +
-      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #059669"><div style="font-size:22px;font-weight:900;color:#059669">' + (k.normalLogs || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">🟢 Conformes norme</div></div>' +
-      '<div style="padding:12px;border-radius:12px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid #2563eb"><div style="font-size:22px;font-weight:900;color:#2563eb">' + (k.activeRules || 0) + '</div><div style="font-size:11px;font-weight:700;color:var(--text-muted)">🔁 Règles actives</div></div>' +
+    var tabs = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">' +
+      subBtn('alerts', '📋 Suivi par Camion (' + ((d.alerts || []).length) + ')') +
+      subBtn('anomalies', '📊 Historique & Anomalies (' + ((d.logs || []).length) + ')') +
       '</div>';
 
-    var tabs = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">' +
-      subBtn('alerts', '🚨 Alertes & Échéances (' + ((d.dueAlerts || []).length) + ')') +
-      subBtn('anomalies', '📊 Théorique vs Réel & Anomalies (' + ((d.logs || []).length) + ')') +
-      subBtn('rules', '⚙️ Catalogue Règles (' + ((d.rules || []).length) + ')') +
-      '<span style="flex:1"></span>' +
-      '<input placeholder="Filtrer camion ou règle…" value="' + esc(R.search) + '" oninput="RecurringRulesUI.setSearch(this.value)" style="padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;min-width:200px">' +
-      '</div>';
-
-    el.innerHTML = head + kpiBar + tabs + renderSubBody(d);
+    el.innerHTML = head + rulesStrip + tabs + '<div id="rrBodyWrap">' + renderSubBody(d) + '</div>';
+  }
+  function updateBodyOnly() {
+    var b = document.getElementById('rrBodyWrap');
+    if (b && R.data) b.innerHTML = renderSubBody(R.data);
+  }
+  async function purgeDefaults() {
+    if (!confirm('Supprimer toutes les règles par défaut créées automatiquement ? (Vos propres règles sont conservées)')) return;
+    var r = await fetch(apiBase() + '/api/recurring/purge-defaults', { method: 'POST' });
+    var j = await r.json();
+    if (!r.ok) return notify(j.error || 'Erreur', 'error');
+    notify('🧹 ' + (j.deletedCount || 0) + ' règle(s) auto supprimée(s) !', 'success');
+    load();
   }
 
   function renderSubBody(d) {
@@ -5421,7 +5446,8 @@
     refresh: function () { load(); },
     setCat: function (c) { R.cat = c; load(); },
     setSub: function (s) { R.sub = s; render(); },
-    setSearch: function (q) { R.search = q; render(); },
+    setSearch: function (q) { R.search = q; updateBodyOnly(); },
+    purgeDefaults: purgeDefaults,
     openRuleModal: openRuleModal, saveRule: saveRule, deleteRule: deleteRule,
     applyPreset: function (idx) {
       var p = RULE_PRESETS[idx]; if (!p || !R.modal) return;

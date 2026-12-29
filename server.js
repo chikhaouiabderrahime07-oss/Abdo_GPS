@@ -4191,6 +4191,7 @@ app.get('/api/settings', checkAccess, (req, res) => {
   delete safeCopy.appAccessPassword;
   delete safeCopy.geminiApiKey;
   delete safeCopy.geminiApiKeys;
+  delete safeCopy.openRouterApiKey;
   delete safeCopy.superuserSessions;
   if (safeCopy.emailAlerts) safeCopy.emailAlerts = emailAlerts.sanitizeForClient(safeCopy.emailAlerts);
   res.json(safeCopy);
@@ -4204,6 +4205,7 @@ app.post('/api/settings', checkAccess, superuserAuth.requireSuperuser, async (re
   const prevAppPassAt = SYSTEM_SETTINGS.appPasswordUpdatedAt;
   const prevGeminiKey = SYSTEM_SETTINGS.geminiApiKey;
   const prevGeminiKeys = SYSTEM_SETTINGS.geminiApiKeys;
+  const prevOpenRouterKey = SYSTEM_SETTINGS.openRouterApiKey;
   const prevGeminiModel = SYSTEM_SETTINGS.geminiModel;
   const prevGeminiFallback = SYSTEM_SETTINGS.geminiAutoFallback;
   const prevSuSessions = SYSTEM_SETTINGS.superuserSessions;
@@ -4212,6 +4214,7 @@ app.post('/api/settings', checkAccess, superuserAuth.requireSuperuser, async (re
   delete bodyCopy.appAccessPassword;
   delete bodyCopy.geminiApiKey;
   delete bodyCopy.geminiApiKeys;
+  delete bodyCopy.openRouterApiKey;
   delete bodyCopy.superuserSessions;
   SYSTEM_SETTINGS = { ...SYSTEM_SETTINGS, ...bodyCopy };
   if (prevEmailAlerts) SYSTEM_SETTINGS.emailAlerts = prevEmailAlerts;
@@ -4219,6 +4222,7 @@ app.post('/api/settings', checkAccess, superuserAuth.requireSuperuser, async (re
   if (prevAppPassAt) SYSTEM_SETTINGS.appPasswordUpdatedAt = prevAppPassAt;
   if (prevGeminiKey) SYSTEM_SETTINGS.geminiApiKey = prevGeminiKey;
   if (prevGeminiKeys) SYSTEM_SETTINGS.geminiApiKeys = prevGeminiKeys;
+  if (prevOpenRouterKey) SYSTEM_SETTINGS.openRouterApiKey = prevOpenRouterKey;
   if (prevGeminiModel && !SYSTEM_SETTINGS.geminiModel) SYSTEM_SETTINGS.geminiModel = prevGeminiModel;
   if (prevGeminiFallback !== undefined && SYSTEM_SETTINGS.geminiAutoFallback === undefined) SYSTEM_SETTINGS.geminiAutoFallback = prevGeminiFallback;
   if (prevSuSessions) SYSTEM_SETTINGS.superuserSessions = prevSuSessions;

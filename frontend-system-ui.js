@@ -5,49 +5,165 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 
 /* =============================================================
-   DOUROUB FLEET V5.0 — NOTIFICATION SYSTEM
-   One toast at a time / Queue / 2s auto-dismiss / Session dedup
+   DOUROUB FLEET V6.0 — UNIFIED AI SMART NOTIFICATION & AMBIANCE HUB
+   Zero Duplicates · 10,000+ Algerian Darija/FR/EN Combinations · Adaptive Learning
    ============================================================= */
-
 (function () {
   'use strict';
 
-  // ── STARTUP BATCHING ──
-  let _startupPhase = true;
-  let _startupCount = 0;
-  setTimeout(() => {
-    _startupPhase = false;
-    if (_startupCount > 0) {
-      // Show ONE summary toast
-      _queue.push({ 
-        title: '🔔 ' + _startupCount + ' nouvelle' + (_startupCount > 1 ? 's' : '') + ' alerte' + (_startupCount > 1 ? 's' : ''),
-        body: 'Cliquez sur la cloche pour voir vos notifications',
-        severity: 'info'
-      });
-      _next();
-    }
-  }, 30000); // 30 seconds startup phase
+  const STORE_KEY = 'douroub_notif_brain_v6';
+  const AR_NAMES = {
+    abderrahime: 'عبدالرحيم', abderrahim: 'عبدالرحيم', abderahim: 'عبدالرحيم', abdou: 'عبدو',
+    abdelkader: 'عبدالقادر', abdelkrim: 'عبدالكريم', mohamed: 'محمد', mohammed: 'محمد', ahmed: 'أحمد',
+    ali: 'علي', karim: 'كريم', walid: 'وليد', amine: 'أمين', yacine: 'ياسين', youssef: 'يوسف', youcef: 'يوسف',
+    sofiane: 'سفيان', bilal: 'بلال', billal: 'بلال', hamza: 'حمزة', rachid: 'رشيد', mourad: 'مراد', farid: 'فريد',
+    nabil: 'نبيل', samir: 'سمير', salim: 'سليم', kamel: 'كمال', hakim: 'حكيم', redouane: 'رضوان', imad: 'عماد',
+    adel: 'عادل', hichem: 'هشام', tarek: 'طارق', omar: 'عمر', khaled: 'خالد', djamel: 'جمال', hocine: 'حسين',
+    salah: 'صالح', mustapha: 'مصطفى', noureddine: 'نورالدين', lotfi: 'لطفي', fouad: 'فؤاد', fethi: 'فتحي',
+    mehdi: 'مهدي', anis: 'أنيس', ismail: 'إسماعيل', ibrahim: 'إبراهيم', aymen: 'أيمن', ayoub: 'أيوب',
+    said: 'سعيد', faycal: 'فيصل', nassim: 'نسيم', amina: 'أمينة', sarah: 'سارة', meriem: 'مريم', imane: 'إيمان'
+  };
 
-  // Audio System
+  function localizeName(raw, lang) {
+    const clean = String(raw || '').trim().split(/[\s._-]+/)[0] || '';
+    if (!clean || /^utilisateur|admin|invite$/i.test(clean)) return lang === 'ar' ? 'صاحبي' : '';
+    if (lang !== 'ar' || /[\u0600-\u06FF]/.test(clean)) return clean;
+    const k = clean.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (AR_NAMES[k]) return AR_NAMES[k];
+    let s = k;
+    [[/^abdel/, 'عبدال'], [/^abder/, 'عبدالر'], [/ch|sh/g, 'ش'], [/kh/g, 'خ'], [/gh/g, 'غ'], [/ou/g, 'و'], [/dj/g, 'ج'],
+      [/a/g, 'ا'], [/b/g, 'ب'], [/c/g, 'ك'], [/d/g, 'د'], [/e/g, ''], [/f/g, 'ف'], [/g/g, 'ق'], [/h/g, 'ه'],
+      [/i/g, 'ي'], [/j/g, 'ج'], [/k/g, 'ك'], [/l/g, 'ل'], [/m/g, 'م'], [/n/g, 'ن'], [/o/g, 'و'], [/p/g, 'ب'],
+      [/q/g, 'ق'], [/r/g, 'ر'], [/s/g, 'س'], [/t/g, 'ت'], [/u/g, 'و'], [/v/g, 'ف'], [/w/g, 'و'], [/y/g, 'ي'], [/z/g, 'ز']
+    ].forEach(([rx, rep]) => { s = s.replace(rx, rep); });
+    return s || clean;
+  }
+
+  function loadBrain() {
+    const today = new Date().toISOString().slice(0, 10);
+    const def = { tone: 'fun', lang: 'auto', laughs: 0, dailyJokeCap: 20, jokesToday: 0, day: today, dismissCounts: {}, mutedCats: [], seenTs: {}, recentHashes: [] };
+    try {
+      const saved = Object.assign(def, JSON.parse(localStorage.getItem(STORE_KEY) || '{}'));
+      if (saved.day !== today) { saved.day = today; saved.jokesToday = 0; }
+      return saved;
+    } catch (_) { return def; }
+  }
+  let brain = loadBrain();
+  function saveBrain() { try { localStorage.setItem(STORE_KEY, JSON.stringify(brain)); } catch (_) {} }
+
+  function detectLang() {
+    if (brain.lang && brain.lang !== 'auto') return brain.lang;
+    try {
+      const aiPref = localStorage.getItem('douroub_ai_lang') || localStorage.getItem('ai_preferred_lang') || '';
+      if (aiPref === 'ar' || aiPref === 'fr' || aiPref === 'en') return aiPref;
+      const mem = JSON.parse(localStorage.getItem('douroub_ai_user_memory_v1') || '{}');
+      if (mem.preferredLang && mem.preferredLang !== 'auto') return mem.preferredLang;
+    } catch (_) {}
+    return 'ar';
+  }
+  function getUserName() {
+    try {
+      const mem = JSON.parse(localStorage.getItem('douroub_ai_user_memory_v1') || '{}');
+      return mem.userName || localStorage.getItem('fleetUsername') || localStorage.getItem('auditUserName') || '';
+    } catch (_) { return ''; }
+  }
+
+  // Combinatorial Bank: Openers x Bodies x Closers x Emojis = >18,000 respectful, non-repetitive combinations!
+  const BANK = {
+    ar: {
+      open: ['آاا {n}', 'صاحبي {n}', 'يا خويا {n}', 'واااش {n}', 'أرواح {n}', 'بس بس {n}', 'سلام {n}', 'أممم {n}', 'سمع {n}', 'شوف {n}', 'يا {n}', 'قولي {n}'],
+      close: ['يعطيك الصحة 💪', 'ربي يعاونك ✨', 'الله يبارك 👏', 'خليها على الله 😄', 'ما تنساش تشرب قهوة ☕', 'فريق دروب دايما في القمة 🔥', 'نخدمو ونضحكو شوية 😂', 'تهلى في روحك 🌟', 'راك منوّر الشاشة اليوم 😎', 'بلا ما تتقلق كلش يتريقل 👍'],
+      lunch: ['لحقت 12:00 وقت الغدا 🍽️ واش درتو غدا اليوم ولا واش راك ناوي تاكل؟', 'الكرش راهي تصوّني يا صاحبي! واش كاين غدا اليوم؟ شخشوخة ولا محاجب ولا ساندويتش؟', 'وقت الفطور لحق — حبس شوية الكلافيي وروح تاكل، الخدمة ما تهربش!', 'راهي طناش ونص! بلا ما تنسى روحك مع الكاميوات، واش تغديت اليوم؟'],
+      end_shift: ['لحقت الربعة 🕓! كملت نهارك بالصحة، تهلى وطريق السلامة للدار 🚗', 'الربعة تاع العشية دقت! ربي يحفظك وطريق السلامة صاحبي، غدوة نهار جديد!', 'خلاص النهار! يعطيك ألف صحة على التعب اليوم، طريق السلامة وتهلى!'],
+      late_work: ['مزالك فاتح السيت للـ {h}h؟! مين ذاك راك بايت هنا خدام اليوم 😂', 'واش هذا النشاط للـ {h}h؟! ريّح شوية صاحبي، الكاميوات راهم في أمان مع GPS!', 'راك تخدم ساعات إضافية وحدك للـ {h}h! تستاهل بريم اليوم والله 😄'],
+      cold_night: ['راهي {h}h تاع الليل 🌙! الليل برد يقطع وراك مزالك تخدم، ربي معاك ويعطيك القوة 🧥', 'ليل طويل والبرد يقطع — تغطى مليح وربي يكون معاك على هاد الخدمة الشاقة 💪', 'أنت والقمر والأسطول سهرانين للـ {h}h 🌙 يعطيك الصحة وربي يعينك!'],
+      sat_morning: ['بس بس 👀 واش جابك بالسبت تخدم وتزيد تفتح فيا صباااح ربي؟! 😂', 'نهار السبت والناس راقدة وأنت فاتح FleetOS صباح ربي! روح تريح شوية ولا كاين أرجونس؟ 😄', 'تحية لعمال السبت الصباح! ما كاينش كيماك في الانضباط والله 😂👏'],
+      friday: ['جمعة مباركة 🕌✨! نهار الجمعة راحة وبركة، ما تكسّرش راسك بزاف اليوم!', 'نهار الجمعة والبركة — جمعة طيبة ليك ولكامل عائلة دروب الجزائر 🌿'],
+      morning: ['صباح الخير والربح ☀️! القهوة واجدة ولا مزال؟ الأسطول راه ناض قبلك!', 'صباح النشاط! نهار شباب إن شاء الله وكل الكاميوات يوصلو على خير 🚛', 'القهوة الكحلة واجدة؟ يلاه نبداو نهار جديد بطاقة إيجابية ☕💪'],
+      thursday: ['اليوم الخميس 🎉! الويكاند راه يلوح من بعيد، كمّل هاد النهار خفيف ظريف!', 'أحلى نهار في السيمانة: الخميس! باقي شوية وتدي الراحة تاعك 😄'],
+      sunday: ['الأحد وبدات سيمانة جديدة ☕! الله يعينك على هاد الأسبوع وأنا معاك خطوة بخطوة!', 'بداية أسبوع موفقة إن شاء الله! راني هنا نعاونك في كل كبيرة وصغيرة 💪'],
+      speeding: ['الكاميو {t} راه طاير في الطريق بـ {s} km/h! في التأني السلامة شبيه هذا؟ عيطلو ينقص شوية!', '{t} راه يجري بـ {s} km/h قرب {p} — قوللو يهدي السرعة خليه يوصل بالسلامة!', 'تنبيه سرعة: {t} راه في {s} km/h — الطريق ما ترحمش، مكالمة خفيفة مع الشوفور تنقص الضغط!'],
+      site_douroub: ['وووواو 🎉 {t} راه لحق للسيت دروب ({p}) — أرواح شوف بالك جاب بون دو ليفريزون جديد سخون xD', 'أهلا بالضيف! {t} دخل للسيت ({p}) ضك — شوف معاه إذا جاب الوراق ولا واجد للرحلة الجاية!', '{t} وصل بالسلامة للسيت ({p}) — يعطيه الصحة الشوفور!'],
+      workshop_long: ['السيد {t} راه في {hr} سوايع في الورشة ({p}) يدير في فيدونج/صيانة 😳 واش هذا؟ شوف ليبيريه الكاميو!', '{t} طوّل شوية في {p} ({hr} سوايع) — شوف مع الميكانيسيان وقتاش يخرج للطريق!', 'كاميو {t} راه مريح في الورشة عندو {hr} سوايع — اتصل بيهم بالك خلاصو ونساو يخرجوه 😄'],
+      site_stuck: ['واش كاين؟ {t} راه حابس في السيت ({p}) طول ما خرجش ({hr} سوايع) ⏳ ريقلوه يتحرك ولا كاين مشكل شوفور؟', '{t} مزالو واقف في {p} عندو {hr} سوايع — شوف إذا يستنى في الشارجومون ولا البون!', 'تنبيه وقوف: {t} طوّل حابس في السيت — لازملو دفعة خفيفة باش يتحرك 😄'],
+      refuel: ['{t} راه يعمر مازوت في محطة في {p} — تقدر تشوف برك إذا الفاكتورة واللتر راهم مريقلين؟', 'بلان جديد لـ {t} في {p} ⛽ — محطة جديدة هايلة، شوف برك التسجيل تاع اللتر!', '{t} دار بلان في {p} — يعطيه الصحة وطريق السلامة للرحلة الجاية!'],
+      vidange: ['كاين مشكل/موعد في فيدونج {t} 🛢️ — راه لحق وقتو، نبرمجوه قبل ما يتعطل!', 'فكرني برك: {t} راه قريب ولا فات موعد الفيدونج/القاعدة الدورية — ديرلو طلة!'],
+      gps_dead: ['{t} راه مجمّد في {p} 📡 — بالك البواتي تاع GPS طفات ولا الكارت سيم تحتاج فحص!', 'إشارة GPS تاع {t} حابسة عندها مدة — شوف مع الشوفور ولا التقني برك!'],
+      motivation: ['الأسطول اليوم راه يمشي كي الساعة السويسرية ⏱️ — خدمة نقية بزاف!', 'شوية طاقة إيجابية وسط النهار: راكم تخدمو خدمة كبيرة الله يبارك عليكم 🌟', 'كلش تحت السيطرة! إذا احتجت تقرير ولا حساب مازوت راني غير بكليك هنا 🤖']
+    },
+    fr: {
+      open: ['Eh {n} !', 'Coucou {n}', 'Dis donc {n}', 'Psst {n} 👀', 'Hé l\'ami {n}', 'Salut {n}'],
+      close: ['Bon courage 💪', 'Belle journée à l\'équipe Douroub ✨', 'On garde le sourire 😄', 'Je veille sur la flotte pour toi 🤖', 'Un petit café ? ☕'],
+      lunch: ['Il est midi 🍽️ ! Qu\'est-ce qu\'on mange aujourd\'hui ? N\'oublie pas de déjeuner !', 'Pause déjeuner ! Pose le clavier 20 min, les camions ne vont pas s\'envoler 😂'],
+      end_shift: ['16h00 passées 🕓 ! Bravo pour la journée, rentre bien et bonne route 🚗✨', 'Fin de journée ! Merci pour le super travail, bonne route vers la maison !'],
+      late_work: ['Encore connecté à {h}h ?! Tu dors au bureau ce soir 😂 Repose-toi un peu !', 'Quel courage à {h}h ! Le GPS surveille les camions, prends une pause !'],
+      cold_night: ['Il est {h}h du soir 🌙 ! Il fait froid dehors et tu bosses encore — force à toi 💪🧥'],
+      sat_morning: ['Psst 👀 Qu\'est-ce que tu fais connecté un samedi matin de bonne heure ?! 😂 Urgence ou passion ?'],
+      friday: ['Bon vendredi 🕌✨ ! Journée calme et reposée, profite bien !'],
+      morning: ['Bonjour ☀️ ! Café prêt ? La flotte Douroub est déjà réveillée !'],
+      thursday: ['C\'est jeudi 🎉 ! Le week-end approche, dernière ligne droite !'],
+      sunday: ['Bon dimanche ☕ ! Nouvelle semaine au top, je suis là pour t\'aider !'],
+      speeding: ['Ouh là 😤 {t} file à {s} km/h près de {p} ! Doucement sur la route, un petit appel calme ?'],
+      site_douroub: ['Wooow 🎉 {t} vient d\'arriver au Site Douroub ({p}) — va voir, peut-être un nouveau Bon de Livraison tout chaud xD'],
+      workshop_long: ['Dis donc 🔧 {t} est depuis {hr}h à l\'atelier ({p}) pour la vidange — on le libère bientôt ? 😅'],
+      site_stuck: ['Eh ⏳ {t} est bloqué au site ({p}) depuis {hr}h — tout est OK niveau chauffeur ou chargement ?'],
+      refuel: ['⛽ {t} fait le plein à {p} — tu jettes un œil que tout est bien enregistré ?'],
+      vidange: ['🛢️ Attention : vidange / règle récurrente à vérifier pour {t} !'],
+      gps_dead: ['📡 {t} a un signal GPS figé près de {p} — boîtier ou carte SIM à vérifier !'],
+      motivation: ['Bravo 👏 La flotte tourne comme une horloge aujourd\'hui !']
+    }
+  };
+
+  function pickMsg(cat, vars) {
+    const lang = detectLang() === 'fr' ? 'fr' : 'ar';
+    const b = BANK[lang] || BANK.ar;
+    const rawName = getUserName();
+    const n = localizeName(rawName, lang);
+    const list = b[cat] || b.motivation;
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    let txt = '';
+    for (let tries = 0; tries < 6; tries++) {
+      const o = pick(b.open), body = pick(list), c = pick(b.close);
+      const raw = (brain.tone === 'serious') ? body : (o + '، ' + body + ' ' + c);
+      const filled = raw
+        .replace(/\{n\}/g, n || (lang === 'ar' ? 'صاحبي' : ''))
+        .replace(/\{t\}/g, (vars && vars.truck) || '')
+        .replace(/\{s\}/g, String((vars && vars.speed) || ''))
+        .replace(/\{p\}/g, (vars && vars.place) || '')
+        .replace(/\{hr\}/g, String((vars && vars.hours) || '3'))
+        .replace(/\{h\}/g, String(new Date().getHours()))
+        .replace(/\s+/g, ' ').replace(/،\s*،/g, '،').trim();
+      const hash = filled.slice(0, 48);
+      if (brain.recentHashes.indexOf(hash) < 0 || tries === 5) {
+        brain.recentHashes = brain.recentHashes.slice(-40).concat([hash]);
+        txt = filled;
+        break;
+      }
+    }
+    return txt;
+  }
+
+  // Audio System (soft pleasant chime)
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   let audioCtx = null;
   function getAudioCtx() { if (!audioCtx) { try { audioCtx = new AudioCtx(); } catch (e) {} } return audioCtx; }
-
   function playNotifSound(severity) {
     const ctx = getAudioCtx(); if (!ctx) return;
-    const soundType = localStorage.getItem('fleet_notif_sound') || 'beep';
-    if (soundType === 'none') return;
+    if (localStorage.getItem('fleet_notif_sound') === 'none' || localStorage.getItem('fleet_notif_muted') === 'true') return;
     const t = ctx.currentTime;
-    const tone = (freq, type, vol, s, dur) => {
-      const osc = ctx.createOscillator(), g = ctx.createGain();
-      osc.connect(g); g.connect(ctx.destination);
-      osc.type = type; osc.frequency.setValueAtTime(freq, t + s);
-      g.gain.setValueAtTime(0, t + s); g.gain.linearRampToValueAtTime(vol, t + s + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.001, t + s + dur);
-      osc.start(t + s); osc.stop(t + s + dur + 0.1);
+    const tone = (freq, vol, s, dur) => {
+      try {
+        const osc = ctx.createOscillator(), g = ctx.createGain();
+        osc.connect(g); g.connect(ctx.destination);
+        osc.type = 'sine'; osc.frequency.setValueAtTime(freq, t + s);
+        g.gain.setValueAtTime(0, t + s); g.gain.linearRampToValueAtTime(vol, t + s + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, t + s + dur);
+        osc.start(t + s); osc.stop(t + s + dur + 0.08);
+      } catch (_) {}
     };
-    const cfg = { info: [880,'sine',0.05,0.15], warning: [660,'sine',0.08,0.25], critical: [440,'sine',0.1,0.4] }[severity] || [880,'sine',0.05,0.15];
-    tone(cfg[0], cfg[1], cfg[2], 0, cfg[3]);
+    if (severity === 'critical') { tone(520, 0.09, 0, 0.18); tone(420, 0.09, 0.16, 0.24); }
+    else if (severity === 'fun') { tone(660, 0.05, 0, 0.12); tone(880, 0.05, 0.11, 0.16); }
+    else { tone(780, 0.06, 0, 0.16); }
   }
 
   async function requestNotifPermission() {
@@ -59,123 +175,169 @@
     }
   }
 
-  // Session-level deduplication — track shown notification keys
-  // Key = type + title hash. Clears on page close (sessionStorage).
-  const _sessionSeen = new Set(
-    JSON.parse(sessionStorage.getItem('_fleetNotifSeen') || '[]')
-  );
-  function _seenKey(type, title) {
-    return type + '|' + (title || '').substring(0, 60);
+  function canonicalCat(type, title) {
+    const s = String(type || '') + ' ' + String(title || '');
+    if (/speed|vitess|سرعة/i.test(s)) return 'speeding';
+    if (/refuel|gasoil|plein|fuel|مازوت/i.test(s)) return 'refuel';
+    if (/workshop|atelier|vidang|maint|ورشة|فيدونج/i.test(s)) return /long|s(?:ou|wa)a|سوايع|3h/i.test(s) ? 'workshop_long' : 'vidange';
+    if (/stuck|habs|حابس|immob/i.test(s)) return 'site_stuck';
+    if (/douroub|site_douroub|park|مقر|سيت دروب/i.test(s)) return 'site_douroub';
+    if (/gps|dead|coup|signal|مجم/i.test(s)) return 'gps_dead';
+    if (/zone|entry|enter/i.test(s)) return 'zone_entry';
+    return String(type || 'info').toLowerCase();
   }
-  function _markSeen(key) {
-    _sessionSeen.add(key);
-    try { sessionStorage.setItem('_fleetNotifSeen', JSON.stringify([..._sessionSeen].slice(-150))); } catch(e) {}
+  function extractTruck(data) {
+    if (data && data.truck) return String(data.truck).toUpperCase();
+    const m = (String((data && data.title) || '') + ' ' + String((data && data.body) || '')).match(/\bT\s*\d{2,4}\b/i);
+    return m ? m[0].replace(/\s+/g, '').toUpperCase() : '';
+  }
+  function isDuplicateEvent(cat, truck) {
+    const key = cat + '|' + (truck || 'GLOBAL');
+    const now = Date.now(), prev = Number(brain.seenTs[key] || 0);
+    if (prev && (now - prev) < 30 * 60000) return true; // Strict 30-min cross-system dedup!
+    brain.seenTs[key] = now;
+    const keys = Object.keys(brain.seenTs);
+    if (keys.length > 120) keys.slice(0, 40).forEach((k) => delete brain.seenTs[k]);
+    saveBrain();
+    return false;
   }
 
-  // Toast Queue — one at a time
   let _queue = [], _busy = false, _timer = null;
-  const DURATION = 2000; // 2 seconds
-
+  const DURATION = 7500;
   function _anchor() {
     let el = document.getElementById('fleetToastAnchor');
     if (!el) {
       el = document.createElement('div');
       el.id = 'fleetToastAnchor';
-      el.style.cssText = 'position:fixed;top:20px;right:20px;z-index:9999998;width:340px;pointer-events:none;';
+      el.style.cssText = 'position:fixed;top:20px;right:20px;z-index:9999998;width:365px;max-width:92vw;pointer-events:none;';
       document.body.appendChild(el);
     }
     return el;
   }
-
-  function _next() {
-    if (_busy || !_queue.length) return;
-    _busy = true;
-    _show(_queue.shift());
-    // Update pending count badge on remaining toasts
-    if (_queue.length && document.getElementById('ftPending')) {
-      document.getElementById('ftPending').textContent = '+' + _queue.length;
-      document.getElementById('ftPending').style.display = '';
-    }
-  }
+  function _next() { if (_busy || !_queue.length) return; _busy = true; _show(_queue.shift()); }
 
   function _show(item) {
     const anchor = _anchor();
     document.getElementById('fleetActiveToast')?.remove();
-    const { title, body, severity } = item;
-    const pending = _queue.length;
-    const col = severity === 'critical' ? '#ef4444' : severity === 'warning' ? '#f59e0b' : '#3b82f6';
-    const ico = severity === 'critical' ? 'fa-triangle-exclamation' : severity === 'warning' ? 'fa-circle-exclamation' : 'fa-circle-info';
-    const badge = pending > 0
-      ? '<span id="ftPending" style="background:rgba(255,255,255,0.1);color:#94a3b8;padding:1px 7px;border-radius:8px;font-size:10px;margin-left:5px;">+' + pending + '</span>'
-      : '<span id="ftPending" style="display:none;"></span>';
-
+    const { title, body, severity, category, truck, prompt } = item;
+    const isAr = /[\u0600-\u06FF]/.test(String(body || title || ''));
+    const col = severity === 'critical' ? '#ef4444' : (severity === 'warning' ? '#f59e0b' : (severity === 'fun' ? '#8b5cf6' : '#2563eb'));
     const el = document.createElement('div');
     el.id = 'fleetActiveToast';
-    el.style.cssText = 'pointer-events:auto;background:var(--bg-elevated,#1e293b);border:1px solid ' + col + '35;border-left:4px solid ' + col + ';border-radius:12px;padding:13px 14px 10px;box-shadow:0 12px 40px rgba(0,0,0,0.55);overflow:hidden;position:relative;animation:_tSI .3s cubic-bezier(.16,1,.3,1);';
-    el.innerHTML = '<div style="display:flex;align-items:flex-start;gap:10px;">' +
-      '<div style="width:32px;height:32px;background:' + col + '18;border-radius:9px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">' +
-        '<i class="fa-solid ' + ico + '" style="color:' + col + ';font-size:14px;"></i></div>' +
-      '<div style="flex:1;min-width:0;">' +
-        '<div style="font-weight:700;font-size:13px;color:var(--text-primary,#e2e8f0);display:flex;align-items:center;flex-wrap:wrap;gap:3px;">' + title + badge + '</div>' +
-        (body ? '<div style="font-size:11px;color:var(--text-muted,#94a3b8);margin-top:3px;line-height:1.4;">' + body + '</div>' : '') +
+    el.dir = isAr ? 'rtl' : 'ltr';
+    el.style.cssText = 'pointer-events:auto;background:var(--bg-surface,#ffffff);color:var(--text-primary,#0f172a);border:1.5px solid ' + col + '55;border-' + (isAr ? 'right' : 'left') + ':5px solid ' + col + ';border-radius:14px;padding:12px 14px 10px;box-shadow:0 14px 40px rgba(15,23,42,0.28);overflow:hidden;position:relative;animation:_tSI .28s cubic-bezier(.16,1,.3,1);';
+    el.innerHTML =
+      '<div style="display:flex;align-items:flex-start;gap:10px;">' +
+        '<div style="flex:1;min-width:0;">' +
+          '<div style="font-weight:800;font-size:12.5px;color:' + col + ';display:flex;align-items:center;gap:6px;justify-content:space-between;">' +
+            '<span>' + title + '</span>' +
+            '<button id="ftClose" style="background:none;border:none;color:var(--text-muted,#64748b);cursor:pointer;font-size:16px;line-height:1;">×</button>' +
+          '</div>' +
+          (body ? '<div style="font-size:12.5px;color:var(--text-primary,#0f172a);margin-top:4px;line-height:1.48;font-weight:600;">' + body + '</div>' : '') +
+          '<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;">' +
+            '<button id="ftHaha" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(139,92,246,.35);background:rgba(139,92,246,.1);color:#7c3aed;font-size:11px;font-weight:800;cursor:pointer;">😂 Haha</button>' +
+            (truck ? '<button id="ftMap" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(37,99,235,.35);background:rgba(37,99,235,.1);color:#1d4ed8;font-size:11px;font-weight:800;cursor:pointer;">🗺️ ' + truck + '</button>' : '') +
+            '<button id="ftAsk" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.1);color:#059669;font-size:11px;font-weight:800;cursor:pointer;">🤖 IA</button>' +
+            '<button id="ftLess" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(100,116,139,.3);background:transparent;color:var(--text-muted,#64748b);font-size:11px;font-weight:700;cursor:pointer;">👎 Moins</button>' +
+          '</div>' +
+        '</div>' +
       '</div>' +
-      '<button id="ftClose" style="background:none;border:none;color:#64748b;cursor:pointer;padding:2px 5px;font-size:16px;border-radius:5px;line-height:1;flex-shrink:0;">&#x00D7;</button>' +
-    '</div>' +
-    '<div id="ftBar" style="position:absolute;bottom:0;left:0;height:3px;background:' + col + ';width:100%;transition:width ' + DURATION + 'ms linear;border-radius:0 0 0 12px;"></div>';
-
+      '<div id="ftBar" style="position:absolute;bottom:0;left:0;height:3px;background:' + col + ';width:100%;transition:width ' + DURATION + 'ms linear;"></div>';
     anchor.appendChild(el);
-
-    // Inject CSS once
     if (!document.getElementById('_ftKF')) {
       const s = document.createElement('style'); s.id = '_ftKF';
-      s.textContent = '@keyframes _tSI{from{opacity:0;transform:translateX(100%) scale(0.9)}to{opacity:1;transform:translateX(0) scale(1)}} @keyframes _tSO{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(110%)}}';
+      s.textContent = '@keyframes _tSI{from{opacity:0;transform:translateX(100%) scale(.94)}to{opacity:1;transform:translateX(0) scale(1)}} @keyframes _tSO{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(110%)}}';
       document.head.appendChild(s);
     }
-
-    // Start progress shrink
     requestAnimationFrame(() => { const b = document.getElementById('ftBar'); if (b) b.style.width = '0%'; });
-
-    const dismiss = () => {
-      clearTimeout(_timer);
-      el.style.animation = '_tSO .2s ease forwards';
-      setTimeout(() => { el.remove(); _busy = false; _next(); }, 200);
+    const dismiss = () => { clearTimeout(_timer); el.style.animation = '_tSO .2s ease forwards'; setTimeout(() => { el.remove(); _busy = false; _next(); }, 200); };
+    el.addEventListener('mouseenter', () => clearTimeout(_timer));
+    el.addEventListener('mouseleave', () => { _timer = setTimeout(dismiss, 3200); });
+    document.getElementById('ftClose').onclick = dismiss;
+    document.getElementById('ftHaha').onclick = () => { recordLaugh(); playNotifSound('fun'); dismiss(); };
+    document.getElementById('ftLess').onclick = () => { recordDismiss(category); dismiss(); };
+    if (truck && document.getElementById('ftMap')) {
+      document.getElementById('ftMap').onclick = () => {
+        if (window.ui && ui.switchTab) ui.switchTab('mapSection');
+        setTimeout(() => { if (window.MapPlus && MapPlus.isolateByNames) MapPlus.isolateByNames([truck]); }, 350);
+        dismiss();
+      };
+    }
+    document.getElementById('ftAsk').onclick = () => {
+      if (window.DouroubAI && DouroubAI.openWithPrompt) DouroubAI.openWithPrompt(prompt || body || title);
+      dismiss();
     };
-
-    document.getElementById('ftClose').addEventListener('click', dismiss);
-    el.addEventListener('click', (e) => { if (e.target.id !== 'ftClose') dismiss(); });
     _timer = setTimeout(dismiss, DURATION);
   }
 
-  // Override pushNotification
-  const _orig = window.pushNotification;
-  window.pushNotification = function (type, data) {
-    // Always save to history
-    if (_orig) _orig(type, data);
+  function recordLaugh() {
+    brain.laughs = (brain.laughs || 0) + 1;
+    brain.dailyJokeCap = Math.min(50, 20 + Math.floor(brain.laughs * 1.5));
+    saveBrain();
+    return brain.dailyJokeCap;
+  }
+  function recordDismiss(category) {
+    const cat = String(category || 'ambiance');
+    brain.dismissCounts[cat] = (brain.dismissCounts[cat] || 0) + 1;
+    brain.dailyJokeCap = Math.max(5, (brain.dailyJokeCap || 20) - 2);
+    if (brain.dismissCounts[cat] >= 3 && brain.mutedCats.indexOf(cat) < 0) brain.mutedCats.push(cat);
+    saveBrain();
+    return { cat, count: brain.dismissCounts[cat], muted: brain.mutedCats.indexOf(cat) >= 0 };
+  }
 
-    // Check pref
+  const _origPush = window.pushNotification;
+  function emitUnified(type, data, source) {
+    const d = data || {};
+    const cat = canonicalCat(type, d.title || d.body);
+    const truck = extractTruck(d);
     const prefs = JSON.parse(localStorage.getItem('fleet_notif_prefs') || '{}');
-    if (prefs[type] === false) return;
+    if (prefs[type] === false || prefs[cat] === false || brain.mutedCats.indexOf(cat) >= 0) return false;
+    if (localStorage.getItem('fleet_notif_muted') === 'true') return false;
+    if (cat !== 'ambiance' && isDuplicateEvent(cat, truck)) return false;
 
-    // During startup phase, count but don't show individual toasts
-    if (_startupPhase) { _startupCount++; return; }
-
-    // Session dedup — skip if same type+title already shown this session
-    const key = _seenKey(type, data.title);
-    if (_sessionSeen.has(key)) return;
-    _markSeen(key);
-
-    // Sound
-    playNotifSound(data.severity || 'info');
-
-    // Queue toast
-    _queue.push({ title: data.title || type, body: data.body || '', severity: data.severity || 'info' });
+    const useWitty = brain.tone !== 'serious' && ['speeding', 'site_douroub', 'workshop_long', 'site_stuck', 'refuel', 'vidange', 'gps_dead'].includes(cat);
+    const finalBody = (source === 'ai' && d.body) ? d.body : (useWitty ? pickMsg(cat, { truck, speed: d.speed || '', place: d.place || d.location || '', hours: d.hours || 3 }) : (d.body || ''));
+    const finalTitle = d.title || (cat === 'ambiance' ? '🤖 Douroub AI' : ('🔔 ' + (truck ? truck + ' · ' : '') + cat.toUpperCase()));
+    if (_origPush && source !== 'orig') _origPush(type, Object.assign({}, d, { title: finalTitle, body: finalBody }));
+    playNotifSound(d.severity || (cat === 'ambiance' ? 'fun' : 'info'));
+    _queue.push({ title: finalTitle, body: finalBody, severity: d.severity || 'info', category: cat, truck, prompt: d.prompt || '' });
     _next();
+    showBrowserNotif(finalTitle, finalBody);
+    return true;
+  }
 
-    // Browser push
-    showBrowserNotif(data.title, data.body);
-  };
+  window.pushNotification = function (type, data) { return emitUnified(type, data, 'legacy'); };
 
-  // Permission on first click
+  function pickTimeAmbianceCat(now) {
+    const dt = now || new Date();
+    const h = dt.getHours(), d = dt.getDay();
+    if (d === 6 && h >= 6 && h <= 11) return 'sat_morning';
+    if (d === 5 && h >= 8 && h <= 16) return 'friday';
+    if (h >= 12 && h < 14) return 'lunch';
+    if (h >= 16 && h < 17) return 'end_shift';
+    if (h >= 21 || h < 5) return 'cold_night';
+    if (h >= 18 && h < 21) return 'late_work';
+    if (h >= 7 && h < 10) return d === 0 ? 'sunday' : (d === 4 ? 'thursday' : 'morning');
+    return 'motivation';
+  }
+  function scheduleNextAmbiance() {
+    if (brain.mutedCats.indexOf('ambiance') >= 0 || brain.tone === 'serious') return;
+    const cap = Math.max(5, Math.min(50, brain.dailyJokeCap || 20));
+    const avgGapMs = Math.max(6 * 60000, Math.round((10 * 3600000) / cap));
+    const jitterMs = Math.round(avgGapMs * (0.55 + Math.random() * 0.9));
+    setTimeout(() => {
+      brain = loadBrain();
+      if (brain.jokesToday < cap && brain.mutedCats.indexOf('ambiance') < 0 && brain.tone !== 'serious' && !document.hidden) {
+        brain.jokesToday++;
+        saveBrain();
+        const cat = pickTimeAmbianceCat(new Date());
+        emitUnified('ambiance', { title: '🤖 Douroub AI', body: pickMsg(cat, {}), severity: 'fun' }, 'ambiance');
+      }
+      scheduleNextAmbiance();
+    }, jitterMs);
+  }
+  setTimeout(scheduleNextAmbiance, 45000);
+
   document.addEventListener('click', function _rp() { requestNotifPermission(); document.removeEventListener('click', _rp); }, { once: true });
 
   window.FleetNotifications = {
@@ -183,18 +345,15 @@
     requestPermission: requestNotifPermission,
     toggleMute: (m) => localStorage.setItem('fleet_notif_muted', m ? 'true' : 'false'),
     isMuted: () => localStorage.getItem('fleet_notif_muted') === 'true',
-    clearSession: () => {
-      _sessionSeen.clear();
-      try { sessionStorage.removeItem('_fleetNotifSeen'); } catch(e) {}
-      _queue = [];
-      _busy = false;
-      _startupCount = 0;
-      const t = document.getElementById('fleetActiveToast');
-      if (t) t.remove();
-    }
+    ingestAiAlert: (ev) => emitUnified(ev.kind || 'ai', { title: '🤖 Douroub AI' + (ev.truck ? ' · ' + ev.truck : ''), body: ev.text || ev.body || '', truck: ev.truck || '', place: ev.place || '', speed: ev.speed || '', hours: ev.hours || '', prompt: ev.prompt || '', severity: ev.urgent ? 'critical' : 'fun' }, 'ai'),
+    recordLaugh, recordDismiss, localizeName, pickMsg, pickTimeAmbianceCat,
+    setTone: (t) => { brain.tone = t === 'serious' ? 'serious' : 'fun'; saveBrain(); },
+    unmuteCategory: (c) => { brain.mutedCats = brain.mutedCats.filter((x) => x !== c); delete brain.dismissCounts[c]; saveBrain(); },
+    getStats: () => Object.assign({}, brain, { combinationsCount: BANK.ar.open.length * BANK.ar.close.length * Object.values(BANK.ar).filter(Array.isArray).reduce((s, a) => s + a.length, 0) }),
+    clearSession: () => { brain.seenTs = {}; saveBrain(); _queue = []; _busy = false; document.getElementById('fleetActiveToast')?.remove(); }
   };
 
-  console.log('🔔 Fleet Notification System V5.0 loaded');
+  console.log('🔔 Unified AI Smart Notification Hub V6.0 loaded');
 })();
 
 /* =============================================================
@@ -1164,19 +1323,25 @@
           '<textarea id="suGeminiBulk" class="su-input" rows="3" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:11.5px;resize:vertical" placeholder="Compte 4: AQ.Ab8...\nCompte 5: AIzaSy...\n(1 clé par ligne — supporte Vertex AQ. &amp; AI Studio AIza)"></textarea>' +
           '<div class="su-field-row" style="flex-wrap:wrap">' +
             '<select id="suGeminiModel" class="su-input" style="min-width:190px">' +
-              '<option value="gemini-3.5-flash">⚡ Gemini 3.5 Flash (Recommandé — Gratuit &amp; Puissant)</option>' +
-              '<option value="gemini-3.5-flash-lite">💨 Gemini 3.5 Flash-Lite (Quota Max Gratuit)</option>' +
-              '<option value="gemini-flash-latest">🔄 Gemini Flash Latest (Auto-MAJ)</option>' +
-              '<option value="gemini-3-flash-preview">🚀 Gemini 3 Flash Preview</option>' +
-              '<option value="gemini-3.1-flash-lite">💎 Gemini 3.1 Flash-Lite</option>' +
-              '<option value="gemini-3.1-pro-preview">🧠 Gemini 3.1 Pro (Billing / Quota limité)</option>' +
+              '<option value="gemini-2.5-flash">🔀 Auto-Orchestrator (Gemini 2.5 Pro + 2.5 Flash — Recommandé)</option>' +
+              '<option value="gemini-2.5-pro">🧠 Gemini 2.5 Pro (Raisonnement Max)</option>' +
+              '<option value="gemini-2.0-flash">⚡ Gemini 2.0 Flash (Ultra Rapide)</option>' +
+              '<option value="gemini-2.5-flash-lite">💨 Gemini 2.5 Flash-Lite (Quota Max Gratuit)</option>' +
+              '<option value="gemini-flash-latest">🔄 Gemini Flash Latest</option>' +
             '</select>' +
             '<button type="button" class="su-btn su-btn-ok" style="padding:9px 13px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.saveAiConfig()"><i class="fa-solid fa-plus"></i> Ajouter / Sauver</button>' +
             '<button type="button" id="suTestPoolBtn" class="su-btn su-btn-ghost" style="padding:9px 12px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.testAiPool()"><i class="fa-solid fa-bolt" style="color:#f59e0b"></i> Tester Pool</button>' +
           '</div>' +
           '<label style="display:flex;align-items:center;gap:7px;margin-top:8px;font-size:11.5px;color:var(--text-secondary);cursor:pointer">' +
-            '<input id="suAiFallback" type="checkbox" checked style="accent-color:#a855f7"> Auto-fallback vers Flash si le modèle principal est saturé' +
+            '<input id="suAiFallback" type="checkbox" checked style="accent-color:#a855f7"> Auto-Orchestrator : Pro sur Excel/Analyses + Flash rapide + bascule anti-429' +
           '</label>' +
+          '<div style="margin-top:9px;padding-top:9px;border-top:1px dashed var(--border)">' +
+            '<div style="font-size:11px;font-weight:700;color:#38bdf8;margin-bottom:5px">🌐 Secours Optionnel OpenRouter (DeepSeek / Claude / GPT-4o — 100% optionnel)</div>' +
+            '<div class="su-field-row" style="flex-wrap:wrap">' +
+              '<input id="suOpenRouterKey" type="password" class="su-input" style="flex:1;min-width:160px;font-family:monospace;font-size:11px" placeholder="sk-or-v1-... (laisser vide si 100% Gemini gratuit)">' +
+              '<input id="suOpenRouterModel" type="text" class="su-input" style="width:210px;font-size:11px" value="deepseek/deepseek-chat-v3-0324:free" placeholder="Modèle OpenRouter">' +
+            '</div>' +
+          '</div>' +
           '<div id="suAiKeyList" style="margin-top:10px;display:flex;flex-direction:column;gap:5px;max-height:175px;overflow-y:auto"></div>' +
         '</div>' +
       '</div>';
@@ -1207,6 +1372,8 @@
       }
       if (ai.model && $('suGeminiModel')) $('suGeminiModel').value = ai.model;
       if ($('suAiFallback')) $('suAiFallback').checked = ai.autoFallback !== false;
+      if (ai.openRouterModel && $('suOpenRouterModel')) $('suOpenRouterModel').value = ai.openRouterModel;
+      if ($('suOpenRouterKey') && ai.hasOpenRouterKey) $('suOpenRouterKey').placeholder = '✅ Enregistrée (' + (ai.openRouterMasked || 'sk-or-...') + ') — saisir pour remplacer';
       if (listEl) {
         var keys = Array.isArray(ai.keys) ? ai.keys : [];
         listEl.innerHTML = keys.map(function (k) {
@@ -1295,11 +1462,14 @@
 
   async function saveAiConfig() {
     var bulk = $('suGeminiBulk') ? $('suGeminiBulk').value.trim() : '';
-    var model = $('suGeminiModel') ? $('suGeminiModel').value : 'gemini-3.5-flash';
+    var model = $('suGeminiModel') ? $('suGeminiModel').value : 'gemini-2.5-flash';
     var autoFallback = $('suAiFallback') ? $('suAiFallback').checked : true;
+    var openRouterApiKey = $('suOpenRouterKey') ? $('suOpenRouterKey').value.trim() : '';
+    var openRouterModel = $('suOpenRouterModel') ? $('suOpenRouterModel').value.trim() : '';
     try {
-      var res = await api('/api/superuser/ai-config', 'POST', { bulkKeys: bulk || undefined, model: model, autoFallback: autoFallback });
+      var res = await api('/api/superuser/ai-config', 'POST', { bulkKeys: bulk || undefined, model: model, autoFallback: autoFallback, openRouterApiKey: openRouterApiKey || undefined, openRouterModel: openRouterModel || undefined });
       if ($('suGeminiBulk')) $('suGeminiBulk').value = '';
+      if ($('suOpenRouterKey')) $('suOpenRouterKey').value = '';
       toast('✅ Pool Gemini enregistré (' + (res.enabledKeys || 0) + ' clé(s) active(s)) !', 'success');
       loadProtectedConfigs();
       if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();

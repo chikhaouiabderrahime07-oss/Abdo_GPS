@@ -268,3 +268,75 @@ test('New AI tools manage_recurring_rules & get_driver_and_truck_kpi_report exis
   assert.equal(treeTools.has('manage_recurring_rules'), true);
   assert.equal(treeTools.has('get_driver_and_truck_kpi_report'), true);
 });
+
+test('Brand-new recurring rules start cleanly at 0 (NO false 30-day retard) & ensureDefaultRecurringRules does not seed fake rules', async () => {
+  const now = Date.now();
+  const EmptyRules = makeMemModel([]);
+  await backendMaintenance.evaluateRecurringRules({ RecurringRule: EmptyRules, RecurringRuleLog: makeMemModel([]), Truck: makeMemModel([]) });
+  assert.equal(EmptyRules._store.length, 0, 'Must NOT auto-seed fake rules like Pneus into empty DB');
+
+  const RuleM = makeMemModel([
+    { ruleId: 'R_NEW_DAYS', name: 'Contrôle 15j', category: 'maintenance', triggerType: 'days', intervalValue: 15, warnBefore: 3, scope: 'all', enabled: true, createdAt: new Date(now) },
+    { ruleId: 'R_NEW_KM', name: 'Pneus 70k', category: 'maintenance', triggerType: 'km', intervalValue: 70000, warnBefore: 5000, scope: 'all', enabled: true, createdAt: new Date(now), startOdometerMap: { '1001': 245000 } },
+    { ruleId: 'R_NEW_ZONE', name: 'Visites Guedila', category: 'zones', triggerType: 'zone_visits', targetZoneName: 'Guedila', intervalValue: 3, warnBefore: 1, scope: 'all', enabled: true, createdAt: new Date(now) }
+  ]);
+  const Truck = makeMemModel([
+    { deviceId: '1001', truckName: 'T001', odometer: 245000, createdAt: new Date(now - 180 * 86400000) }
+  ]);
+  const ZoneEvent = makeMemModel([
+    { deviceId: '1001', truckName: 'T001', zoneName: 'Site Guedila', entryTime: now - 5 * 86400000, durationMinutes: 60 }
+  ]);
+
+  const res = await backendMaintenance.evaluateRecurringRules({
+    RecurringRule: RuleM, RecurringRuleLog: makeMemModel([]), Truck, ZoneEvent
+  });
+  for (const rid of ['R_NEW_DAYS', 'R_NEW_KM', 'R_NEW_ZONE']) {
+    const a = res.alerts.find((x) => x.ruleId === rid && x.deviceId === '1001');
+    assert.ok(a, `Alert entry expected for ${rid}`);
+    assert.equal(a.usage, 0, `${rid} brand-new rule must start at 0 usage`);
+    assert.equal(a.status, 'ok', `${rid} brand-new rule must NEVER show overdue/retard`);
+  }
+});
+
+test('360° Driver & Truck KPI enrichment, Rapport Transport DOM fix, Search focus stability & Maintenance deduplication', async () => {
+  const now = Date.now(), D = 86400000;
+  const Driver = makeMemModel([{ driverId: 'D9', name: 'Mourad', situation: 'mission', assignedTruckDeviceId: '2001', assignedTruckName: 'T010' }]);
+  const Truck = makeMemModel([{ deviceId: '2001', truckName: 'T010', chassisNumber: 'VIN10', odometer: 121000, driverName: 'Mourad', situation: 'mission' }]);
+  const Hist = makeMemModel([{ driverId: 'D9', driverName: 'Mourad', truckDeviceId: '2001', truckName: 'T010', eventType: 'mission_start', newSituation: 'mission', timestamp: new Date(now - 2 * D) }]);
+  const Maint = makeMemModel([{ deviceId: '2001', truckName: 'T010', type: 'Vidange', status: 'termine', odometer: 100000, cost: 35000, date: new Date(now - 10 * D) }]);
+
+  const kpi = await backendMaintenance.computeDriverAndTruckKPIs({
+    Driver, Truck, FleetAssignmentHistory: Hist, Refuel: makeMemModel([]),
+    Maintenance: Maint, SpeedViolation: makeMemModel([]), RecurringRuleLog: makeMemModel([])
+  }, { days: '30' });
+
+  const d = kpi.drivers[0], t = kpi.trucks[0];
+  assert.ok(['A', 'B', 'C', 'D'].includes(d.scoreGrade));
+  assert.equal(d.timeline.length, 1);
+  assert.equal(t.vidangeStatus, 'overdue'); // 121k - 100k = 21k > 20k default interval
+  assert.equal(t.recentMaintLogs.length, 1);
+  assert.equal(t.driverTimeline.length, 1);
+
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'frontend-app.js'), 'utf8');
+  const fuelJs = fs.readFileSync(path.join(ROOT, 'frontend-fuel-transport.js'), 'utf8');
+  const maintJs = fs.readFileSync(path.join(ROOT, 'frontend-maintenance.js'), 'utf8');
+
+  // Rapport Transport non-empty fix
+  assert.ok(html.includes('<div id="transportReportAppInDispo"><div id="transportReportApp"></div></div>'));
+  assert.ok(fuelJs.includes("document.getElementById('transportReportApp') || document.getElementById('transportReportAppInDispo')"));
+  assert.ok(appJs.includes('destContainer.appendChild(srcContainer)'));
+  assert.ok(appJs.includes('window.transportReportSection.onTabOpen()'));
+
+  // Search focus stability (never rebuilding active input)
+  assert.ok(appJs.includes('setQ: function (q) { K.q = q; renderKpiBodyOnly(); }'));
+  assert.ok(appJs.includes('openDriverDossier: openDriverDossier'));
+  assert.ok(appJs.includes('openTruckDossier: openTruckDossier'));
+  assert.ok(maintJs.includes('setSearch: function (q) { R.search = q; updateBodyOnly(); }'));
+  assert.ok(html.includes("setTimeout(function(){var d=document.getElementById('headerSearchDropdown');if(d)d.style.display='none';},180)"));
+
+  // Maintenance deduplication & Suivi Transport AI integration
+  assert.ok(!maintJs.includes('Historique & DA (.docx)'));
+  assert.ok(html.includes('IA Transport'));
+  assert.ok(html.includes('Rapports &amp; KPIs 360°'));
+});

@@ -2002,6 +2002,7 @@ const _recurringAndKpiMod = (() => {
     enabled: { type: Boolean, default: true },
     notifyUsers: { type: Boolean, default: true },
     notificationChannels: { type: [String], default: ['app', 'ai', 'anomaly'] },
+    startOdometerMap: { type: Object, default: {} },
     notes: { type: String, default: '' },
     createdBy: { type: String, default: 'System' }
   }, { timestamps: true });
@@ -2045,12 +2046,9 @@ const _recurringAndKpiMod = (() => {
     { ruleId: 'RULE_ASSUR_365J', name: 'Assurance Véhicule', category: 'transport', icon: '🛡️', color: '#6366f1', triggerType: 'days', intervalValue: 365, warnBefore: 20, earlyTolerancePct: 10, lateTolerancePct: 3, notes: 'Renouvellement annuel assurance flotte' }
   ];
 
-  async function ensureDefaultRecurringRules(RuleM) {
-    const M = RuleM || RecurringRule;
-    try {
-      const cnt = await M.countDocuments({});
-      if (cnt === 0) await M.insertMany(DEFAULT_RULES);
-    } catch (_) {}
+  async function ensureDefaultRecurringRules() {
+    // Do NOT auto-inject unsolicited fake/default rules into the user's database.
+    // Users create only the exact rules they want (or click an optional preset in the UI).
   }
 
   function unitLabel(t) {
@@ -2114,10 +2112,18 @@ const _recurringAndKpiMod = (() => {
       for (const t of targetTrucks) {
         const last = latestLogMap.get(`${rule.ruleId}::${String(t.deviceId)}`);
         const curOdo = Math.round(Number(t.odometer || t.manualOdometer) || 0);
-        const sinceMs = last ? new Date(last.date).getTime() : (t.createdAt ? new Date(t.createdAt).getTime() : (now - 30 * 86400000));
+        const sinceMs = last
+          ? new Date(last.date).getTime()
+          : (rule.createdAt ? new Date(rule.createdAt).getTime() : (t.createdAt ? new Date(t.createdAt).getTime() : now));
         let usage = 0, currentMetric = curOdo;
         if (rule.triggerType === 'km') {
-          usage = last ? Math.max(0, curOdo - Number(last.actualMetricValue || 0)) : (curOdo % rule.intervalValue);
+          if (last) {
+            usage = Math.max(0, curOdo - Number(last.actualMetricValue || 0));
+          } else if (rule.startOdometerMap && rule.startOdometerMap[String(t.deviceId)] !== undefined) {
+            usage = Math.max(0, curOdo - Number(rule.startOdometerMap[String(t.deviceId)] || curOdo));
+          } else {
+            usage = 0;
+          }
           currentMetric = curOdo;
         } else if (rule.triggerType === 'days') {
           usage = Math.max(0, Math.round((now - sinceMs) / 86400000));
@@ -2383,9 +2389,9 @@ const _recurringAndKpiMod = (() => {
       Truck ? Truck.find({}).lean() : [],
       FleetAssignmentHistory ? FleetAssignmentHistory.find({}).sort({ timestamp: 1 }).lean() : [],
       Refuel ? Refuel.find(isAll ? {} : { timestamp: dateFilter }).select('deviceId truckName addedLiters cost timestamp').lean() : [],
-      Maintenance ? Maintenance.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName type status date exitDate cost totalCost').lean() : [],
+      Maintenance ? Maintenance.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName type status date exitDate odometer cost totalCost location note').lean() : [],
       SpeedViolation ? SpeedViolation.find(isAll ? {} : { timestamp: dateFilter }).select('deviceId truckName driverName speed timestamp').lean() : [],
-      LogM.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName anomalyStatus cost date').lean(),
+      LogM.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName ruleName actualDelta theoreticalTarget variancePct anomalyStatus anomalyReason cost date').lean(),
       ZoneEvent ? ZoneEvent.find(isAll ? {} : { entryTime: { $gte: windowStartMs } }).select('deviceId truckName zoneName zoneType entryTime durationMinutes').lean() : []
     ]);
 
@@ -2409,14 +2415,28 @@ const _recurringAndKpiMod = (() => {
       const speedCount = speeds.filter((sp) => (dNameLc && String(sp.driverName || '').toLowerCase().trim() === dNameLc) || (d.assignedTruckDeviceId && String(sp.deviceId) === String(d.assignedTruckDeviceId))).length;
       const absenceDays = Math.round(((stats.repos.days + stats.maladie.days + stats.conge.days + stats.recup.days + stats.suspendu.days)) * 10) / 10;
       const activeDays = stats.mission.days + stats.disponible.days;
+      const availPct = totalDays > 0 ? Math.min(100, Math.round((activeDays / totalDays) * 100)) : 100;
+      const scoreVal = Math.max(0, Math.min(100, availPct - speedCount * 5));
+      const scoreGrade = scoreVal >= 85 ? 'A' : (scoreVal >= 70 ? 'B' : (scoreVal >= 50 ? 'C' : 'D'));
+      const timeline = winEvs.slice(-25).reverse().map((h) => ({
+        date: h.timestamp || h.startDate || h.createdAt,
+        eventType: h.eventType || 'status_change',
+        truckName: h.truckName || h.toTruckName || '',
+        fromTruckName: h.fromTruckName || '',
+        toTruckName: h.toTruckName || '',
+        previousSituation: h.previousSituation || '',
+        newSituation: h.newSituation || '',
+        destination: h.destination || h.finalClientName || '',
+        notes: h.notes || ''
+      }));
       return {
         driverId: d.driverId, name: d.name, phone: d.phone || '', currentSituation: normSit(d.situation || 'disponible'),
         assignedTruckName: d.assignedTruckName || '', assignedTrailer: d.assignedTrailer || '',
         situations: stats, totalTrackedDays: totalDays, absenceDays,
-        availabilityPct: totalDays > 0 ? Math.min(100, Math.round((activeDays / totalDays) * 100)) : 100,
+        availabilityPct: availPct, scoreVal, scoreGrade,
         trucksDriven: Array.from(truckSet), trucksDrivenCount: truckSet.size,
         truckSwapsCount: swapEvents.length, missionsCount: winEvs.filter((h) => h.eventType === 'mission_start').length,
-        totalKm, speedViolations: speedCount
+        totalKm, speedViolations: speedCount, timeline
       };
     });
 
@@ -2459,12 +2479,20 @@ const _recurringAndKpiMod = (() => {
       const zoneVisits = Array.from(zMap.values()).sort((a, b) => b.count - a.count);
       const totalZoneDwellHours = Math.round(zoneVisits.reduce((s, z) => s + z.dwellHours, 0) * 10) / 10;
       const tSpeeds = speeds.filter((sp) => String(sp.deviceId) === devId).length;
+      const vidLogs = tMaints.filter((m) => /vidange/i.test(String(m.type || '')) && m.status !== 'annule').sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+      const lastVid = vidLogs[0] || null;
+      const curOdo = Math.round(Number(t.odometer || t.manualOdometer) || 0);
+      const rotKm = 10000;
+      const lastVidKm = lastVid && Number(lastVid.odometer) > 0 ? Math.round(Number(lastVid.odometer)) : null;
+      const nextVidKm = lastVidKm ? (lastVidKm + rotKm) : null;
+      const vidRemKm = (nextVidKm !== null && curOdo > 0) ? (nextVidKm - curOdo) : null;
+      const vidStatus = vidRemKm === null ? 'unknown' : (vidRemKm <= 0 ? 'overdue' : (vidRemKm <= 1500 ? 'warning' : 'ok'));
       const downtimeDays = Math.round((stats.maintenance.days + stats.panne.days) * 10) / 10;
       const denom = Math.max(0.1, totalDays);
       return {
         deviceId: devId, truckName: t.truckName || devId, chassisNumber: t.chassisNumber || '',
         immatriculation: t.immatriculation || '', currentDriver: t.driverName || '',
-        currentSituation: normSit(t.situation || 'disponible'), odometer: Math.round(Number(t.odometer || t.manualOdometer) || 0),
+        currentSituation: normSit(t.situation || 'disponible'), odometer: curOdo,
         situations: stats, totalTrackedDays: totalDays, downtimeDays,
         uptimePct: Math.max(0, Math.min(100, Math.round(((denom - downtimeDays) / denom) * 100))),
         driversRotated: Array.from(driverSet), driversRotatedCount: driverSet.size,
@@ -2472,10 +2500,15 @@ const _recurringAndKpiMod = (() => {
         totalKm: Math.round(winEvs.reduce((s, h) => s + (Number(h.distanceKm || h.estimatedDistanceKm) || 0), 0)),
         fuelLiters, refillCount: tRefs.length, fuelCostDA,
         maintenanceCount: tMaints.length, maintenanceCostDA: maintCostDA + Math.round(tRLogs.reduce((s, l) => s + (Number(l.cost) || 0), 0)),
+        vidangeCount: vidLogs.length, lastVidangeDate: lastVid ? lastVid.date : null, lastVidangeKm: lastVidKm,
+        nextVidangeKm: nextVidKm, vidangeRemainingKm: vidRemKm, vidangeStatus: vidStatus,
         recurringAnomaliesCount: earlyAnom + lateAnom, earlyAnomalies: earlyAnom, lateAnomalies: lateAnom,
         speedViolations: tSpeeds, totalZoneVisits: tZones.length, totalZoneDwellHours,
         topZone: zoneVisits[0] ? `${zoneVisits[0].zoneName} (${zoneVisits[0].count}x)` : '—',
-        zoneVisits: zoneVisits.slice(0, 15)
+        zoneVisits: zoneVisits.slice(0, 15),
+        driverTimeline: winEvs.slice(-20).reverse().map((h) => ({ date: h.timestamp || h.createdAt, eventType: h.eventType, driverName: h.driverName || '', previousSituation: h.previousSituation || '', newSituation: h.newSituation || '', destination: h.destination || '', notes: h.notes || '' })),
+        recentMaintLogs: tMaints.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0)).slice(0, 12).map((m) => ({ date: m.date, type: m.type, status: m.status, odometer: m.odometer || 0, cost: Number(m.cost || m.totalCost) || 0, location: m.location || '', note: m.note || '' })),
+        recentRecurringLogs: tRLogs.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0)).slice(0, 10)
       };
     });
 
@@ -2563,6 +2596,11 @@ const _recurringAndKpiMod = (() => {
         }
         const actor = auditSafety ? auditSafety.getReqUsername(req) : 'Admin';
         const ruleId = b.ruleId || `RULE_${Date.now().toString(36).toUpperCase()}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const startOdometerMap = {};
+        if (deps.Truck) {
+          const allT = await deps.Truck.find({}).select('deviceId odometer manualOdometer').lean().catch(() => []);
+          allT.forEach((tk) => { startOdometerMap[String(tk.deviceId)] = Math.round(Number(tk.odometer || tk.manualOdometer) || 0); });
+        }
         const doc = await RuleM.create({
           ruleId, name: String(b.name).trim(), category: b.category || 'maintenance',
           icon: b.icon || '🔁', color: b.color || '#3b82f6', triggerType: b.triggerType,
@@ -2576,6 +2614,7 @@ const _recurringAndKpiMod = (() => {
           lateTolerancePct: Number(b.lateTolerancePct ?? 10),
           enabled: b.enabled !== false, notifyUsers: b.notifyUsers !== false,
           notificationChannels: Array.isArray(b.notificationChannels) ? b.notificationChannels.map(String) : ['app', 'ai', 'anomaly'],
+          startOdometerMap,
           notes: String(b.notes || ''), createdBy: actor
         });
         res.json({ success: true, rule: doc });
@@ -2636,6 +2675,14 @@ const _recurringAndKpiMod = (() => {
         }
         await LogM.deleteOne({ logId: req.params.logId });
         res.json({ success: true, deletedLogId: req.params.logId });
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+
+    app.post('/api/recurring/purge-defaults', checkAccess, async (req, res) => {
+      try {
+        const defaultIds = DEFAULT_RULES.map((r) => r.ruleId);
+        const del = await RuleM.deleteMany({ ruleId: { $in: defaultIds }, createdBy: 'System' });
+        res.json({ success: true, deletedCount: del.deletedCount || 0 });
       } catch (e) { res.status(500).json({ error: e.message }); }
     });
 

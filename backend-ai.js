@@ -888,6 +888,32 @@ function parseCsvText(text) {
   return { headers, rows };
 }
 
+function disambiguateHeaders(rawHeaders) {
+  const norm = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const counts = {};
+  rawHeaders.forEach((h) => { const k = norm(h); if (k) counts[k] = (counts[k] || 0) + 1; });
+  let section = '';
+  const used = new Set();
+  return rawHeaders.map((raw, i) => {
+    const base = String(raw || '').trim() || `Col_${i + 1}`;
+    const k = norm(base);
+    if (/^(camion|tracteur|vehicule|truck|flotte|engin)\b/.test(k)) section = 'Camion';
+    else if (/^(remorque|semi|trailer|citerne)\b/.test(k)) section = 'Remorque';
+    else if (/^(chauffeur|conducteur|driver)\b/.test(k)) section = 'Chauffeur';
+    let out = base;
+    if (counts[k] > 1 && section && norm(base).indexOf(norm(section)) < 0) {
+      out = `${base} ${section}`;
+    }
+    if (used.has(out)) {
+      let n = 2;
+      while (used.has(`${out}_${n}`)) n++;
+      out = `${out}_${n}`;
+    }
+    used.add(out);
+    return out;
+  });
+}
+
 async function parseWorkbookBuffer(buf, filename) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf);
@@ -909,20 +935,21 @@ async function parseWorkbookBuffer(buf, filename) {
           vals[colNumber - 1] = v == null ? '' : (typeof v === 'number' ? v : String(v).trim());
         }
       });
-      const nonEmpty = vals.filter((x) => x !== '' && x !== null && x !== undefined).length;
+      const strVals = vals.map((x) => (x instanceof Date ? x.toISOString().slice(0, 10) : String(x == null ? '' : x).trim()));
+      const nonEmptyVals = strVals.filter((x) => x !== '');
+      const uniqueNonEmpty = new Set(nonEmptyVals).size;
       if (headerRowIdx < 0) {
-        if (nonEmpty >= 2) {
+        // Skip merged title/date banners (e.g. A1:K1 repeating "12/29/2026" -> uniqueNonEmpty === 1)
+        const hasTextHeader = nonEmptyVals.some((x) => /[a-zA-Z\u00C0-\u024F\u0600-\u06FF]{2,}/.test(x));
+        if (uniqueNonEmpty >= 2 && hasTextHeader) {
           headerRowIdx = rIdx;
-          headers = vals.map((h, i) => String(h || '').trim() || `Col_${i + 1}`);
+          headers = disambiguateHeaders(strVals.map((h, i) => h || `Col_${i + 1}`));
         }
         return;
       }
-      if (nonEmpty < 1) return;
+      if (nonEmptyVals.length < 1) return;
       const obj = {};
-      headers.forEach((h, i) => {
-        const val = vals[i];
-        obj[h] = val instanceof Date ? val.toISOString().slice(0, 10) : (val == null ? '' : String(val).trim());
-      });
+      headers.forEach((h, i) => { obj[h] = strVals[i] || ''; });
       rows.push(obj);
     });
     if (headers.length && rows.length) {
@@ -944,7 +971,7 @@ function createActionsEngine(deps) {
 
   const DRIVER_SITUATIONS = ['disponible', 'mission', 'repos', 'recup', 'conge', 'maladie', 'formation', 'sans_camion', 'suspendu'];
   const TRAILER_STATUSES = ['attele', 'disponible', 'mission', 'chargement', 'maintenance', 'hors_service', 'panne', 'reserve'];
-  const TRUCK_SITUATIONS = ['disponible', 'mission', 'maintenance', 'panne', 'chargement', 'attente_ordre', 'reserve', 'repos'];
+  const TRUCK_SITUATIONS = ['disponible', 'mission', 'maintenance', 'panne', 'chargement', 'attente_ordre', 'reserve', 'repos', 'sans_chauffeur'];
 
   function normalizeTruckSituation(raw) {
     const s = String(raw || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^en\s+/, '');
@@ -989,24 +1016,34 @@ function createActionsEngine(deps) {
     return null;
   }
 
-  function normalizeDriverSituation(raw) {
-    const s = String(raw || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    if (!s) return '';
-    if (DRIVER_SITUATIONS.includes(s)) return s;
-    if (/^(dispo|disponible|available|libre|actif|active|pret|ready|present|ok|متاح|جاهز|حاضر|موجود)/.test(s)) return 'disponible';
-    if (/^(malad|sick|arret|medic|مريض|مرض)/.test(s)) return 'maladie';
-    if (/^(cong|leave|vacan|عطلة|كونجي)/.test(s)) return 'conge';
-    if (/^(repos|rest|off|راحة)/.test(s)) return 'repos';
-    if (/^(recup|recuper)/.test(s)) return 'recup';
-    if (/^(mission|route|trajet|en.?route|مهمة)/.test(s)) return 'mission';
-    if (/^(format|train|stage|تكوين)/.test(s)) return 'formation';
-    if (/^(sans.?camion|no.?truck|unassign|بدون.?شاحنة)/.test(s)) return 'sans_camion';
-    if (/^(suspen|bloq|sanction|موقوف)/.test(s)) return 'suspendu';
+  function normalizeDriverSituation(raw, commentRaw) {
+    const clean = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const mapOne = (s) => {
+      if (!s) return '';
+      if (DRIVER_SITUATIONS.includes(s)) return s;
+      if (/^(dispo|disponible|available|libre|actif|active|pret|ready|present|ok|متاح|جاهز|حاضر|موجود)/.test(s)) return 'disponible';
+      if (/^(malad|sick|arret|medic|مريض|مرض)/.test(s)) return 'maladie';
+      if (/^(c[oa]ng|leave|vacan|عطلة|كونجي)/.test(s)) return 'conge';
+      if (/^(repos|rest|off|decouch|راحة)/.test(s)) return 'repos';
+      if (/^(recup|recuper)/.test(s)) return 'recup';
+      if (/^(mission|route|trajet|en.?route|مهمة)/.test(s)) return 'mission';
+      if (/^(format|train|stage|تكوين)/.test(s)) return 'formation';
+      if (/^(sans.?camion|no.?truck|unassign|بدون.?شاحنة)/.test(s)) return 'sans_camion';
+      if (/^(suspen|bloq|sanction|ana\b|absen|موقوف)/.test(s)) return 'suspendu';
+      return '';
+    };
+    const c = clean(commentRaw);
+    const s = clean(raw);
+    const fromComment = mapOne(c);
+    if (fromComment) return fromComment;
+    const fromRaw = mapOne(s);
+    if (fromRaw) return fromRaw;
+    if (/^(indispo|non\s*dispo|unavail|absent)/.test(s)) return 'repos';
     return '';
   }
 
   function normalizeTrailerStatus(raw) {
-    const s = String(raw || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const s = String(raw || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^en\s+/, '');
     if (!s) return '';
     if (TRAILER_STATUSES.includes(s)) return s;
     if (/^(attel|attach|accroch)/.test(s)) return 'attele';
@@ -1014,8 +1051,8 @@ function createActionsEngine(deps) {
     if (/^(mission|route)/.test(s)) return 'mission';
     if (/^(charg|load)/.test(s)) return 'chargement';
     if (/^(maint|atelier|repar)/.test(s)) return 'maintenance';
-    if (/^(hors|hs|out|inactif)/.test(s)) return 'hors_service';
-    if (/^(panne|broken|down)/.test(s)) return 'panne';
+    if (/^(hors|hs|out|inactif|cass|accid)/.test(s)) return 'hors_service';
+    if (/^(panne|broken|down|عطل)/.test(s)) return 'panne';
     if (/^(reserv|stock|park)/.test(s)) return 'reserve';
     return '';
   }
@@ -1090,6 +1127,62 @@ function createActionsEngine(deps) {
       });
     });
     return { batchId, totalRows, sheetCount: tables.length, geminiPromptText: summaryLines.join('\n') };
+  }
+
+  function ingestRawTextTable(rawMessage) {
+    const txt = String(rawMessage || '').trim();
+    if (!txt || txt.length < 18) return null;
+    const rawLines = txt.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^[-=|+:\s]+$/.test(l));
+    if (rawLines.length < 2) return null;
+    const detectSep = (line) => {
+      if (line.includes('\t')) return '\t';
+      if ((line.match(/\|/g) || []).length >= 2) return '|';
+      if ((line.match(/;/g) || []).length >= 1) return ';';
+      if ((line.match(/,/g) || []).length >= 1 && /\bT\s*\d{2,4}\b/i.test(txt)) return ',';
+      return null;
+    };
+    const tableLines = [];
+    let sep = null;
+    for (const line of rawLines) {
+      const s = detectSep(line);
+      if (s && (!sep || sep === s)) { sep = s; tableLines.push(line); }
+      else if (tableLines.length && /\bT\s*\d{2,4}\b/i.test(line) && /\s{2,}/.test(line)) { tableLines.push(line); }
+    }
+    if (tableLines.length < 2 || !sep) return null;
+    const splitRow = (line) => {
+      const parts = line.split(sep).map((c) => c.trim());
+      if (sep === '|') {
+        if (parts.length && parts[0] === '') parts.shift();
+        if (parts.length && parts[parts.length - 1] === '') parts.pop();
+      }
+      return parts;
+    };
+    const firstCells = splitRow(tableLines[0]);
+    if (firstCells.length < 2) return null;
+    const hasHeader = !firstCells.some((c) => /^T\s*\d{2,4}$/i.test(c));
+    const headers = hasHeader
+      ? disambiguateHeaders(firstCells.map((h, i) => h || `Col_${i + 1}`))
+      : firstCells.map((c, i) => (/^T\s*\d{2,4}$/i.test(c) ? 'Camion' : (i === 1 ? 'Chauffeur' : (i === 2 ? 'Remorque' : (i === 3 ? 'Situation' : `Col_${i + 1}`)))));
+    const dataLines = hasHeader ? tableLines.slice(1) : tableLines;
+    const rows = [];
+    dataLines.forEach((line) => {
+      const cells = splitRow(line);
+      if (cells.length < 2 || cells.every((c) => !c)) return;
+      const obj = {};
+      headers.forEach((h, i) => { obj[h] = cells[i] != null ? cells[i] : ''; });
+      rows.push(obj);
+    });
+    if (rows.length < 1) return null;
+    pruneCaches();
+    const batchId = 'b_' + crypto.randomBytes(6).toString('hex');
+    const tables = [{ file: 'Tableau_Chat', sheet: 'ChatTable', headers, rows }];
+    uploadBatches.set(batchId, { batchId, tables, totalRows: rows.length, createdAt: Date.now() });
+    const summaryLines = [
+      `=== TABLEAU COLLÉ DANS LE CHAT PRÊT POUR MISE À JOUR (batchId="${batchId}" · ${rows.length} lignes) ===`,
+      `Colonnes exactes : ${JSON.stringify(headers)}`,
+      `Aperçu : ${rows.slice(0, 6).map((r, i) => `L${i + 1}:${JSON.stringify(r)}`).join(' | ')}`
+    ];
+    return { batchId, totalRows: rows.length, sheetCount: 1, headers, rows, geminiPromptText: summaryLines.join('\n') };
   }
 
   function buildTruckMatcher(fleet, dbTrucks) {
@@ -1180,7 +1273,10 @@ function createActionsEngine(deps) {
       if (hit) return String(row[hit]).trim();
     }
     if (fallbackRegex) {
-      const hit = Object.keys(row).find((k) => fallbackRegex.test(k));
+      const hit = Object.keys(row).find((k) => {
+        const plain = String(k || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        return fallbackRegex.test(k) || fallbackRegex.test(plain);
+      });
       if (hit) return String(row[hit]).trim();
     }
     return '';
@@ -1740,17 +1836,24 @@ function createActionsEngine(deps) {
       }
 
       const chassis = pickCell(row, cfg.chassisCol, /ch[aâ]ssis|vin|serie|n[°o]\s*ch/i);
-      const immat = pickCell(row, cfg.immatCol, /immat|matricule|plaque|plate/i);
-      const tName = pickCell(row, cfg.truckCol, /camion|truck|code|vehicule|engin|tracteur|flotte/i);
-      const drvName = pickCell(row, cfg.driverNameCol, /chauffeur|conducteur|driver|nom\s*ch|^nom$/i);
+      const immat = pickCell(row, cfg.immatCol, /^(?!.*(?:remorq|trailer|semi)).*(?:immat|matricule|plaque|plate)/i);
+      const tName = pickCell(row, cfg.truckCol, /^(?:(?:n[°o]\s*|code\s*)?(?:camion|truck|vehicule|engin|tracteur|flotte)|code)\b/i);
+      const truckComment = pickCell(row, cfg.truckCommentCol, /comment.*camion|note.*camion|observ.*camion/i);
+      const rawDrvName = pickCell(row, cfg.driverNameCol, /^(?:(?:nom\s*)?(?:chauffeur|conducteur|driver)|nom)$/i);
       const drvPhone = pickCell(row, cfg.driverPhoneCol, /tel|phone|mobile|num.*ch/i);
-      const drvSitRaw = pickCell(row, cfg.driverSituationCol, mode === 'drivers' ? /situation|statut|etat|disponibil/i : /statut.*ch|situation.*ch|etat.*ch|disponibil/i);
-      const drvSit = normalizeDriverSituation(drvSitRaw);
+      const drvSitRaw = pickCell(row, cfg.driverSituationCol, mode === 'drivers' ? /situation|statut|etat|disponibil/i : /(?:statut|situation|etat|disponibil).*ch/i);
+      const drvComment = pickCell(row, cfg.driverCommentCol, /(?:comment|note|motif|observ).*ch/i);
+      const isNoDriver = !rawDrvName || /^(?:sans\s*chauffeur|s\.?\s*c\.?|aucun|none|vacant|libre|n\/a|-+)$/i.test(rawDrvName) || /^s\.?\s*c\.?$/i.test(drvSitRaw);
+      const explicitNoDriver = !!(rawDrvName && /^(?:sans\s*chauffeur|s\.?\s*c\.?|aucun)$/i.test(rawDrvName)) || /^s\.?\s*c\.?$/i.test(drvSitRaw);
+      const drvName = isNoDriver ? '' : rawDrvName;
+      const drvSit = isNoDriver ? '' : normalizeDriverSituation(drvSitRaw, drvComment);
       const drvLicNum = pickCell(row, cfg.licenseNumberCol, /n[°o]?\s*permis|license.*num/i);
       const drvLicExp = parseSmartDate(pickCell(row, cfg.licenseExpiryCol, /exp.*permis|val.*permis|fin.*permis/i));
-      const trlImmat = pickCell(row, cfg.trailerCol, /remorque|trailer|semi|citerne/i);
+      const trlImmat = pickCell(row, cfg.trailerCol, /^(?:(?:n[°o]\s*|code\s*)?(?:remorque|trailer|semi|citerne))$/i);
+      const trlPlate = pickCell(row, cfg.trailerPlateCol, /(?:immat|matricule|plaque).*(?:remorq|trailer|semi)/i);
       const trlType = pickCell(row, cfg.trailerTypeCol, /type\s*rem|cat.*rem/i);
-      const trlStat = normalizeTrailerStatus(pickCell(row, cfg.trailerStatusCol, /statut\s*rem|etat\s*rem/i));
+      const trlStat = normalizeTrailerStatus(pickCell(row, cfg.trailerStatusCol, /(?:statut|etat).*(?:remorq|trailer|semi)/i));
+      const trlComment = pickCell(row, cfg.trailerCommentCol, /(?:comment|note|observ).*(?:remorq|trailer|semi)/i);
 
       if (!chassis && !immat && !tName) {
         if (!drvName && trlImmat) {
@@ -1816,15 +1919,18 @@ function createActionsEngine(deps) {
         const trl = trlImmat;
         const naftal = pickCell(row, cfg.carteNaftalCol, /naftal|carte\s*carb/i);
         const sitRaw = pickCell(row, cfg.situationCol, /^(?!.*(?:chauf|driver|conduct|remorq|trailer)).*(?:situation|statut|etat|dispo)/i);
-        const sitNorm = normalizeTruckSituation(sitRaw) || sitRaw;
+        let sitNorm = normalizeTruckSituation(sitRaw) || sitRaw;
+        if (explicitNoDriver && (!sitNorm || sitNorm === 'disponible')) sitNorm = 'sans_chauffeur';
         if (chassis && chassis !== t.chassisNumber) $set.chassisNumber = chassis;
         if (immat && immat !== t.immatriculation) $set.immatriculation = immat;
         if (drvName && drvName !== t.driverName) $set.driverName = drvName;
+        else if (explicitNoDriver && t.driverName) $set.driverName = '';
         if (drvPhone && drvPhone !== t.driverPhone) $set.driverPhone = drvPhone;
         if (trl && trl !== t.trailer) $set.trailer = trl;
         if (trlType && trlType !== t.trailerType) $set.trailerType = trlType;
         if (naftal && naftal !== t.carteNaftal) $set.carteNaftal = naftal;
         if (sitNorm && mode !== 'drivers' && sitNorm !== t.situation) $set.situation = sitNorm;
+        if (truckComment && truckComment !== t.notes) $set.notes = truckComment;
 
         if (Object.keys($set).length) {
           ops.push({ kind: 'update_truck', collectionName: 'Truck', deviceId: t.deviceId, truckName: t.name, $set });
@@ -1835,6 +1941,14 @@ function createActionsEngine(deps) {
             before: Object.keys($set).map((k) => t[k] || '—').join(' / '),
             after: Object.keys($set).map((k) => $set[k]).join(' / ')
           });
+        }
+        if (explicitNoDriver && (t.driverName || t.driverId)) {
+          ops.push({
+            kind: 'unlink_truck_driver', collectionName: 'Truck',
+            deviceId: t.deviceId, truckName: t.name,
+            oldDriverId: t.driverId || '', oldDriverName: t.driverName || ''
+          });
+          previewRows.push({ truck: t.name, field: 'Sans Chauffeur', before: t.driverName || t.driverId, after: '🔓 Aucun chauffeur' });
         }
         if (drvName) {
           const exDrv = drvByNormName.get(normKey(drvName));
@@ -1847,24 +1961,28 @@ function createActionsEngine(deps) {
           ops.push({
             kind: 'upsert_driver', collectionName: 'Driver',
             name: drvName, phone: drvPhone || t.driverPhone,
-            situation: drvSit, licenseNumber: drvLicNum, licenseExpiry: drvLicExp || undefined,
+            situation: drvSit, notes: drvComment || '',
+            licenseNumber: drvLicNum, licenseExpiry: drvLicExp || undefined,
             assignedTrailer: trl || t.trailer || '',
             deviceId: t.deviceId, truckName: t.name
           });
         }
         if (trl) {
-          const exTrl = trlByNormImmat.get(normKey(trl));
-          if (!exTrl || (exTrl.attachedTruckName && normKey(exTrl.attachedTruckName) !== normKey(t.name))) {
+          const exTrl = trlByNormImmat.get(normKey(trl)) || (trlPlate ? trlByNormImmat.get(normKey(trlPlate)) : null);
+          const finalTrlStat = trlStat === 'panne' || trlStat === 'hors_service' || trlStat === 'maintenance' ? trlStat : 'attele';
+          const trlNotes = [trlPlate ? `Immat: ${trlPlate}` : '', trlComment].filter(Boolean).join(' · ');
+          if (!exTrl || (exTrl.attachedTruckName && normKey(exTrl.attachedTruckName) !== normKey(t.name)) || finalTrlStat === 'panne') {
             previewRows.push({
-              truck: trl, field: exTrl ? 'Transfert remorque' : '➕ Remorque créée',
+              truck: trl, field: exTrl ? (finalTrlStat === 'panne' ? 'Remorque En panne' : 'Transfert remorque') : '➕ Remorque créée',
               before: exTrl ? (exTrl.attachedTruckName || 'Libre') : 'Nouvelle',
-              after: `🔗 ${t.name} (${trlStat || 'attele'})`
+              after: `🔗 ${t.name} (${finalTrlStat}${trlPlate ? ' · ' + trlPlate : ''})`
             });
           }
           ops.push({
             kind: 'upsert_trailer', collectionName: 'Trailer',
-            immatriculation: trl, type: trlType || (exTrl && exTrl.type) || 'Plateau',
-            status: trlStat || 'attele', deviceId: t.deviceId, truckName: t.name
+            immatriculation: trl, plateNumber: trlPlate || '', notes: trlNotes,
+            type: trlType || (exTrl && exTrl.type) || 'Plateau',
+            status: finalTrlStat, deviceId: t.deviceId, truckName: t.name
           });
         }
       }
@@ -1901,6 +2019,39 @@ function createActionsEngine(deps) {
           });
         }
       }
+    }
+
+    if ((mode === 'dispo' || mode === 'trucks_drivers' || mode === 'drivers') && (cfg.replaceAllRelations || cfg.unlinkOldRelations)) {
+      const incomingDriverNorms = new Set(ops.filter((o) => o.kind === 'upsert_driver' || o.kind === 'update_driver').map((o) => normKey(o.name)));
+      (dbTrucks || []).forEach((dt) => {
+        if (!dt || !dt.deviceId || matchedDeviceIds.has(String(dt.deviceId))) return;
+        if (!dt.driverName && !dt.driverId) return;
+        ops.push({
+          kind: 'unlink_truck_driver', collectionName: 'Truck',
+          deviceId: String(dt.deviceId), truckName: dt.truckName || String(dt.deviceId),
+          oldDriverId: dt.driverId || '', oldDriverName: dt.driverName || ''
+        });
+        updates++;
+        previewRows.push({
+          truck: dt.truckName || dt.deviceId,
+          field: '🔓 Ancienne relation retirée',
+          before: dt.driverName || dt.driverId,
+          after: 'Aucun chauffeur'
+        });
+      });
+      (existingDrivers || []).forEach((dr) => {
+        if (!dr || !dr.assignedTruckDeviceId || incomingDriverNorms.has(normKey(dr.name))) return;
+        if (!matchedDeviceIds.has(String(dr.assignedTruckDeviceId))) return; // Already handled via unlink_truck_driver or kept
+        ops.push({
+          kind: 'update_driver', collectionName: 'Driver',
+          driverMongoId: dr._id, driverId: dr.driverId, name: dr.name,
+          oldSituation: dr.situation || '', oldTruckDeviceId: dr.assignedTruckDeviceId, oldTruckName: dr.assignedTruckName || '',
+          unassignTruck: true, newSituation: 'sans_camion', $set: {},
+          reason: 'Réinitialisation relations camion↔chauffeur (Import Table)'
+        });
+        updates++;
+        previewRows.push({ truck: dr.name, field: '🔓 Détaché ancien camion', before: dr.assignedTruckName || dr.assignedTruckDeviceId, after: 'Sans camion' });
+      });
     }
 
     if (!ops.length && !unmatchedRows.length) {
@@ -2229,7 +2380,7 @@ function createActionsEngine(deps) {
     const prevDocs = docIds.length ? await VehicleReference.find({ _id: { $in: docIds } }).lean() : [];
 
     const truckBulk = [], docBulkUpdate = [], docInserts = [], maintInserts = [], maintUpdates = [], refuelInserts = [];
-    const roOps = [], bonOps = [], missionOps = [], driverOps = [], updateDriverOps = [], trailerOps = [], upsertTrailerOps = [], clientZoneOps = [];
+    const roOps = [], bonOps = [], missionOps = [], driverOps = [], updateDriverOps = [], trailerOps = [], upsertTrailerOps = [], clientZoneOps = [], unlinkTruckOps = [];
     prop.operations.forEach((op) => {
       if (op.kind === 'update_truck') {
         const prevT = prevTruckByDev.get(String(op.deviceId));
@@ -2263,6 +2414,7 @@ function createActionsEngine(deps) {
       else if (op.kind === 'update_trailer') { trailerOps.push(op); }
       else if (op.kind === 'upsert_trailer') { upsertTrailerOps.push(op); }
       else if (op.kind === 'upsert_client_zone') { clientZoneOps.push(op); }
+      else if (op.kind === 'unlink_truck_driver') { unlinkTruckOps.push(op); }
     });
 
     let appliedCount = 0;
@@ -2456,9 +2608,9 @@ function createActionsEngine(deps) {
           existing = await Driver.findOne({ name: new RegExp('^' + dop.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') });
         }
         if (existing) {
-          await applyDriverSyncAndHistory({ driverDoc: existing, newTruckDeviceId: dop.deviceId, newTruckName: dop.truckName, unassignTruck: false, newSituation: dop.situation || '', updates: { phone: dop.phone, licenseNumber: dop.licenseNumber, licenseExpiry: dop.licenseExpiry, assignedTrailer: dop.assignedTrailer }, reason: 'Mise à jour affectation via Douroub AI', actorName, snapTrucks, snapDrivers, createdByCol, historyToInsert });
+          await applyDriverSyncAndHistory({ driverDoc: existing, newTruckDeviceId: dop.deviceId, newTruckName: dop.truckName, unassignTruck: false, newSituation: dop.situation || '', updates: { phone: dop.phone, licenseNumber: dop.licenseNumber, licenseExpiry: dop.licenseExpiry, assignedTrailer: dop.assignedTrailer, notes: dop.notes || undefined }, reason: 'Mise à jour affectation via Douroub AI', actorName, snapTrucks, snapDrivers, createdByCol, historyToInsert });
         } else if (dop.name) {
-          const created = await Driver.create({ driverId: dop.driverId || ('DRV_' + crypto.randomBytes(4).toString('hex').toUpperCase()), name: dop.name, phone: dop.phone || '', licenseNumber: dop.licenseNumber || '', licenseExpiry: dop.licenseExpiry || undefined, assignedTrailer: dop.assignedTrailer || '', situation: dop.situation || 'disponible' });
+          const created = await Driver.create({ driverId: dop.driverId || ('DRV_' + crypto.randomBytes(4).toString('hex').toUpperCase()), name: dop.name, phone: dop.phone || '', licenseNumber: dop.licenseNumber || '', licenseExpiry: dop.licenseExpiry || undefined, assignedTrailer: dop.assignedTrailer || '', notes: dop.notes || '', situation: dop.situation || 'disponible' });
           createdByCol.Driver.push(created._id);
           await applyDriverSyncAndHistory({ driverDoc: created, newTruckDeviceId: dop.deviceId, newTruckName: dop.truckName, unassignTruck: false, newSituation: '', updates: null, reason: 'Nouveau chauffeur affecté via Douroub AI', actorName, snapTrucks, snapDrivers, createdByCol, historyToInsert });
         }
@@ -2474,14 +2626,18 @@ function createActionsEngine(deps) {
           trl = await Trailer.create({
             trailerId: 'TRL-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
             immatriculation: ut.immatriculation, type: ut.type || 'Plateau',
+            chassisNumber: ut.plateNumber || '', notes: ut.notes || '',
             status: ut.status || (ut.deviceId ? 'attele' : 'disponible'),
             attachedTruckDeviceId: '', attachedTruckName: ''
           });
           createdByCol.Trailer.push(trl._id);
         }
+        const trlSet = { type: ut.type || trl.type, status: ut.status || (ut.deviceId ? 'attele' : trl.status) };
+        if (ut.notes) trlSet.notes = ut.notes;
+        if (ut.plateNumber && !trl.chassisNumber) trlSet.chassisNumber = ut.plateNumber;
         appliedCount += await applyTrailerSyncAndHistory({
           trailerMongoId: trl._id, newTruckDeviceId: ut.deviceId || '', newTruckName: ut.truckName || '',
-          detachTruck: false, $set: { type: ut.type || trl.type, status: ut.status || (ut.deviceId ? 'attele' : trl.status) },
+          detachTruck: false, $set: trlSet,
           reason: 'Reconstruction Dispo / Import Excel'
         }, { actorName, snapTrucks, snapTrailers, historyToInsert });
         if (ut.deviceId && Driver) {
@@ -2536,6 +2692,37 @@ function createActionsEngine(deps) {
       const liveSet = typeof getSettings === 'function' ? getSettings() : null;
       if (liveSet) { liveSet.clients = clients; liveSet.customLocations = zones; }
       if (typeof reloadSettingsInMemory === 'function') { try { await reloadSettingsInMemory(); } catch (_) {} }
+    }
+    if (unlinkTruckOps.length && Truck) {
+      for (const uop of unlinkTruckOps) {
+        const tDoc = await Truck.findOne({ deviceId: String(uop.deviceId) });
+        if (tDoc) {
+          snapOnce(snapTrucks, tDoc);
+          const prevDrvName = tDoc.driverName || uop.oldDriverName || '';
+          const prevDrvId = tDoc.driverId || uop.oldDriverId || '';
+          tDoc.driverId = ''; tDoc.driverName = ''; tDoc.driverPhone = '';
+          await tDoc.save();
+          if (Driver && (prevDrvId || prevDrvName)) {
+            const dDoc = prevDrvId ? await Driver.findOne({ driverId: prevDrvId }) : await Driver.findOne({ name: new RegExp(`^${String(prevDrvName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+            if (dDoc && String(dDoc.assignedTruckDeviceId || '') === String(uop.deviceId)) {
+              snapOnce(snapDrivers, dDoc);
+              dDoc.assignedTruckDeviceId = ''; dDoc.assignedTruckName = '';
+              if (dDoc.situation === 'disponible' || dDoc.situation === 'mission') dDoc.situation = 'sans_camion';
+              await dDoc.save();
+            }
+          }
+          historyToInsert.push(makeHistoryRow({
+            eventType: 'unassign', entityType: 'driver',
+            fromTruckDeviceId: String(uop.deviceId), fromTruckName: uop.truckName,
+            truckDeviceId: String(uop.deviceId), truckName: uop.truckName,
+            driverId: prevDrvId, driverName: prevDrvName,
+            newSituation: 'sans_camion',
+            notes: `${prevDrvName || 'Ancien chauffeur'} détaché de ${uop.truckName} (Réinitialisation relations table)`,
+            status: 'completed', performedBy: actorName
+          }));
+          appliedCount++;
+        }
+      }
     }
     if (historyToInsert.length && FleetAssignmentHistory) {
       const insH = await FleetAssignmentHistory.insertMany(historyToInsert);
@@ -3075,6 +3262,8 @@ function createActionsEngine(deps) {
 
   return {
     ingestSpreadsheetsFromAttachments,
+    ingestRawTextTable,
+    getPendingProposal: (id) => pendingProposals.get(String(id || '')),
     proposeAddMaintenance,
     proposeVidangeDeclaration,
     proposeManualRefuel,
@@ -4159,9 +4348,10 @@ function createCompanion(deps) {
 
         const seen = new Set(Array.isArray(seenIds) ? seenIds : []);
         const actor = (auditSafety && auditSafety.getReqUsername(req)) || (userMemory && userMemory.userName) || '';
-        const firstName = actor && actor !== 'Utilisateur non identifié' ? actor.split(/\s+/)[0] : '';
+        const rawFirst = actor && actor !== 'Utilisateur non identifié' ? actor.split(/\s+/)[0] : '';
         const prefLang = language !== 'auto' ? language : (userMemory.preferredLang || 'fr');
         const isAr = prefLang === 'ar';
+        const firstName = isAr && typeof deps.transliterateNameToArabic === 'function' ? deps.transliterateNameToArabic(rawFirst) : rawFirst;
         const watchersTxt = normStr((Array.isArray(userMemory.watchers) ? userMemory.watchers : []).join(' '));
         const spdLimit = Math.max(40, Math.min(150, Number(notifPrefs && notifPrefs.speedLimitKmh) || 85));
 
@@ -4182,10 +4372,10 @@ function createCompanion(deps) {
             if (!seen.has(evId)) {
               rawCandidates.push({
                 id: evId, kind: 'speeding', urgent: true, priority: 95,
-                truck: t.name, place: t.placeLabel,
+                truck: t.name, place: t.placeLabel, speed: t.speed, limit: spdLimit,
                 text: isAr
-                  ? `🚨 يا ${firstName || 'المدير'}، الكاميو **${t.name}** راه يفوت السرعة بـ **${t.speed} كم/سا** (الحد ${spdLimit}) قرب **${t.placeLabel}** !`
-                  : `🚨 Excès de vitesse : **${t.name}** roule à **${t.speed} km/h** (limite ${spdLimit}) près de **${t.placeLabel}**.`,
+                  ? `🔥 أممم ${firstName || 'صاحبي'}! الكاميو **${t.name}** راه طاير في الطريق بـ **${t.speed} كم/سا** قرب **${t.placeLabel}** — في التأني السلامة شبيه هذا؟ عيطلو ينقص شوية!`
+                  : `🔥 Ouh là ${firstName || ''} ! **${t.name}** file à **${t.speed} km/h** près de **${t.placeLabel}** — un petit rappel calme sur la route ?`,
                 prompt: isAr ? `وريني موقع ${t.name} وتفاصيل السرعة ضك` : `Montre ${t.name} sur la carte et vérifie son historique de vitesse.`
               });
             }
@@ -4197,12 +4387,44 @@ function createCompanion(deps) {
             if (!seen.has(evId)) {
               const isPark = t.inMainSite;
               rawCandidates.push({
-                id: evId, kind: 'zone_entry', urgent: false, priority: 82,
+                id: evId, kind: isPark ? 'site_douroub_arrival' : 'zone_entry', urgent: false, priority: 82,
                 truck: t.name, place: t.siteName,
                 text: isAr
-                  ? `🏭 راه كاين كاميو **${t.name}** دخل لـ **${isPark ? 'البارك (' + t.siteName + ')' : t.siteName}** ضك.`
-                  : `🏭 **${t.name}** vient d'entrer à **${t.siteName}**.`,
+                  ? (isPark
+                    ? `📦 وووواو ${firstName || 'صاحبي'}! الكاميو **${t.name}** راه لحق لـ **${t.siteName}** — أرواح شوف بالك جاب بون دو ليفريزون جديد سخون 😄`
+                    : `🏭 ${firstName || 'صاحبي'}، الكاميو **${t.name}** دخل لـ **${t.siteName}** ضك.`)
+                  : (isPark
+                    ? `📦 Wooow ${firstName || ''} ! **${t.name}** vient d'arriver à **${t.siteName}** — va voir, il a peut-être un nouveau Bon de Livraison tout chaud 😄`
+                    : `🏭 **${t.name}** vient d'entrer à **${t.siteName}**.`),
                 prompt: isAr ? `اعطيني حالة ${t.name} ضك` : `Donne-moi l'état complet de ${t.name} maintenant.`
+              });
+            }
+          }
+
+          // 2b. Workshop / Vidange Long Stay (>= 2.5h) or Truck Stuck Idle at Site (>= 3h)
+          const dwellHours = t.entryTime ? Math.round(((now - Number(t.entryTime)) / 3600000) * 10) / 10 : 0;
+          if (t.inWorkshop && dwellHours >= 2.5 && t.gpsHealth !== 'dead') {
+            const evId = `wrk_${t.deviceId}_${Math.floor(now / 3600000)}`;
+            if (!seen.has(evId)) {
+              rawCandidates.push({
+                id: evId, kind: 'workshop_long_stay', urgent: false, priority: 86,
+                truck: t.name, place: t.siteName || 'Atelier', hours: dwellHours,
+                text: isAr
+                  ? `🔧 آاا صاحبي ${firstName || ''}! **${t.name}** راه في **${dwellHours} سوايع** في **${t.siteName || 'الورشة'}** يدير في فيدونج/صيانة 😳 شوف ليبيريه الكاميو!`
+                  : `🔧 Dis donc ${firstName || ''} ! **${t.name}** est depuis **${dwellHours}h** à **${t.siteName || 'l\'atelier'}** — on le libère bientôt ? 😅`,
+                prompt: isAr ? `اعطيني تفاصيل صيانة ${t.name} ضك` : `Vérifie l'état maintenance/vidange de ${t.name}.`
+              });
+            }
+          } else if (t.inMainSite && t.status === 'stopped' && dwellHours >= 3 && t.gpsHealth !== 'dead') {
+            const evId = `stuck_${t.deviceId}_${Math.floor(now / 5400000)}`;
+            if (!seen.has(evId)) {
+              rawCandidates.push({
+                id: evId, kind: 'site_stuck_idle', urgent: false, priority: 78,
+                truck: t.name, place: t.siteName || 'Site Douroub', hours: dwellHours,
+                text: isAr
+                  ? `⏳ يا خويا ${firstName || ''} واش كاين؟ **${t.name}** راه حابس في **${t.siteName || 'السيت'}** منذ **${dwellHours} سوايع** طول ما خرجش — ريقلوه يتحرك ولا كاين مشكل شوفور؟`
+                  : `⏳ Eh ${firstName || ''} ! **${t.name}** est à l'arrêt au site depuis **${dwellHours}h** — tout est OK niveau chauffeur / chargement ?`,
+                prompt: isAr ? `شوفلي علاش ${t.name} راه حابس في السيت` : `Vérifie la situation et le chauffeur de ${t.name}.`
               });
             }
           }
@@ -6244,6 +6466,7 @@ function registerRoutes(app, deps) {
             radiusCol: { type: 'STRING' }, roleCol: { type: 'STRING' }, wilayaCol: { type: 'STRING' },
             addressCol: { type: 'STRING' }, phoneCol: { type: 'STRING' }, colorCol: { type: 'STRING' },
             autoGeocode: { type: 'BOOLEAN', description: 'true par défaut : complète les coordonnées GPS manquantes automatiquement' },
+            replaceAllRelations: { type: 'BOOLEAN', description: 'true si l\'utilisateur demande de supprimer/réinitialiser toutes les anciennes relations camion↔chauffeur hors du tableau' },
             docTypeCol: { type: 'STRING' }, docNumberCol: { type: 'STRING' }, issueDateCol: { type: 'STRING' }, expiryDateCol: { type: 'STRING' }
           },
           required: ['batchId', 'mode']
@@ -7543,17 +7766,99 @@ function registerRoutes(app, deps) {
     return `### 🚛 Situation Flotte Live (${list.length} camions · ${moving} en route)\n\n| Camion | Statut | Position | Gasoil | Autonomie |\n|---|---|---|---|---|\n${rows}\n\n> 💡 *Ajoutez votre clé **Gemini API** dans **Paramètres (Superuser)** pour débloquer l'assistant multi-tâches complet !*`;
   }
 
-  // ── UNLIMITED GEMINI API KEY POOL & 2-TIER SMART→BASIC FAILOVER ENGINE ──
-  // Tier 1 (Smart Default): Full flagship gemini-3-flash-preview across ALL accounts
-  // Tier 2 (Basic Fallback): ONLY when ALL accounts exhaust Tier 1 quota -> shifts UI to Warning Mode!
-  const SMART_MODELS = ['gemini-3-flash-preview'];
-  const BASIC_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+  const ARABIC_NAMES_MAP = {
+    abderrahime: 'عبدالرحيم', abderrahim: 'عبدالرحيم', abderahim: 'عبدالرحيم', abderahime: 'عبدالرحيم',
+    abdou: 'عبدو', abdelkader: 'عبدالقادر', abdelkrim: 'عبدالكريم', abdelhak: 'عبدالحق', abdelrahman: 'عبدالرحمن',
+    abdelaziz: 'عبدالعزيز', abdallah: 'عبدالله', abdelmalek: 'عبدالمالك', abdelwahab: 'عبدالوهاب', abdelghani: 'عبدالغني',
+    mohamed: 'محمد', mohammed: 'محمد', ahmed: 'أحمد', ali: 'علي', karim: 'كريم', amine: 'أمين', yacine: 'ياسين',
+    youssef: 'يوسف', youcef: 'يوسف', walid: 'وليد', sofiane: 'سفيان', billal: 'بلال', bilal: 'بلال', hamza: 'حمزة',
+    rachid: 'رشيد', mourad: 'مراد', farid: 'فريد', nabil: 'نبيل', samir: 'سمير', salim: 'سليم', kamel: 'كمال',
+    hakim: 'حكيم', redouane: 'رضوان', imad: 'عماد', adel: 'عادل', hichem: 'هشام', tarek: 'طارق', omar: 'عمر',
+    khaled: 'خالد', djamel: 'جمال', jamel: 'جمال', hocine: 'حسين', salah: 'صالح', mustapha: 'مصطفى',
+    noureddine: 'نورالدين', lotfi: 'لطفي', fouad: 'فؤاد', tahar: 'طاهر', boualem: 'بوعلام', fethi: 'فتحي',
+    mehdi: 'مهدي', anis: 'أنيس', rami: 'رامي', sami: 'سامي', ismail: 'إسماعيل', ibrahim: 'إبراهيم', zakaria: 'زكرياء',
+    aymen: 'أيمن', ayoub: 'أيوب', younes: 'يونس', idris: 'إدريس', yazid: 'يزيد', slimane: 'سليمان', mokhtar: 'مختار',
+    said: 'سعيد', faycal: 'فيصل', chawki: 'شوقي', rabah: 'رابح', aziz: 'عزيز', nassim: 'نسيم', wassila: 'وسيلة',
+    amina: 'أمينة', sarah: 'سارة', meriem: 'مريم', imane: 'إيمان', yasmine: 'ياسمين', fatima: 'فاطمة', nadia: 'نادية',
+    chikhaoui: 'شيخاوي', admin: 'المدير', directeur: 'المدير', transport: 'النقل', maintenance: 'الصيانة'
+  };
+
+  function transliterateNameToArabic(rawName) {
+    const clean = String(rawName || '').trim();
+    if (!clean) return '';
+    if (/[\u0600-\u06FF]/.test(clean)) return clean;
+    const words = clean.split(/[\s._-]+/).filter(Boolean);
+    const firstKey = words[0].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (ARABIC_NAMES_MAP[firstKey]) return ARABIC_NAMES_MAP[firstKey];
+    let s = firstKey;
+    const rules = [
+      [/^abdel/, 'عبدال'], [/^abder/, 'عبدالر'], [/ch|sh/g, 'ش'], [/kh/g, 'خ'], [/gh/g, 'غ'], [/dh/g, 'ذ'],
+      [/th/g, 'ث'], [/ou/g, 'و'], [/ph/g, 'ف'], [/dj/g, 'ج'], [/ee|ei|iy/g, 'ي'],
+      [/a/g, 'ا'], [/b/g, 'ب'], [/c/g, 'ك'], [/d/g, 'د'], [/e/g, ''], [/f/g, 'ف'], [/g/g, 'ق'], [/h/g, 'ه'],
+      [/i/g, 'ي'], [/j/g, 'ج'], [/k/g, 'ك'], [/l/g, 'ل'], [/m/g, 'م'], [/n/g, 'ن'], [/o/g, 'و'], [/p/g, 'ب'],
+      [/q/g, 'ق'], [/r/g, 'ر'], [/s/g, 'س'], [/t/g, 'ت'], [/u/g, 'و'], [/v/g, 'ف'], [/w/g, 'و'], [/x/g, 'كس'],
+      [/y/g, 'ي'], [/z/g, 'ز']
+    ];
+    rules.forEach(([rx, rep]) => { s = s.replace(rx, rep); });
+    return s || clean;
+  }
+
+  // ── ORCHESTRATOR CASCADE: Gemini 2.5 Pro (Planner) + Gemini 2.5 Flash (Fast Executor) + Basic Lite + Optional OpenRouter ──
+  const PRO_MODELS = ['gemini-2.5-pro'];
+  const FLASH_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const SMART_MODELS = [...FLASH_MODELS];
+  const BASIC_MODELS = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-flash-lite-latest'];
   let rrCursor = 0;
-  const smartCooldowns = new Map(); // key -> { until, strikes }
-  const basicCooldowns = new Map(); // key -> { until, strikes }
+  const proCooldowns = new Map();
+  const smartCooldowns = new Map(); // Flash executor cooldowns
+  const basicCooldowns = new Map();
   const invalidKeySet = new Set();  // keys returning 401/403
-  let lastActiveTier = 'smart';     // 'smart' | 'basic' | 'local'
+  let lastActiveTier = 'smart';     // 'pro' | 'smart' | 'basic' | 'openrouter' | 'local'
   let lastTierReason = '';
+
+  function shouldUseProPlanner(message, hasFiles, hasRawTable, forcePro) {
+    if (forcePro === true) return true;
+    if (hasFiles || hasRawTable) return true;
+    const m = String(message || '');
+    if (m.length > 180) return true;
+    return /(excel|xlsx|csv|tableau|table|reconstru|tous les camions|toute la flotte|compar|anomal|forensi|roi|tco|audit|rapport complet|planifi|multi.?etap|optimis|propos|simulat|kpi|statistique|analyse approfondie|كل الشاحنات|تقرير شامل|احصائيات|قارن|مقارنة|جدول)/i.test(m);
+  }
+
+  function selectRelevantTools(message, hasFiles, hasRawTable) {
+    const allDecls = (GEMINI_TOOLS[0] && GEMINI_TOOLS[0].functionDeclarations) || [];
+    const m = normStr(message || '');
+    const picked = new Set(['get_fleet_overview', 'find_trucks', 'navigate_app', 'get_morning_briefing']);
+    const add = (names) => names.forEach((n) => picked.add(n));
+    if (hasFiles || hasRawTable || /excel|xlsx|csv|fichier|table|dispo|import|zip|ocr|scan|pdf|photo|جدول|ملف/.test(m)) {
+      add(['propose_bulk_excel_apply', 'propose_ocr_records_apply', 'propose_bulk_fleet_update', 'propose_bulk_documents_action', 'propose_manage_clients_and_zones', 'generate_excel_report']);
+    }
+    if (/chauffeur|driver|remorq|trailer|affect|deplac|malad|repos|conge|disponib|situation|statut|chassi|immat|naftal|سائق|شوفور|مقطورة|وضعية|عطل|مرض|راحة/.test(m)) {
+      add(['get_drivers_and_trailers', 'propose_update_driver', 'propose_update_trailer', 'propose_update_truck', 'propose_truck_status', 'propose_bulk_fleet_update', 'get_driver_and_truck_kpi_report', 'get_operational_datasets']);
+    }
+    if (/vidang|maint|pneu|frein|plaquet|graiss|atelier|repar|panne|recurr|regle|anomal|piece|modal|bon|فيدونج|صيانة|عطل|ورشة|بنو|اطار/.test(m)) {
+      add(['get_vidange_status', 'get_maintenance_records', 'get_dynamic_maintenance_history', 'get_repair_orders', 'manage_maintenance_and_orders', 'propose_add_maintenance_record', 'propose_vidange_declaration', 'open_dynamic_maintenance_modal', 'manage_recurring_rules', 'predictive_maintenance_and_fleet_health']);
+    }
+    if (/gasoil|carbur|plein|station|litr|conso|fuel|drain|vol|chute|مازوت|وقود|محطة|لتر/.test(m)) {
+      add(['get_refuel_stats', 'query_refuels_by_location', 'fuel_forensics_and_station_auditor', 'scan_fuel_drains', 'propose_manual_refuel', 'calculate_trip_fuel']);
+    }
+    if (/carte|map|trajet|route|gps|histor|parcours|biskra|oran|alger|batna|guedila|wilaya|zone|client|mission|livrais|visite|خريطة|مسار|تاريخ|موقع|وين|عميل|مهمة|زيارة/.test(m)) {
+      add(['get_truck_history_and_draw_map', 'calculate_trip_fuel', 'analyze_region_visits', 'get_zone_events', 'manage_fleet_missions', 'propose_manage_clients_and_zones', 'recommend_best_truck_for_mission', 'smart_dispatch_and_route_optimizer', 'get_road_hazards_and_weather', 'report_road_hazard']);
+    }
+    if (/papier|doc|assur|control|tech|expir|carte grise|وثائق|تأمين|مراقبة/.test(m)) {
+      add(['get_vehicle_documents', 'propose_upsert_document', 'propose_bulk_documents_action']);
+    }
+    if (/kpi|rapport|report|cout|tco|roi|compar|excel|pdf|mail|email|surveill|vitesse|notif|alerte|تقرير|مقارنة|سرعة|تنبيه|بريد|راقب/.test(m)) {
+      add(['get_driver_and_truck_kpi_report', 'compare_trucks', 'get_fleet_cost_summary', 'fleet_financial_and_roi_calculator', 'run_cross_collection_analytics', 'run_fleet_analytics_query', 'generate_excel_report', 'generate_pdf_report', 'draft_official_company_document', 'propose_send_email_alert', 'create_watch_mission', 'manage_watch_missions', 'analyze_driver_behavior_and_safety', 'configure_user_notifications', 'get_speed_violations']);
+    }
+    if (/image|dessin|photo|internet|web|cherche|prix|meteo|صورة|ابحث/.test(m)) {
+      add(['web_search', 'generate_image', 'universal_math_convert_and_scenario_simulator']);
+    }
+    if (picked.size <= 4) {
+      add(['get_vidange_status', 'get_refuel_stats', 'get_drivers_and_trailers', 'get_zone_events', 'get_driver_and_truck_kpi_report', 'manage_recurring_rules', 'calculate_trip_fuel', 'generate_excel_report', 'web_search']);
+    }
+    const subset = allDecls.filter((d) => picked.has(d.name));
+    return [{ functionDeclarations: subset.length ? subset : allDecls }];
+  }
 
   function getActiveKeyPool() {
     const s = (getSettings && getSettings()) || {};
@@ -7638,11 +7943,16 @@ function registerRoutes(app, deps) {
     const quotaDegraded = activeTier === 'basic' || activeTier === 'exhausted' || lastActiveTier === 'basic';
     const dailyCapEst = Math.max(0, pool.length * 1500);
     const rpmCapEst = Math.max(0, pool.length * 15);
+    const proHealthy = pool.filter((k) => !invalidKeySet.has(k.key) && !(proCooldowns.get(k.key) && proCooldowns.get(k.key).until > now)).length;
+    const sObj = (getSettings && getSettings()) || {};
     return {
       totalKeys: pool.length,
       healthyKeys: smartHealthy > 0 ? smartHealthy : basicHealthy,
+      proHealthyKeys: proHealthy,
       smartHealthyKeys: smartHealthy,
       basicHealthyKeys: basicHealthy,
+      openRouterConfigured: !!String(sObj.openRouterApiKey || '').trim(),
+      orchestratorReady: proHealthy > 0 && smartHealthy > 0,
       cooldownKeys: cooldown,
       invalidKeys: invalid,
       activeTier,
@@ -7658,19 +7968,48 @@ function registerRoutes(app, deps) {
     };
   }
 
-  async function callGeminiWithRotation(preferredModel, autoFallback, bodyObj) {
+  async function callOpenRouterCompat(sysText, userMsg, hist) {
+    const sObj = (getSettings && getSettings()) || {};
+    const orKey = String(sObj.openRouterApiKey || process.env.OPENROUTER_API_KEY || '').trim();
+    if (!orKey) return null;
+    const orModel = String(sObj.openRouterModel || 'deepseek/deepseek-chat-v3-0324:free').trim();
+    const msgs = [{ role: 'system', content: sysText }];
+    (Array.isArray(hist) ? hist.slice(-10) : []).forEach((h) => {
+      if (h && h.text && !h.isWelcome) msgs.push({ role: h.role === 'model' ? 'assistant' : 'user', content: String(h.text).slice(0, 3000) });
+    });
+    msgs.push({ role: 'user', content: String(userMsg || '') });
+    const r = await doFetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${orKey}`, 'HTTP-Referer': 'https://abdo-gps.onrender.com', 'X-Title': 'Douroub FleetOS' },
+      body: JSON.stringify({ model: orModel, messages: msgs, temperature: 0.3, max_tokens: 2400 }),
+      signal: AbortSignal.timeout(20000)
+    });
+    const j = await r.json().catch(() => ({}));
+    const text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    if (!r.ok || !text) throw new Error((j && j.error && j.error.message) || `OpenRouter HTTP ${r.status}`);
+    return { text: String(text).trim(), modelUsed: orModel };
+  }
+
+  async function callGeminiWithRotation(preferredModel, autoFallback, bodyObj, stageHint) {
     const pool = getActiveKeyPool();
     if (!pool.length) throw new Error('Aucune clé Gemini configurée.');
 
-    // Build 2-Tier Cascade: Tier 1 = Smart Flagship across ALL accounts -> Tier 2 = Basic Lite ONLY if all Smart quota hits 0!
-    const tierPlan = [
-      { tier: 'smart', models: SMART_MODELS, cdMap: smartCooldowns, timeoutMs: 14000 },
-      { tier: 'basic', models: BASIC_MODELS, cdMap: basicCooldowns, timeoutMs: 9000 }
-    ];
-    if (autoFallback === false && preferredModel) {
+    // Orchestrator Cascade: 'pro' tries Gemini 2.5 Pro -> Gemini 2.5 Flash -> Basic Lite; 'flash' tries Flash -> Basic Lite
+    const tierPlan = stageHint === 'pro'
+      ? [
+          { tier: 'pro', models: PRO_MODELS, cdMap: proCooldowns, timeoutMs: 18000 },
+          { tier: 'smart', models: FLASH_MODELS, cdMap: smartCooldowns, timeoutMs: 14000 },
+          { tier: 'basic', models: BASIC_MODELS, cdMap: basicCooldowns, timeoutMs: 9000 }
+        ]
+      : [
+          { tier: 'smart', models: FLASH_MODELS, cdMap: smartCooldowns, timeoutMs: 14000 },
+          { tier: 'basic', models: BASIC_MODELS, cdMap: basicCooldowns, timeoutMs: 9000 }
+        ];
+    if (autoFallback === false && preferredModel && !/gemini-3/i.test(preferredModel)) {
       const isBasic = /lite/i.test(preferredModel);
+      const isPro = /pro/i.test(preferredModel);
       tierPlan.length = 0;
-      tierPlan.push({ tier: isBasic ? 'basic' : 'smart', models: [preferredModel], cdMap: isBasic ? basicCooldowns : smartCooldowns, timeoutMs: 14000 });
+      tierPlan.push({ tier: isPro ? 'pro' : (isBasic ? 'basic' : 'smart'), models: [preferredModel], cdMap: isPro ? proCooldowns : (isBasic ? basicCooldowns : smartCooldowns), timeoutMs: 16000 });
     }
 
     let lastErr = null, rotated = 0, smartQuotaHitAll = false;
@@ -7958,7 +8297,7 @@ function registerRoutes(app, deps) {
       req = null, message = '', history = [], persona = 'expert', language = 'auto',
       context = {}, imageBase64 = null, imageMimeType = null, attachments = [],
       replyTo = null, userMemory = null, extraSystemDirective = '',
-      pendingProposalId = '', confirmedProposalId = ''
+      pendingProposalId = '', confirmedProposalId = '', forcePro = false
     } = opts || {};
 
     // 1. Deterministic Protected Boundary Guard (BEFORE Gemini or local fallback!)
@@ -8014,14 +8353,26 @@ function registerRoutes(app, deps) {
 
     const actorName = (auditSafety && auditSafety.getReqUsername ? auditSafety.getReqUsername(req) : '') ||
       (userMemory && userMemory.userName) || '';
+    const msgIsAr = language === 'ar' || (language === 'auto' && /[\u0600-\u06FF]/.test(String(message || '')));
+    const localizedUserName = msgIsAr ? transliterateNameToArabic(actorName) : actorName;
     const hasAtt = Array.isArray(attachments) && attachments.length > 0;
     const s = (getSettings && getSettings()) || {};
     const pool = getActiveKeyPool();
-    const model = String(s.geminiModel || 'gemini-3-flash-preview').trim();
+    const model = String(s.geminiModel || 'gemini-2.5-flash').trim();
     const autoFallback = s.geminiAutoFallback !== false;
     const fleet = await buildFleetDataset();
     const collector = { downloads: [], images: [], matchedTrucks: [], uiCommands: [], actions: [], steps: [], actorName, req };
+    let preBatchInfo = null;
+    if (hasAtt) preBatchInfo = await actionsEngine.ingestSpreadsheetsFromAttachments(attachments);
+    if (!preBatchInfo) preBatchInfo = actionsEngine.ingestRawTextTable(message);
+    const wantsReplaceAll = /supprim|effac|retir|delete|remove|reset|reinitialis|ancien.*relat|old\s*relat|unlink|امسح|احذف|فسخ|قديم|العلاق|اعادة/i.test(String(message || ''));
+    const wantsDriverTableSync = !!(preBatchInfo && /chauffeur|driver|dispo|affect|relation|camion|truck|remorq|شوفور|سائق|شاحن/i.test(String(message || '') + ' ' + JSON.stringify(preBatchInfo.headers || [])));
 
+    if (!pool.length && preBatchInfo && wantsDriverTableSync) {
+      const propRes = await actionsEngine.proposeBulkExcelApply(fleet, { batchId: preBatchInfo.batchId, mode: 'dispo', replaceAllRelations: wantsReplaceAll }, collector);
+      const reply = propRes.error ? `⚠️ ${propRes.error}` : `📊 **Analyse instantanée du tableau (${preBatchInfo.totalRows} lignes · 0 quota IA utilisé)**${wantsReplaceAll ? ' — avec suppression des anciennes relations camion↔chauffeur !' : ''}\nVérifiez la prévisualisation ci-dessous puis cliquez **« Confirmer et Appliquer »** (ou répondez **Oui**).`;
+      return { success: true, mode: 'deterministic-table', orchestratorMode: 'local_deterministic', reply, downloads: collector.downloads, images: [], uiCommands: collector.uiCommands, actions: collector.actions, steps: collector.steps, followUps: ['Oui, confirmer et appliquer', 'Voir la base chauffeurs'], memoryUpdates: [], pool: getPoolStats() };
+    }
     if (!pool.length) {
       const reply = await runLocalFallback(String(message), fleet, collector);
       const actions = [...collector.actions];
@@ -8075,7 +8426,7 @@ function registerRoutes(app, deps) {
         const topics = Array.isArray(userMemory && userMemory.recentTopics) ? userMemory.recentTopics.slice(0, 8) : [];
         memBlock =
           `\n=== MÉMOIRE LONG-TERME PERSONNELLE DE L'UTILISATEUR (PERSISTANTE MÊME SUR NOUVEAU CHAT) ===\n` +
-          `- Utilisateur connecté : ${actorName || 'Non précisé'}\n` +
+          `- Utilisateur connecté : ${localizedUserName || actorName || 'Non précisé'}${msgIsAr && localizedUserName ? ` (EN ARABE/DARIJA appelle-le TOUJOURS "${localizedUserName}", JAMAIS en lettres latines "${actorName}" !)` : ''}\n` +
           (userMemory && userMemory.preferredLang ? `- Langue/Dialecte habituel : ${userMemory.preferredLang}\n` : '') +
           (facts.length ? `- Préférences & faits mémorisés : ${facts.join(' | ')}\n` : '') +
           (watchers.length ? `- Alertes personnalisées demandées : ${watchers.join(' | ')}\n` : '') +
@@ -8112,7 +8463,8 @@ function registerRoutes(app, deps) {
         `2c. **SUPER-MOTEURS AUTONOMES (62 OUTILS · 1000+ SCÉNARIOS)** : Pour TOUTE demande complexe ou imprévue, combine tes 62 outils : \`manage_recurring_rules\` (règles récurrentes Pneus/Freins/Graissage/Filtre Gasoil/Papiers sur km/jours/litres/pleins/missions + enregistrement changements + anomalies Théorique vs Réel), \`get_driver_and_truck_kpi_report\` (KPI séparés par Chauffeur : nb fois & jours repos/maladie/congé/mission/rotations ET par Camion : panne/maintenance/gasoil/coûts/chauffeurs ayant conduit + export Excel), \`propose_manage_clients_and_zones\` (clients, sous-clients, zones GPS, auto-géocodage des manques), \`create_watch_mission\` / \`manage_watch_missions\` (surveillance temps réel chauffeur suspect/ivre, conduite nocturne, vitesse custom, arrêt prolongé, sortie zone), \`analyze_driver_behavior_and_safety\` (audit GPS erratique/fatigue/zig-zag), \`run_cross_collection_analytics\` (requêtes BI & comparaisons Période A vs B sur 10 collections), \`fleet_financial_and_roi_calculator\` (TCO, camions gouffres, hausse prix gasoil), \`smart_dispatch_and_route_optimizer\` (affectation optimale & plan multi-étapes), \`predictive_maintenance_and_fleet_health\` (prévision dates vidanges & conformité), \`fuel_forensics_and_station_auditor\` (anti-fraude pleins nuit/débordement), \`draft_official_company_document\` (Ordre de Mission, Avertissement, PV, Rapport DG en PDF), \`universal_math_convert_and_scenario_simulator\` (rotations tonnage & rentabilité).\n` +
         `3. **ACTIONS CARTE & EXPORTS** : Historique GPS -> \`get_truck_history_and_draw_map(drawOnMap:true)\` ; Localiser/isoler -> \`navigate_app(target:"map", truckNames:[...])\` ; Trajet gasoil -> \`calculate_trip_fuel(drawOnMap:true)\` ; Excel -> \`generate_excel_report\`.\n` +
         `4. **MÉMOIRE LONG-TERME & NOTIFICATIONS ADAPTATIVES** : Si l'utilisateur demande d'activer/couper/régler des notifications (ex: "نبهني كي يفوت كاميو 90", "je ne m'intéresse pas aux alertes GPS, garde seulement vidanges et gasoil", "alerte-moi sur le trafic"), appelle OBLIGATOIREMENT \`configure_user_notifications\` pour mettre à jour ses réglages réels et ses centres d'intérêt ! Pour toute préférence générale ou règle à retenir, ajoute aussi \`[[MEMORY_SAVE:{"type":"watcher"|"fact","text":"résumé concis"}]]\`.\n` +
-        `5. **SUGGESTIONS DYNAMIQUES DANS LA LANGUE EXACTE DE L'UTILISATEUR (OBLIGATOIRE)** : À la toute fin de chaque réponse, ajoute UNE ligne technique invisible au format exact \`[[FOLLOWUPS:["question 1","question 2","question 3"]]]\` contenant 3 suggestions courtes, naturelles et vraiment utiles pour continuer, **STRICTEMENT dans la même langue/dialecte que l'utilisateur** (si l'utilisateur parle en Darija/Arabe → suggestions en Darija/Arabe ; si en Français → en Français ; si en Anglais → en Anglais).\n` +
+        `5. **DARIJA ALGÉRIENNE AUTHENTIQUE, RESPECT & PRÉNOM LOCALISÉ** : Si l'utilisateur parle en Arabe/Darija, réponds en **Darija algérienne naturelle, fluide et chaleureuse** (ex: "عبدالرحيم، كاين مشكل في الفيدونج"، "الكاميو"، "الشوفور"، "المازوت"، "الورشة"، "الله يبارك"، "يعطيك الصحة") — JAMAIS de prénom latin dans une phrase arabe (utilise toujours \`${localizedUserName || 'صاحبي'}\`) et JAMAIS accuser un chauffeur de vol/fraude (reste toujours respectueux et factuel).\n` +
+        `6. **SUGGESTIONS DYNAMIQUES DANS LA LANGUE EXACTE DE L'UTILISATEUR (OBLIGATOIRE)** : À la toute fin de chaque réponse, ajoute UNE ligne technique invisible au format exact \`[[FOLLOWUPS:["question 1","question 2","question 3"]]]\` contenant 3 suggestions courtes, naturelles et vraiment utiles pour continuer, **STRICTEMENT dans la même langue/dialecte que l'utilisateur** (si l'utilisateur parle en Darija/Arabe → suggestions en Darija/Arabe ; si en Français → en Français ; si en Anglais → en Anglais).\n` +
         `Contexte actuel : Onglet="${context.activeTab || 'dashboard'}", Sélection carte=${JSON.stringify(context.selectedMapTrucks || [])}.`;
 
       const langDirective = language === 'ar'
@@ -8144,14 +8496,12 @@ function registerRoutes(app, deps) {
         const cleanB64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
         userParts.push({ inlineData: { mimeType: String(imageMimeType || 'image/jpeg'), data: cleanB64 } });
       }
+      if (preBatchInfo) {
+        collector.steps.push(`📊 Lot tableur (${preBatchInfo.sheetCount} feuille(s), ${preBatchInfo.totalRows} lignes)`);
+        userParts.push({ text: preBatchInfo.geminiPromptText + (wantsReplaceAll ? '\nNOTE: L\'utilisateur demande de supprimer/réinitialiser les anciennes relations — passe replaceAllRelations: true à propose_bulk_excel_apply.' : '') });
+      }
       if (hasAtt) {
-        // 1. Ingest all spreadsheets (.xlsx, .csv, .zip) into deterministic server batch (100% of rows, zero truncation!)
-        const batchInfo = await actionsEngine.ingestSpreadsheetsFromAttachments(attachments);
-        if (batchInfo) {
-          collector.steps.push(`📊 Lot tableur (${batchInfo.sheetCount} feuille(s), ${batchInfo.totalRows} lignes)`);
-          userParts.push({ text: batchInfo.geminiPromptText });
-        }
-        // 2. Parse non-spreadsheet files (images, PDFs, Word, TXT) for multimodal Vision/OCR
+        // Parse non-spreadsheet files (images, PDFs, Word, TXT) for multimodal Vision/OCR
         const otherAtts = attachments.filter((a) => {
           const ext = String((a && a.name) || '').split('.').pop().toLowerCase();
           return !['xlsx', 'csv', 'tsv', 'zip'].includes(ext);
@@ -8170,50 +8520,73 @@ function registerRoutes(app, deps) {
         contents.push({ role: 'user', parts: userParts });
       }
 
+      const useProFirst = shouldUseProPlanner(message, hasAtt || !!imageBase64, !!preBatchInfo, !!forcePro);
+      const routedTools = selectRelevantTools(message, hasAtt || !!imageBase64, !!preBatchInfo);
+      const toolsSentCount = (routedTools[0] && routedTools[0].functionDeclarations && routedTools[0].functionDeclarations.length) || 0;
       let finalReply = '';
-      let lastModelUsed = SMART_MODELS[0];
+      let lastModelUsed = useProFirst ? PRO_MODELS[0] : FLASH_MODELS[0];
       let lastKeyLabel = '';
-      let lastTier = 'smart';
+      let lastTier = useProFirst ? 'pro' : 'smart';
+      let orchestratorMode = useProFirst ? 'pro_planner' : 'flash_executor';
       let lastDegraded = false;
       let lastReason = '';
       let totalRotated = 0;
 
-      for (let round = 0; round < 5; round++) {
-        if (round > 0 && (Date.now() - reqStart) > 28000) break;
-        const rot = await callGeminiWithRotation(model, autoFallback, {
-          systemInstruction: { parts: [{ text: fullSysInstruction }] },
-          contents,
-          tools: GEMINI_TOOLS,
-          generationConfig: { temperature: 0.25, maxOutputTokens: 2800 }
-        });
-        const gJson = rot.gJson;
-        lastModelUsed = rot.modelUsed;
-        lastKeyLabel = rot.keyLabel;
-        lastTier = rot.tier || 'smart';
-        lastDegraded = !!rot.quotaDegraded;
-        lastReason = rot.tierReason || '';
-        totalRotated += rot.rotated || 0;
+      try {
+        for (let round = 0; round < 5; round++) {
+          if (round > 0 && (Date.now() - reqStart) > 28000) break;
+          const stageHint = (round === 0 && useProFirst) ? 'pro' : 'flash';
+          if (round > 0 && useProFirst) orchestratorMode = 'pro_to_flash';
+          const rot = await callGeminiWithRotation(model, autoFallback, {
+            systemInstruction: { parts: [{ text: fullSysInstruction }] },
+            contents,
+            tools: routedTools,
+            generationConfig: { temperature: 0.25, maxOutputTokens: 2800 }
+          }, stageHint);
+          const gJson = rot.gJson;
+          lastModelUsed = rot.modelUsed;
+          lastKeyLabel = rot.keyLabel;
+          lastTier = rot.tier || lastTier;
+          lastDegraded = !!rot.quotaDegraded;
+          lastReason = rot.tierReason || '';
+          totalRotated += rot.rotated || 0;
 
-        const cand = gJson.candidates && gJson.candidates[0];
-        const parts = (cand && cand.content && cand.content.parts) || [];
-        const fnCalls = parts.filter((p) => p.functionCall);
+          const cand = gJson.candidates && gJson.candidates[0];
+          const parts = (cand && cand.content && cand.content.parts) || [];
+          const fnCalls = parts.filter((p) => p.functionCall);
 
-        if (fnCalls.length) {
-          contents.push({ role: 'model', parts });
-          const fnResponses = await Promise.all(fnCalls.map(async (p) => {
-            const call = p.functionCall;
-            const result = await executeTool(call.name, call.args || {}, fleet, collector);
-            return { functionResponse: { name: call.name, response: { result } } };
-          }));
-          contents.push({ role: 'user', parts: fnResponses });
-          continue;
+          if (fnCalls.length) {
+            contents.push({ role: 'model', parts });
+            const fnResponses = await Promise.all(fnCalls.map(async (p) => {
+              const call = p.functionCall;
+              const result = await executeTool(call.name, call.args || {}, fleet, collector);
+              return { functionResponse: { name: call.name, response: { result } } };
+            }));
+            contents.push({ role: 'user', parts: fnResponses });
+            continue;
+          }
+          finalReply = parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join('\n').trim();
+          if (!finalReply && round < 2 && !fnCalls.length) {
+            contents.push({ role: 'user', parts: [{ text: 'Donne maintenant ta réponse finale complète et claire en texte.' }] });
+            continue;
+          }
+          break;
         }
-        finalReply = parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join('\n').trim();
-        if (!finalReply && round < 2 && !fnCalls.length) {
-          contents.push({ role: 'user', parts: [{ text: 'Donne maintenant ta réponse finale complète et claire en texte.' }] });
-          continue;
+      } catch (llmErr) {
+        // Bulletproof Zero-Quota Fallback: 1) Deterministic Table Sync -> 2) Optional OpenRouter -> 3) Local Engine
+        if (preBatchInfo && wantsDriverTableSync) {
+          const propRes = await actionsEngine.proposeBulkExcelApply(fleet, { batchId: preBatchInfo.batchId, mode: 'dispo', replaceAllRelations: wantsReplaceAll }, collector);
+          orchestratorMode = 'local_deterministic';
+          lastTier = 'local';
+          finalReply = propRes.error ? `⚠️ ${propRes.error}` : `⚡ **Tableau traité instantanément sans quota (${preBatchInfo.totalRows} lignes)**${wantsReplaceAll ? ' — anciennes relations camion↔chauffeur prêtes à être retirées !' : ''}\nCliquez **« Confirmer et Appliquer »** ci-dessous (ou répondez **Oui**).`;
+        } else {
+          const orRes = await callOpenRouterCompat(fullSysInstruction, message, history).catch(() => null);
+          if (orRes && orRes.text) {
+            finalReply = orRes.text; lastModelUsed = orRes.modelUsed; lastTier = 'openrouter'; orchestratorMode = 'openrouter'; lastKeyLabel = 'OpenRouter';
+          } else {
+            throw llmErr;
+          }
         }
-        break;
       }
       if (!finalReply) {
         finalReply = collector.steps.length
@@ -8237,6 +8610,9 @@ function registerRoutes(app, deps) {
         mode: 'gemini',
         model: lastModelUsed,
         tier: lastTier,
+        orchestratorMode,
+        toolsSentCount,
+        localizedUserName,
         quotaDegraded: lastDegraded,
         tierReason: lastReason,
         keyLabel: lastKeyLabel,
@@ -8271,18 +8647,39 @@ function registerRoutes(app, deps) {
   fleetCompanion = createCompanion({
     checkAccess, doFetch, buildFleetDataset, haversineKm,
     resolvePlaceToCoords: resolveDestination, ALGERIA_CITIES, normStr, auditSafety,
-    evaluateWatchMissions: omniEngines.evaluateActiveWatchMissions
+    evaluateWatchMissions: omniEngines.evaluateActiveWatchMissions,
+    transliterateNameToArabic
   });
   fleetCompanion.registerRoutes(app);
 }
 
-return { registerRoutes, POSSIBILITY_TREE, evaluateProtectedBoundary };
+return {
+  registerRoutes, POSSIBILITY_TREE, evaluateProtectedBoundary,
+  transliterateNameToArabic: (n) => {
+    const clean = String(n || '').trim();
+    if (!clean || /[\u0600-\u06FF]/.test(clean)) return clean;
+    const map = { abderrahime: 'عبدالرحيم', abderrahim: 'عبدالرحيم', abdou: 'عبدو', karim: 'كريم', mohamed: 'محمد', mohammed: 'محمد', ahmed: 'أحمد', ali: 'علي', walid: 'وليد', amine: 'أمين', yacine: 'ياسين', youssef: 'يوسف', youcef: 'يوسف', sofiane: 'سفيان', hamza: 'حمزة', bilal: 'بلال', rachid: 'رشيد', mourad: 'مراد', nabil: 'نبيل', samir: 'سمير', salim: 'سليم', kamel: 'كمال', hakim: 'حكيم', hichem: 'هشام', tarek: 'طارق', omar: 'عمر', khaled: 'خالد', djamel: 'جمال', salah: 'صالح', mustapha: 'مصطفى', fethi: 'فتحي' };
+    const fk = clean.split(/[\s._-]+/)[0].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (map[fk]) return map[fk];
+    let s = fk;
+    [[/^abdel/, 'عبدال'], [/^abder/, 'عبدالر'], [/ch|sh/g, 'ش'], [/kh/g, 'خ'], [/gh/g, 'غ'], [/ou/g, 'و'], [/dj/g, 'ج'], [/a/g, 'ا'], [/b/g, 'ب'], [/c/g, 'ك'], [/d/g, 'د'], [/e/g, ''], [/f/g, 'ف'], [/g/g, 'ق'], [/h/g, 'ه'], [/i/g, 'ي'], [/j/g, 'ج'], [/k/g, 'ك'], [/l/g, 'ل'], [/m/g, 'م'], [/n/g, 'ن'], [/o/g, 'و'], [/p/g, 'ب'], [/q/g, 'ق'], [/r/g, 'ر'], [/s/g, 'س'], [/t/g, 'ت'], [/u/g, 'و'], [/v/g, 'ف'], [/w/g, 'و'], [/y/g, 'ي'], [/z/g, 'ز']].forEach(([rx, rep]) => { s = s.replace(rx, rep); });
+    return s || clean;
+  },
+  shouldUseProPlanner: (message, hasFiles, hasRawTable, forcePro) => {
+    if (forcePro === true || hasFiles || hasRawTable) return true;
+    const m = String(message || '');
+    if (m.length > 180) return true;
+    return /(excel|xlsx|csv|tableau|table|reconstru|tous les camions|toute la flotte|compar|anomal|forensi|roi|tco|audit|rapport complet|planifi|multi.?etap|optimis|propos|simulat|kpi|statistique|analyse approfondie|كل الشاحنات|تقرير شامل|احصائيات|قارن|مقارنة|جدول)/i.test(m);
+  }
+};
 })();
 
 module.exports = {
   registerRoutes: _aiChatbotRoutesMod.registerRoutes,
   POSSIBILITY_TREE: _aiChatbotRoutesMod.POSSIBILITY_TREE,
   evaluateProtectedBoundary: _aiChatbotRoutesMod.evaluateProtectedBoundary,
+  transliterateNameToArabic: _aiChatbotRoutesMod.transliterateNameToArabic,
+  shouldUseProPlanner: _aiChatbotRoutesMod.shouldUseProPlanner,
   parseSmartDate: _aiActionsEngineMod.parseSmartDate,
   AiWatchMission: _aiOmniEnginesMod.AiWatchMission,
   RoadHazard: _aiCompanionRoutesMod.RoadHazard,

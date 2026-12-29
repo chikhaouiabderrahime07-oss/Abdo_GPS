@@ -716,9 +716,9 @@
 
     mount() {
       this.injectStyles();
-      this.root = document.getElementById('transportReportApp');
+      this.root = document.getElementById('transportReportApp') || document.getElementById('transportReportAppInDispo');
       if (!this.root) return;
-      if (!this.initialized) {
+      if (!this.initialized || !this.root.querySelector('.transport-shell')) {
         this.root.innerHTML = this.renderLayout();
         this.cacheElements();
         this.bindEvents();
@@ -739,10 +739,15 @@
     }
 
     onTabOpen() {
-      if (!this.initialized) this.mount();
+      const host = document.getElementById('transportReportApp') || document.getElementById('transportReportAppInDispo');
+      if (!this.initialized || !host || !host.querySelector('.transport-shell')) {
+        this.initialized = false;
+        this.mount();
+      }
+      if (!this.initialized) return;
       this.loadTrucks();
       this.loadRows();
-      if (!this.fromInput.value || !this.toInput.value) this.setDefaultDates();
+      if (this.fromInput && this.toInput && (!this.fromInput.value || !this.toInput.value)) this.setDefaultDates();
     }
 
 
