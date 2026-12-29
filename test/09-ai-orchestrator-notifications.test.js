@@ -113,7 +113,7 @@ test('Pasted raw text table + replaceAllRelations unlinks old unlisted truck-dri
   assert.equal(prop.previewReady, true);
   assert.ok(prop.proposalId);
 
-  const execRes = await engine.executeProposal(prop.proposalId, null);
+  const execRes = await engine.executeProposal(prop.proposalId, null, { confirmedDouble: true });
   assert.ok(execRes.appliedCount >= 2);
   const t2 = Truck._store.find((t) => t.deviceId === '1002');
   assert.equal(t2.driverName, '', 'Unlisted truck T002 must have its old driver relation removed');

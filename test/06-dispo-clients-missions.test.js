@@ -117,7 +117,7 @@ test('Dispo Excel reconstruction creates/moves Drivers + Trailers + Situations &
   assert.equal(prop.previewReady, true);
   assert.equal(h.Trailer._store.length, 1, 'Preview must NOT persist before confirmation');
 
-  const exec = await h.engine.executeProposal(prop.proposalId, {});
+  const exec = await h.engine.executeProposal(prop.proposalId, {}, { confirmedDouble: true });
   assert.equal(exec.success, true);
   assert.equal(h.Truck._store.find((t) => t.deviceId === 'dev14').situation, 'mission');
   assert.equal(h.Truck._store.find((t) => t.deviceId === 'dev14').driverName, 'Karim');
@@ -145,7 +145,7 @@ test('Clients & Correlated Final Clients Excel import + AI auto-geocoding fills 
   assert.equal(prop.previewReady, true);
   assert.equal(h.Settings._store[0].clients.length, 0, 'Must preview before applying bulk clients');
 
-  const exec = await h.engine.executeProposal(prop.proposalId, {});
+  const exec = await h.engine.executeProposal(prop.proposalId, {}, { confirmedDouble: true });
   assert.equal(exec.success, true);
   assert.equal(h.Settings._store[0].clients.length, 1);
   const guedila = h.Settings._store[0].clients[0];
@@ -164,7 +164,8 @@ test('Clients & Correlated Final Clients Excel import + AI auto-geocoding fills 
     action: 'upsert_final_client', clientName: 'Guedila', finalClientName: 'Client Final Biskra',
     coords: '34.8400, 5.7300', radius: 450, role: 'delivery'
   }, col2);
-  assert.equal(singleRes.applied, true);
+  assert.equal(singleRes.applied, false);
+  await h.engine.executeProposal(singleRes.proposalId, {}, { confirmedDouble: true });
   assert.equal(h.Settings._store[0].clients[0].finalClients.length, 3);
 });
 
@@ -176,15 +177,18 @@ test('Multi-leg mission start + intermediate Vidange leg + 2nd Final Client deli
     clientName: 'Guedila', finalClientName: 'Depot Batna',
     legs: [{ type: 'loading', zoneName: 'Usine Guedila' }, { type: 'delivery', zoneName: 'Depot Batna' }]
   }, col);
-  assert.equal(m1.applied, true);
+  assert.equal(m1.applied, false);
+  await h.engine.executeProposal(m1.proposalId, {}, { confirmedDouble: true });
   const leg1 = await h.engine.proposeManageFleetMission(h.fleet, {
     action: 'add_leg', truckName: 'T005', legType: 'vidange', legZoneName: 'Atelier Biskra', notes: 'Vidange 15000km en cours'
   }, col);
-  assert.equal(leg1.applied, true);
+  assert.equal(leg1.applied, false);
+  await h.engine.executeProposal(leg1.proposalId, {}, { confirmedDouble: true });
   const leg2 = await h.engine.proposeManageFleetMission(h.fleet, {
     action: 'add_leg', truckName: 'T005', legType: 'delivery', legZoneName: 'Depot Setif', finalClientName: 'Depot Setif'
   }, col);
-  assert.equal(leg2.applied, true);
+  assert.equal(leg2.applied, false);
+  await h.engine.executeProposal(leg2.proposalId, {}, { confirmedDouble: true });
   const activeM = h.FleetAssignmentHistory._store.find((x) => x.eventType === 'mission_start' && x.status === 'active');
   assert.ok(activeM);
   assert.equal(activeM.legs.length, 4);

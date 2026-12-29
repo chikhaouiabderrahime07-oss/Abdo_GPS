@@ -519,7 +519,7 @@ test.describe('Challenger Regression Suite (Bulk Confirmation, History Immutabil
     });
     const propId = (rDrv.body.actions || []).find((a) => a.type === 'ai_proposal')?.proposalId;
     assert.ok(propId);
-    const execRes = await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${propId}`, {});
+    const execRes = await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${propId}`, { confirmedDouble: true });
     assert.equal(execRes.status, 200);
     assert.equal(stores.Driver._store.find((d) => d.driverId === 'DRV_1').assignedTruckName, 'T002');
     assert.ok(stores.FleetAssignmentHistory._store.length >= 2, 'Bulk truck driver reassignment must record FleetAssignmentHistory');

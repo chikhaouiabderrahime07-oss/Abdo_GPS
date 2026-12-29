@@ -522,13 +522,22 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
     assert.equal(res.status, 200);
     assert.equal(res.body.success, true);
     assert.ok(lastToolResult);
-    assert.equal(lastToolResult.applied, true);
-    assert.ok(lastToolResult.backupId, 'Single-item write must return backupId');
+    assert.equal(lastToolResult.applied, false, 'NO auto-write allowed before double confirmation');
+    assert.equal(lastToolResult.requiresDoubleConfirm, true);
 
     const card = (res.body.actions || []).find((a) => a.type === 'ai_proposal');
     assert.ok(card, 'Expected ai_proposal action card');
-    assert.equal(card.applied, true);
-    assert.equal(card.backupId, lastToolResult.backupId);
+    assert.equal(card.applied, false);
+    assert.equal(stores.Driver._store.find((d) => d.driverId === 'DRV_1').situation, 'disponible', 'ZERO DB mutation before double confirm');
+
+    // Unconfirmed execute must be rejected
+    const badExec = await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${card.proposalId}`, {});
+    assert.equal(badExec.status, 400);
+
+    // Explicit double confirmation succeeds cleanly
+    const execRes = await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${card.proposalId}`, { confirmedDouble: true });
+    assert.equal(execRes.status, 200);
+    assert.ok(execRes.body.backupId, 'Write must return backupId');
 
     const drv = stores.Driver._store.find((d) => d.driverId === 'DRV_1');
     assert.equal(drv.phone, '0661998877');
@@ -578,7 +587,9 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
       message: 'Déplace Ali Benali vers le camion T003'
     });
     assert.equal(aiRes.status, 200);
-    assert.equal(lastToolResult.applied, true);
+    assert.equal(lastToolResult.applied, false);
+    const moveExec = await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${lastToolResult.proposalId}`, { confirmedDouble: true });
+    assert.equal(moveExec.status, 200);
 
     t2 = stores.Truck._store.find((t) => t.deviceId === '1002');
     const t3 = stores.Truck._store.find((t) => t.deviceId === '1003');
@@ -604,7 +615,9 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
       message: 'Déclare une vidange manuelle pour T001 à 120500 km'
     });
     assert.equal(res1.status, 200);
-    assert.equal(lastToolResult.applied, true);
+    assert.equal(lastToolResult.applied, false);
+    assert.equal(stores.Maintenance._store.length, 0);
+    assert.equal((await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${lastToolResult.proposalId}`, { confirmedDouble: true })).status, 200);
     assert.equal(stores.Maintenance._store.length, 1);
     assert.equal(stores.Maintenance._store[0].type, 'Vidange');
     assert.equal(stores.Maintenance._store[0].odometer, 120500);
@@ -620,7 +633,8 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
       message: 'Ajoute une Vidange Moteur sur T001 à 121000 km'
     });
     assert.equal(res2.status, 200);
-    assert.equal(lastToolResult.applied, true);
+    assert.equal(lastToolResult.applied, false);
+    assert.equal((await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${lastToolResult.proposalId}`, { confirmedDouble: true })).status, 200);
     assert.equal(stores.Maintenance._store.length, 2);
     assert.equal(SYSTEM_SETTINGS.vidangeOverrides['1001'].lastVidangeKm, 121000);
   });
@@ -635,7 +649,9 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
       message: 'Ajoute Assurance pour T001 expire le 2027-06-30'
     });
     assert.equal(res.status, 200);
-    assert.equal(lastToolResult.applied, true);
+    assert.equal(lastToolResult.applied, false);
+    assert.equal(stores.VehicleReference._store.length, 0);
+    assert.equal((await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${lastToolResult.proposalId}`, { confirmedDouble: true })).status, 200);
     assert.equal(stores.VehicleReference._store.length, 1);
     assert.equal(stores.VehicleReference._store[0].deviceId, '1001');
     assert.equal(stores.VehicleReference._store[0].refName, 'Assurance');
@@ -670,7 +686,7 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
     assert.equal(card.applied, false);
     assert.ok(card.previewRows.length >= 6, 'Preview must list affected truck/document rows (3 trucks x 2 docs)');
 
-    const execRes = await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${card.proposalId}`, {});
+    const execRes = await requestJson(baseUrl, 'POST', `/api/ai/actions/execute/${card.proposalId}`, { confirmedDouble: true });
     assert.equal(execRes.status, 200);
     assert.equal(execRes.body.success, true);
     assert.equal(execRes.body.appliedCount, 6);
@@ -697,9 +713,20 @@ test.describe('AI Operational Writes, Bulk Confirmation & Immutable History', ()
     const card = (propRes.body.actions || []).find((a) => a.type === 'ai_proposal');
     assert.ok(card && card.proposalId);
 
-    const confirmRes = await requestJson(baseUrl, 'POST', '/api/ai/chat', {
+    // Casual chat "oui" must NOT write to MongoDB — opens DB Guard Modal instead!
+    const guardRes = await requestJson(baseUrl, 'POST', '/api/ai/chat', {
       message: 'oui',
       pendingProposalId: card.proposalId
+    });
+    assert.equal(guardRes.status, 200);
+    assert.equal(guardRes.body.mode, 'action-guard');
+    assert.equal(stores.VehicleReference._store.length, 0, 'Casual "oui" must NOT bypass double-confirm modal');
+
+    // Explicit double-confirmed execution succeeds
+    const confirmRes = await requestJson(baseUrl, 'POST', '/api/ai/chat', {
+      message: 'oui',
+      confirmedProposalId: card.proposalId,
+      confirmedDouble: true
     });
     assert.equal(confirmRes.status, 200);
     assert.equal(confirmRes.body.success, true);

@@ -1291,20 +1291,27 @@ function createActionsEngine(deps) {
   }
 
   function makeProposalActionCard(prop) {
+    const colSet = new Set();
+    (prop.operations || []).forEach((o) => { if (o && o.collectionName) colSet.add(o.collectionName); });
+    if (!colSet.size && prop.collectionName) colSet.add(prop.collectionName);
     return {
       type: 'ai_proposal',
       proposalId: prop.proposalId,
       title: prop.title,
       summary: prop.summary,
       isBulk: !!prop.isBulk,
-      requiresConfirmation: prop.requiresConfirmation !== undefined ? !!prop.requiresConfirmation : !!prop.isBulk,
+      collections: Array.from(colSet),
+      operationsCount: (prop.operations || []).length,
+      requiresConfirmation: true,
+      requiresDoubleConfirm: true,
       requiresSuperuser: false,
       applied: !!prop.executed,
       appliedCount: prop.appliedCount || 0,
       backupId: prop.backupId || '',
       counts: prop.counts,
       previewRows: (prop.previewRows || []).slice(0, 25),
-      unmatchedRows: (prop.unmatchedRows || []).slice(0, 25),
+      allPreviewRows: (prop.previewRows || []).slice(0, 300),
+      unmatchedRows: (prop.unmatchedRows || []).slice(0, 50),
       totalPreviewCount: (prop.previewRows || []).length,
       totalUnmatchedCount: (prop.unmatchedRows || []).length
     };
@@ -1314,26 +1321,23 @@ function createActionsEngine(deps) {
     collector.steps.push(stepLabel);
     const card = makeProposalActionCard(prop);
     collector.actions.push(card);
-    if (!prop.isBulk) {
-      const execOut = await executeProposal(prop.proposalId, collector.req || null, { autoConfirmSingle: true });
-      card.applied = true;
-      card.appliedCount = execOut.appliedCount || 1;
-      card.backupId = execOut.backupId || '';
-      card.requiresConfirmation = false;
-      return Object.assign({
-        proposalId: prop.proposalId,
-        applied: true,
-        appliedCount: card.appliedCount,
-        backupId: card.backupId,
-        summary: prop.summary
-      }, extraReturn || {});
+    if (collector.uiCommands) {
+      collector.uiCommands.push({
+        type: 'open_db_guard_modal',
+        autoRun: true,
+        label: '🛡️ Contrôle MongoDB (' + card.operationsCount + ' op.)',
+        payload: { proposalId: prop.proposalId }
+      });
     }
     return Object.assign({
       proposalId: prop.proposalId,
+      applied: false,
       previewReady: true,
       requiresConfirmation: true,
-      isBulk: true,
-      summary: prop.summary
+      requiresDoubleConfirm: true,
+      isBulk: !!prop.isBulk,
+      summary: prop.summary,
+      note: 'AUCUNE écriture MongoDB effectuée. En attente de double confirmation utilisateur dans la fenêtre de contrôle.'
     }, extraReturn || {});
   }
 
@@ -2168,10 +2172,22 @@ function createActionsEngine(deps) {
     }
 
     collector.steps.push(`📊 Dry-Run: ${matchedDeviceIds.size} camions, ${ops.length} op(s), ${unmatchedRows.length} non trouvés`);
-    collector.actions.push(makeProposalActionCard(prop));
+    const bulkCard = makeProposalActionCard(prop);
+    collector.actions.push(bulkCard);
+    if (collector.uiCommands) {
+      collector.uiCommands.push({
+        type: 'open_db_guard_modal',
+        autoRun: true,
+        label: '🛡️ Contrôle MongoDB (' + ops.length + ' op.)',
+        payload: { proposalId: prop.proposalId }
+      });
+    }
     return {
       proposalId: prop.proposalId,
+      applied: false,
       previewReady: true,
+      requiresConfirmation: true,
+      requiresDoubleConfirm: true,
       counts: prop.counts,
       executiveSummary: execCard ? execCard.kpis : undefined,
       unmatchedExcel: unmatchedUrl || undefined,
@@ -2454,8 +2470,9 @@ function createActionsEngine(deps) {
     if (!prop) throw new Error('Proposition introuvable ou expirée (>25 min). Relancez la demande dans le chat.');
     if (prop.executed) throw new Error('Cette proposition a déjà été appliquée.');
     if (!prop.operations || !prop.operations.length) throw new Error('Aucune opération à exécuter.');
-    if (prop.isBulk && opts.autoConfirmSingle) {
-      throw new Error('Confirmation explicite requise pour les opérations en masse.');
+    const bodyDouble = !!(req && req.body && req.body.confirmedDouble === true);
+    if (!opts.confirmedDouble && !bodyDouble) {
+      throw new Error('Double confirmation obligatoire : validez dans la fenêtre de contrôle avant toute écriture MongoDB.');
     }
 
     const actorName = (auditSafety && typeof auditSafety.getReqUsername === 'function' && auditSafety.getReqUsername(req)) || 'Douroub AI';
@@ -7958,10 +7975,10 @@ function registerRoutes(app, deps) {
     return s || clean;
   }
 
-  // ── SUPER-ORCHESTRATOR: NVIDIA NIM Primary (Qwen 4 / GLM-5.3 Flash / Kimi K3.1 Pro / Nemotron 550B / 120B VL) + Silent Gemini Backup ──
+  // ── SUPER-ORCHESTRATOR: NVIDIA NIM Primary (Live-Verified Sub-Second Nemotron 550B Ultra / 120B VL / 30B Lightning) + Silent Gemini Backup ──
   const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
-  const NVIDIA_FAST_MODELS = ['qwen/qwen4-35b-a3b', 'z-ai/glm-5.3-flash', 'minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3.5-lightning-30b-a3b'];
-  const NVIDIA_PRO_MODELS = ['moonshotai/kimi-k3.1-pro', 'nvidia/nemotron-3-ultra-550b-a55b', 'qwen/qwen4-35b-a3b', 'z-ai/glm-5.3-flash'];
+  const NVIDIA_FAST_MODELS = ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
+  const NVIDIA_PRO_MODELS = ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
   const NVIDIA_VISION_MODELS = ['nvidia/nemotron-3.5-super-vl-120b-a12b'];
   const PRO_MODELS = ['gemini-2.5-pro'];
   const FLASH_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
@@ -8277,7 +8294,7 @@ function registerRoutes(app, deps) {
       const n = nvPool.length;
       const startIdx = nvRrCursor % n;
       nvRrCursor = (nvRrCursor + 1) % Math.max(1, n * 1000);
-      const timeoutMs = /pro|550b|vl/i.test(mdl) ? 14000 : 11000;
+      const timeoutMs = hasImage ? 11000 : 8000;
       for (let attempt = 0; attempt < n; attempt++) {
         const entry = nvPool[(startIdx + attempt) % n];
         if (nvInvalidKeys.has(entry.key)) continue;
@@ -8286,7 +8303,7 @@ function registerRoutes(app, deps) {
         const t0 = Date.now();
         let res, j = {};
         try {
-          const payload = { model: mdl, messages, temperature: 0.25, max_tokens: 2400 };
+          const payload = { model: mdl, messages, temperature: 0.25, max_tokens: 2048, chat_template_kwargs: { enable_thinking: false } };
           if (tools && tools.length) { payload.tools = tools; payload.tool_choice = 'auto'; }
           res = await doFetch(NVIDIA_ENDPOINT, {
             method: 'POST',
@@ -8317,6 +8334,7 @@ function registerRoutes(app, deps) {
             try { parsedArgs = JSON.parse(tc.function.arguments || '{}'); } catch (_) {}
             outParts.push({ functionCall: { _id: tc.id, name: tc.function.name, args: parsedArgs } });
           });
+          if (!outParts.length) { rotated++; continue; }
           const tier = hasImage ? 'vision' : (/pro|550b/i.test(mdl) ? 'pro' : 'smart');
           lastActiveTier = 'nvidia';
           lastTierReason = '';
@@ -8703,30 +8721,31 @@ function registerRoutes(app, deps) {
     const explicitConfirmId = String(confirmedProposalId || '').trim();
     const candidatePropId = explicitConfirmId || (isConfirmedReply ? actionsEngine.findLatestPendingProposalId(pendingProposalId, history) : '');
     if (candidatePropId) {
-      try {
-        const execOut = await actionsEngine.confirmPendingProposal(candidatePropId, req);
-        return {
-          success: true,
-          mode: 'action-confirm',
-          confirmedProposalId: candidatePropId,
-          applied: true,
-          appliedCount: execOut.appliedCount || 1,
-          backupId: execOut.backupId || '',
-          reply: `✅ Confirmation appliquée : **${execOut.title}** (${execOut.appliedCount || 1} modification(s) enregistrée(s) · 💾 Safety backup 30j \`${execOut.backupId || 'OK'}\`).`,
-          downloads: [], images: [], uiCommands: [], actions: [],
-          steps: [`✅ Confirmation (${execOut.appliedCount || 1} op(s))`],
-          followUps: [],
-          memoryUpdates: [],
-          pool: getPoolStats()
-        };
-      } catch (confErr) {
-        if (explicitConfirmId) {
+      if (explicitConfirmId && req && req.body && req.body.confirmedDouble === true) {
+        try {
+          const execOut = await actionsEngine.executeProposal(candidatePropId, req, { confirmedDouble: true });
+          return {
+            success: true, mode: 'action-confirm', confirmedProposalId: candidatePropId,
+            applied: true, appliedCount: execOut.appliedCount || 1, backupId: execOut.backupId || '',
+            reply: `✅ Confirmation appliquée : **${execOut.title}** (${execOut.appliedCount || 1} modification(s) enregistrée(s) · 💾 Safety backup 30j \`${execOut.backupId || 'OK'}\`).`,
+            downloads: [], images: [], uiCommands: [], actions: [],
+            steps: [`✅ Confirmation (${execOut.appliedCount || 1} op(s))`], followUps: [], memoryUpdates: [], pool: getPoolStats()
+          };
+        } catch (confErr) {
           return {
             success: true, mode: 'action-confirm', reply: `⚠️ ${confErr.message}`,
             downloads: [], images: [], uiCommands: [], actions: [], steps: [], followUps: [], memoryUpdates: [], pool: getPoolStats()
           };
         }
       }
+      // Casual chat "oui" NEVER injects into MongoDB directly — opens the Big Double-Confirmation Modal instead!
+      return {
+        success: true, mode: 'action-guard',
+        reply: '🛡️ **Sécurité MongoDB :** Pour éviter toute erreur, aucune écriture n\'est exécutée par simple message texte. Vérifiez le détail complet dans la **fenêtre de contrôle** qui vient de s\'ouvrir et validez les 2 étapes.',
+        downloads: [], images: [],
+        uiCommands: [{ type: 'open_db_guard_modal', autoRun: true, label: '🛡️ Ouvrir Fenêtre de Contrôle MongoDB', payload: { proposalId: candidatePropId } }],
+        actions: [], steps: ['🛡️ Double confirmation requise'], followUps: [], memoryUpdates: [], pool: getPoolStats()
+      };
     }
 
     const actorName = (auditSafety && auditSafety.getReqUsername ? auditSafety.getReqUsername(req) : '') ||

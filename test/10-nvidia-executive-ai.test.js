@@ -48,7 +48,7 @@ test('NVIDIA NIM Super-Orchestrator runs primary over Gemini with live 62-tool O
   const mockFetch = async (url, opts) => {
     const u = String(url || '');
     if (u.includes('integrate.api.nvidia.com/v1/models')) {
-      return { ok: true, status: 200, json: async () => ({ data: [{ id: 'qwen/qwen4-35b-a3b' }, { id: 'moonshotai/kimi-k3.1-pro' }, { id: 'nvidia/nemotron-3.5-super-vl-120b-a12b' }] }) };
+      return { ok: true, status: 200, json: async () => ({ data: [{ id: 'nvidia/nemotron-3-ultra-550b-a55b' }, { id: 'nvidia/nemotron-3.5-super-vl-120b-a12b' }, { id: 'nvidia/nemotron-3.5-lightning-30b-a3b' }] }) };
     }
     if (u.includes('integrate.api.nvidia.com/v1/chat/completions')) {
       capturedNvidiaPayload = JSON.parse(opts.body);

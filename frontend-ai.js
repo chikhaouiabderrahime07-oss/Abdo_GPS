@@ -412,6 +412,11 @@
 
   function executeUiCommand(cmd) {
     if (!cmd) return;
+    if (cmd.type === 'open_db_guard_modal') {
+      var pid = cmd.payload && cmd.payload.proposalId;
+      if (pid) setTimeout(function () { openDbGuardModal(pid); }, 120);
+      return;
+    }
     if (cmd.type === 'draw_truck_history') {
       if (!cmd.payload || !cmd.payload.coords || cmd.payload.coords.length < 2) { toast('Relancez la demande pour recharger la trace GPS.', 'info'); return; }
       openAppTab('map');
@@ -1035,10 +1040,10 @@
       '</div>';
     } else {
       footHtml = '<div class="fai-prop-btns">' +
-        '<button type="button" class="fai-act-chip ok" style="background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;padding:6px 12px" onclick="FleetAIChat.execProposal(' + msgIdx + ',' + actIdx + ')"' + (a.busy ? ' disabled' : '') + '>' +
-          (a.busy ? '<i class="fa-solid fa-circle-notch fa-spin"></i> Application…' : ('✅ Confirmer et Appliquer' + (a.requiresSuperuser ? ' (🔐 Superuser)' : ''))) +
+        '<button type="button" class="fai-act-chip ok" style="background:linear-gradient(135deg,#0f172a,#1d4ed8);color:#fff;border:none;padding:6px 12px" onclick="FleetAIChat.openDbGuardModal(\'' + esc(a.proposalId) + '\')"' + (a.busy ? ' disabled' : '') + '>' +
+          (a.busy ? '<i class="fa-solid fa-circle-notch fa-spin"></i> Injection…' : '🛡️ Vérifier tout &amp; Valider (Double Confirmation)') +
         '</button>' +
-        '<span style="font-size:9.5px;color:var(--fai-muted)">ou répondez « Oui / Confirmer » · 💾 Safety backup 30j</span>' +
+        '<span style="font-size:9.5px;color:#ef4444;font-weight:700">🔒 0 écriture MongoDB sans double validation</span>' +
       '</div>';
     }
 
@@ -1231,7 +1236,7 @@
           '</div>';
           return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + aiTagHtml + stepsHtml + imgHtml + renderMarkdown(m.text) + genImgsHtml + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
         }).join('') +
-        (S.loading ? '<div class="fai-msg model" style="display:flex;flex-direction:column;gap:5px;color:var(--fai-ai-tag)"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span><i class="fa-solid fa-sparkles fa-spin"></i> <b>Pipeline IA Next-Gen</b> · <b id="faiElapsed">' + (S._elapsedSec || 0) + 's</b></span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div><div class="fai-steps"><span class="fai-step">📊 Contexte Flotte</span><span class="fai-step">⚡ NVIDIA NIM (Qwen4 / Kimi K3.1)</span><span class="fai-step">🔧 Outils &amp; Audit…</span></div></div>' : '') +
+        (S.loading ? '<div class="fai-msg model" style="display:flex;flex-direction:column;gap:5px;color:var(--fai-ai-tag)"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span><i class="fa-solid fa-sparkles fa-spin"></i> <b>Pipeline IA Next-Gen</b> · <b id="faiElapsed">' + (S._elapsedSec || 0) + 's</b></span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div><div class="fai-steps"><span class="fai-step">📊 Contexte Flotte</span><span class="fai-step">⚡ NVIDIA Nemotron 550B Ultra</span><span class="fai-step">🔧 Outils &amp; Audit…</span></div></div>' : '') +
       '</div>' +
       '<div id="faiDropOv" class="fai-drop-ov" style="display:none"><i class="fa-solid fa-cloud-arrow-up" style="font-size:34px"></i><span>Déposez vos fichiers ici (Image, PDF, Excel, Word, CSV…)</span></div>' +
       '<div id="faiSlashMenu"></div>' +
@@ -1317,10 +1322,102 @@
     try { if (window.FleetLifecycleUI && typeof window.FleetLifecycleUI.mountKpi === 'function' && document.getElementById('dispoKpiLifecyclePanel')) window.FleetLifecycleUI.mountKpi('dispoKpiLifecyclePanel'); } catch (_) {}
   }
 
-  async function execProposal(msgIdx, actIdx) {
+  function findProposalRef(proposalId) {
+    var sess = currentSession();
+    for (var mi = sess.messages.length - 1; mi >= 0; mi--) {
+      var acts = (sess.messages[mi] && sess.messages[mi].actions) || [];
+      for (var ai = 0; ai < acts.length; ai++) {
+        if (acts[ai] && acts[ai].type === 'ai_proposal' && acts[ai].proposalId === proposalId) {
+          return { msgIdx: mi, actIdx: ai, act: acts[ai] };
+        }
+      }
+    }
+    return null;
+  }
+
+  function closeDbGuardModal() {
+    var old = document.getElementById('faiDbGuardModal');
+    if (old) old.remove();
+  }
+
+  function openDbGuardModal(proposalId) {
+    var ref = findProposalRef(proposalId);
+    if (!ref || !ref.act) return toast('Proposition expirée ou introuvable.', 'warning');
+    var a = ref.act;
+    if (a.applied) return toast('Cette proposition a déjà été appliquée.', 'info');
+    closeDbGuardModal();
+    var allRows = Array.isArray(a.allPreviewRows) && a.allPreviewRows.length ? a.allPreviewRows : (a.previewRows || []);
+    var cols = Array.isArray(a.collections) && a.collections.length ? a.collections.join(', ') : 'MongoDB';
+    var c = a.counts || {};
+    var ov = document.createElement('div');
+    ov.id = 'faiDbGuardModal';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(2,6,23,.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.onclick = function (e) { if (e.target === ov) closeDbGuardModal(); };
+    var renderRowsHtml = function (q) {
+      var low = String(q || '').trim().toLowerCase();
+      var list = !low ? allRows : allRows.filter(function (r) { return (String(r.truck || '') + ' ' + String(r.field || '') + ' ' + String(r.before || '') + ' ' + String(r.after || '')).toLowerCase().indexOf(low) >= 0; });
+      if (!list.length) return '<tr><td colspan="4" style="padding:18px;text-align:center;color:#94a3b8">Aucune ligne correspondante.</td></tr>';
+      return list.map(function (r) {
+        return '<tr style="border-top:1px solid rgba(148,163,184,.18)"><td style="padding:8px 10px;font-weight:800;white-space:nowrap">' + esc(r.truck) + '</td><td style="padding:8px 10px;color:#38bdf8;font-weight:700">' + esc(r.field) + '</td><td style="padding:8px 10px;color:#94a3b8">' + esc(r.before) + '</td><td style="padding:8px 10px;color:#10b981;font-weight:800">' + esc(r.after) + '</td></tr>';
+      }).join('');
+    };
+    ov.innerHTML = '<div style="background:var(--bg-surface,#0f172a);color:var(--text-primary,#f8fafc);width:96vw;max-width:1180px;max-height:92vh;border-radius:18px;display:flex;flex-direction:column;overflow:hidden;border:2px solid #dc2626;box-shadow:0 28px 80px rgba(0,0,0,.55)">' +
+      '<div style="padding:15px 20px;background:linear-gradient(135deg,#7f1d1d,#1e3a8a);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:12px">' +
+        '<div><div style="font-size:16px;font-weight:900">🛡️ Contrôle d\'Injection MongoDB — Vérification Obligatoire</div>' +
+        '<div style="font-size:12px;opacity:.9;margin-top:2px">' + esc(a.title || 'Modification Base de Données') + ' · Collections : <b>' + esc(cols) + '</b> · <b>' + (a.operationsCount || allRows.length) + ' opération(s)</b></div></div>' +
+        '<button type="button" id="faiDbGuardCloseX" style="border:none;background:rgba(255,255,255,.18);color:#fff;padding:7px 12px;border-radius:9px;cursor:pointer;font-weight:800">✕ Fermer</button>' +
+      '</div>' +
+      '<div style="padding:11px 20px;background:var(--bg-elevated);border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:800">' +
+          '<span style="padding:4px 10px;border-radius:999px;background:rgba(16,185,129,.15);color:#059669">✅ ' + (c.matched || 0) + ' reconnu(s)</span>' +
+          '<span style="padding:4px 10px;border-radius:999px;background:rgba(37,99,235,.15);color:#2563eb">✏️ ' + (c.updates || 0) + ' MAJ</span>' +
+          '<span style="padding:4px 10px;border-radius:999px;background:rgba(124,58,237,.15);color:#7c3aed">➕ ' + (c.creates || 0) + ' création(s)</span>' +
+          ((c.unmatched || 0) ? '<span style="padding:4px 10px;border-radius:999px;background:rgba(220,38,38,.15);color:#dc2626">🔴 ' + c.unmatched + ' ignoré(s)</span>' : '') +
+        '</div>' +
+        '<input id="faiDbGuardSearch" type="text" placeholder="🔍 Filtrer camion, chauffeur, champ, valeur…" style="padding:7px 12px;border-radius:9px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12.5px;min-width:260px">' +
+      '</div>' +
+      '<div style="flex:1;overflow:auto;padding:0 20px 14px">' +
+        '<table style="width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px"><thead><tr style="background:rgba(30,58,138,.12);text-align:left;position:sticky;top:0"><th style="padding:9px 10px">Cible</th><th style="padding:9px 10px">Champ modifié</th><th style="padding:9px 10px">Avant (Actuel)</th><th style="padding:9px 10px">Après (Nouveau)</th></tr></thead><tbody id="faiDbGuardTbody">' + renderRowsHtml('') + '</tbody></table>' +
+      '</div>' +
+      '<div id="faiDbGuardFooter" style="padding:14px 20px;border-top:1px solid var(--border);background:var(--bg-elevated);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
+        '<div style="font-size:12px;color:var(--text-muted);font-weight:700">🔒 Aucune modification n\'est appliquée tant que vous n\'avez pas validé les 2 étapes.</div>' +
+        '<div style="display:flex;gap:9px;flex-wrap:wrap">' +
+          '<button type="button" id="faiDbGuardCancel1" style="padding:9px 16px;border-radius:9px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:800;font-size:12.5px;cursor:pointer">✕ Annuler (Ne rien modifier)</button>' +
+          '<button type="button" id="faiDbGuardStep1" style="padding:9px 18px;border-radius:9px;border:none;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;font-weight:800;font-size:12.5px;cursor:pointer">🔍 J\'ai vérifié — Continuer →</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+    document.body.appendChild(ov);
+    document.getElementById('faiDbGuardCloseX').onclick = closeDbGuardModal;
+    document.getElementById('faiDbGuardCancel1').onclick = closeDbGuardModal;
+    document.getElementById('faiDbGuardSearch').oninput = function () {
+      var tb = document.getElementById('faiDbGuardTbody');
+      if (tb) tb.innerHTML = renderRowsHtml(this.value);
+    };
+    document.getElementById('faiDbGuardStep1').onclick = function () {
+      var foot = document.getElementById('faiDbGuardFooter');
+      if (!foot) return;
+      foot.style.background = 'rgba(220,38,38,.12)';
+      foot.innerHTML =
+        '<div style="font-size:13px;font-weight:900;color:#dc2626">⚠️ ÊTES-VOUS ABSOLUMENT SÛR(E) de vouloir injecter ces ' + (a.operationsCount || allRows.length) + ' modification(s) dans MongoDB ? <span style="font-size:11px;font-weight:600;color:var(--text-muted)">(Safety backup 30j automatique)</span></div>' +
+        '<div style="display:flex;gap:9px;flex-wrap:wrap">' +
+          '<button type="button" id="faiDbGuardBack" style="padding:9px 16px;border-radius:9px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:800;font-size:12.5px;cursor:pointer">← Non, Annuler</button>' +
+          '<button type="button" id="faiDbGuardConfirm2" style="padding:9px 20px;border-radius:9px;border:none;background:linear-gradient(135deg,#059669,#10b981);color:#fff;font-weight:900;font-size:13px;cursor:pointer">✅ OUI, JE SUIS SÛR — INJECTER</button>' +
+        '</div>';
+      document.getElementById('faiDbGuardBack').onclick = closeDbGuardModal;
+      document.getElementById('faiDbGuardConfirm2').onclick = function () {
+        this.disabled = true;
+        this.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Injection en cours…';
+        execProposal(ref.msgIdx, ref.actIdx, true).then(function () { closeDbGuardModal(); });
+      };
+    };
+  }
+
+  async function execProposal(msgIdx, actIdx, confirmedDouble) {
     var msg = currentSession().messages[msgIdx];
     var act = msg && msg.actions && msg.actions[actIdx];
     if (!act || !act.proposalId || act.applied || act.busy) return;
+    if (confirmedDouble !== true) { openDbGuardModal(act.proposalId); return; }
     if (act.requiresSuperuser && !sessionStorage.getItem('fleetSuperuserToken')) {
       toast('🔐 Validation Superuser requise pour une modification en masse : déverrouillez Paramètres (OTP Email) puis recliquez Confirmer.', 'warning');
       openAppTab('settings');
@@ -1332,7 +1429,9 @@
       var headers = { 'Content-Type': 'application/json', 'x-access-code': accessCode() };
       var su = sessionStorage.getItem('fleetSuperuserToken') || '';
       if (su) headers['x-superuser-token'] = su;
-      var r = await fetch(baseUrl() + '/api/ai/actions/execute/' + encodeURIComponent(act.proposalId), { method: 'POST', headers: headers });
+      var r = await fetch(baseUrl() + '/api/ai/actions/execute/' + encodeURIComponent(act.proposalId), {
+        method: 'POST', headers: headers, body: JSON.stringify({ confirmedDouble: true })
+      });
       var j = await r.json().catch(function () { return {}; });
       if (r.status === 403 && j.code === 'SUPERUSER_REQUIRED') {
         act.busy = false; renderAll();
@@ -1905,6 +2004,7 @@
       if (list[i]) send(list[i].q);
     },
     runAction: runAction, execProposal: execProposal, undoProposal: undoProposal,
+    openDbGuardModal: openDbGuardModal, closeDbGuardModal: closeDbGuardModal,
     replayCmd: function (mi, ci) { var m = currentSession().messages[mi]; if (m && m.uiCommands && m.uiCommands[ci]) executeUiCommand(m.uiCommands[ci]); },
     openWithPrompt: function (prompt) { S.open = true; clearUnread(); if ($('faiPulse')) $('faiPulse').style.display = 'none'; renderAll(); refreshStatus(); if (prompt) send(prompt); },
     openSettings: function () { S.open = false; S.quotaOpen = false; S.historyOpen = false; renderAll(); openAppTab('settings'); },

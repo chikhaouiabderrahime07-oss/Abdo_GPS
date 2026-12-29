@@ -1369,7 +1369,7 @@ function create(deps) {
               const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${item.key}` },
-                body: JSON.stringify({ model: 'qwen/qwen4-35b-a3b', messages: [{ role: 'user', content: 'OK' }], max_tokens: 4 })
+                body: JSON.stringify({ model: 'nvidia/nemotron-3-ultra-550b-a55b', messages: [{ role: 'user', content: 'OK' }], max_tokens: 8, chat_template_kwargs: { enable_thinking: false } })
               });
               if (r.ok) { item.lastStatus = 'ready'; results.push({ id: item.id, provider: 'nvidia', label: item.label, ok: true, status: 200 }); }
               else {
