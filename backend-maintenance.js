@@ -2000,6 +2000,7 @@ const _recurringAndKpiMod = (() => {
     lateTolerancePct: { type: Number, default: 10 },
     enabled: { type: Boolean, default: true },
     notifyUsers: { type: Boolean, default: true },
+    notificationChannels: { type: [String], default: ['app', 'ai', 'anomaly'] },
     notes: { type: String, default: '' },
     createdBy: { type: String, default: 'System' }
   }, { timestamps: true });
@@ -2471,6 +2472,7 @@ const _recurringAndKpiMod = (() => {
           earlyTolerancePct: Number(b.earlyTolerancePct ?? 20),
           lateTolerancePct: Number(b.lateTolerancePct ?? 10),
           enabled: b.enabled !== false, notifyUsers: b.notifyUsers !== false,
+          notificationChannels: Array.isArray(b.notificationChannels) ? b.notificationChannels.map(String) : ['app', 'ai', 'anomaly'],
           notes: String(b.notes || ''), createdBy: actor
         });
         res.json({ success: true, rule: doc });
@@ -2485,6 +2487,7 @@ const _recurringAndKpiMod = (() => {
         ['intervalValue', 'warnBefore', 'earlyTolerancePct', 'lateTolerancePct'].forEach((k) => { if (b[k] !== undefined) upd[k] = Number(b[k]); });
         if (b.enabled !== undefined) upd.enabled = !!b.enabled;
         if (b.notifyUsers !== undefined) upd.notifyUsers = !!b.notifyUsers;
+        if (Array.isArray(b.notificationChannels)) upd.notificationChannels = b.notificationChannels.map(String);
         if (Array.isArray(b.truckDeviceIds)) upd.truckDeviceIds = b.truckDeviceIds.map(String);
         if (Array.isArray(b.truckNames)) upd.truckNames = b.truckNames.map(String);
         const rule = await RuleM.findOneAndUpdate({ ruleId: req.params.ruleId }, { $set: upd }, { new: true });

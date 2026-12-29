@@ -4833,7 +4833,31 @@
    ═══════════════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
-  var R = { data: null, loading: false, cat: 'all', sub: 'alerts', search: '', targetMount: 'recurringRulesMount' };
+  var R = { data: null, loading: false, cat: 'all', sub: 'alerts', search: '', targetMount: 'recurringRulesMount', allTrucks: [], modal: null };
+  var TRIG_META = {
+    km: { unit: 'km', short: 'km', icon: '🛣️', btnLabel: '🛣️ Kilométrage (km)', defInt: 70000, defWarn: 3500, quick: [10000, 25000, 45000, 70000, 100000], hint: 'Ex : 70 000 km (pneus), 45 000 km (plaquettes), 25 000 km (filtre air)' },
+    days: { unit: 'jours', short: 'j', icon: '⏱️', btnLabel: '⏱️ Temps (jours)', defInt: 15, defWarn: 3, quick: [7, 15, 30, 90, 180, 365], hint: 'Ex : 15 jours (graissage), 30 jours (mensuel), 180 jours (CT), 365 jours (assurance)' },
+    fuel_liters: { unit: 'Litres (L)', short: 'L', icon: '⛽', btnLabel: '⛽ Gasoil (Litres)', defInt: 10000, defWarn: 800, quick: [3000, 5000, 10000, 15000, 20000], hint: 'Ex : 10 000 L consommés pour filtre gasoil / décanteur' },
+    refill_count: { unit: 'pleins', short: 'pleins', icon: '🧾', btnLabel: '🧾 Nb Pleins', defInt: 20, defWarn: 2, quick: [5, 10, 20, 30, 50], hint: 'Ex : contrôle injecteurs / réservoir tous les 20 pleins' },
+    missions: { unit: 'missions', short: 'missions', icon: '🚛', btnLabel: '🚛 Nb Missions', defInt: 10, defWarn: 2, quick: [3, 5, 10, 15, 25], hint: 'Ex : inspection châssis & sellette toutes les 10 missions' }
+  };
+  var RULE_PRESETS = [
+    { name: 'Changement Pneus', icon: '🛞', category: 'maintenance', triggerType: 'km', intervalValue: 70000, warnBefore: 3500, notes: 'Usure pneus & parallélisme' },
+    { name: 'Plaquettes de Frein', icon: '🛑', category: 'maintenance', triggerType: 'km', intervalValue: 45000, warnBefore: 2500, notes: 'Contrôle disques & plaquettes' },
+    { name: 'Graissage Châssis', icon: '🧴', category: 'maintenance', triggerType: 'days', intervalValue: 15, warnBefore: 3, notes: 'Graissage sellette, pivots & croisillons' },
+    { name: 'Filtre Gasoil / Décanteur', icon: '⛽', category: 'fuel', triggerType: 'fuel_liters', intervalValue: 10000, warnBefore: 800, notes: 'Changement filtre gasoil selon litres consommés' },
+    { name: 'Contrôle Technique', icon: '📄', category: 'papers', triggerType: 'days', intervalValue: 180, warnBefore: 15, notes: 'Renouvellement semestriel obligatoire' },
+    { name: 'Assurance Flotte', icon: '🛡️', category: 'transport', triggerType: 'days', intervalValue: 365, warnBefore: 20, notes: 'Renouvellement annuel assurance' },
+    { name: 'Filtre à Air', icon: '💨', category: 'maintenance', triggerType: 'km', intervalValue: 25000, warnBefore: 2000, notes: 'Remplacement filtre à air moteur' },
+    { name: 'Batteries 24V', icon: '🔋', category: 'maintenance', triggerType: 'days', intervalValue: 730, warnBefore: 30, notes: 'Contrôle / remplacement batteries (2 ans)' },
+    { name: 'Contrôle Après 10 Missions', icon: '🚛', category: 'transport', triggerType: 'missions', intervalValue: 10, warnBefore: 2, notes: 'Check sécurité complet toutes les 10 missions' }
+  ];
+  var NOTIF_OPTS = [
+    { id: 'app', label: '🔔 Alerte App (Badge & Pop-up)', desc: 'Affiché dans le tableau & cloche' },
+    { id: 'email', label: '📧 Email Automatique', desc: 'Envoi par mail dès pré-alerte / retard' },
+    { id: 'ai', label: '🤖 Assistant Douroub AI', desc: 'Signalé dans le briefing & chat IA' },
+    { id: 'anomaly', label: '⚠️ Alerte Anomalie', desc: 'Usure prématurée ou dépassement norme' }
+  ];
   function apiBase() { return (typeof CONFIG !== 'undefined' && CONFIG.BACKEND_URL) ? CONFIG.BACKEND_URL : ''; }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
   function fmtN(n) { return (n === null || n === undefined || n === '') ? '—' : Number(n).toLocaleString('fr-FR'); }
@@ -4855,8 +4879,30 @@
     else alert(msg);
   }
   function fleetTrucks() {
-    var list = (window.app && Array.isArray(window.app.trucks)) ? window.app.trucks : [];
-    return list.slice().sort(function (a, b) { return String(a.name || a.truckName || '').localeCompare(String(b.name || b.truckName || '')); });
+    var byId = {};
+    var add = function (t) {
+      if (!t) return;
+      var id = String(t.id || t.deviceId || '');
+      var nm = String(t.name || t.truckName || id).trim();
+      if (!id && !nm) return;
+      var key = id || nm;
+      if (!byId[key]) byId[key] = { id: id || nm, name: nm, driver: t.driverName || '', odometer: Math.round(Number(t.odometer || t.manualOdometer) || 0) };
+      else {
+        if (!byId[key].driver && t.driverName) byId[key].driver = t.driverName;
+        if (!byId[key].odometer && (t.odometer || t.manualOdometer)) byId[key].odometer = Math.round(Number(t.odometer || t.manualOdometer) || 0);
+      }
+    };
+    (R.allTrucks || []).forEach(add);
+    ((window.app && Array.isArray(window.app.trucks)) ? window.app.trucks : []).forEach(add);
+    return Object.keys(byId).map(function (k) { return byId[k]; }).sort(function (a, b) { return a.name.localeCompare(b.name, 'fr', { numeric: true }); });
+  }
+  async function ensureTrucksLoaded() {
+    if (R.allTrucks && R.allTrucks.length) return;
+    try {
+      var res = await fetch(apiBase() + '/api/trucks/all');
+      var list = await res.json();
+      if (Array.isArray(list)) R.allTrucks = list;
+    } catch (_) {}
   }
 
   async function load(mountId) {
@@ -5019,83 +5065,242 @@
     load();
   }
 
-  function showDlg(title, bodyHtml) {
+  function showDlg(title, bodyHtml, maxW) {
     var old = document.getElementById('rrModalOverlay'); if (old) old.remove();
     var ov = document.createElement('div');
     ov.id = 'rrModalOverlay';
-    ov.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.58);display:flex;align-items:center;justify-content:center;padding:16px';
-    ov.innerHTML = '<div style="background:var(--bg-surface,#fff);color:var(--text-primary,#0f172a);border-radius:16px;max-width:560px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.35);border:1px solid var(--border)">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--border);background:linear-gradient(135deg,#1e3a8a,#1d4ed8);color:#fff">' +
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:14px';
+    ov.innerHTML = '<div style="background:var(--bg-surface,#fff);color:var(--text-primary,#0f172a);border-radius:16px;max-width:' + (maxW || 680) + 'px;width:100%;max-height:92vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.38);border:1px solid var(--border)">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--border);background:linear-gradient(135deg,#1e3a8a,#1d4ed8);color:#fff;position:sticky;top:0;z-index:2">' +
         '<strong style="font-size:15px">' + title + '</strong>' +
         '<button onclick="document.getElementById(\'rrModalOverlay\').remove()" style="border:none;background:rgba(255,255,255,.18);color:#fff;width:28px;height:28px;border-radius:8px;cursor:pointer;font-weight:800">✕</button>' +
       '</div><div style="padding:16px 18px">' + bodyHtml + '</div></div>';
     document.body.appendChild(ov);
   }
 
-  function openRuleModal(ruleId) {
+  async function openRuleModal(ruleId) {
+    await ensureTrucksLoaded();
     var ex = ruleId && R.data && R.data.rules ? R.data.rules.find(function (x) { return x.ruleId === ruleId; }) : null;
+    var trucks = fleetTrucks();
+    var selMap = {};
+    if (ex && ex.scope === 'specific') {
+      var devSet = {}; (ex.truckDeviceIds || []).forEach(function (id) { devSet[String(id)] = true; });
+      var nmSet = {}; (ex.truckNames || []).forEach(function (n) { nmSet[String(n).toLowerCase()] = true; });
+      trucks.forEach(function (t) { if (devSet[t.id] || nmSet[t.name.toLowerCase()]) selMap[t.id] = t.name; });
+    }
+    R.modal = {
+      ruleId: ex ? ex.ruleId : '',
+      icon: ex ? (ex.icon || '🔁') : '🔁',
+      trig: ex ? (ex.triggerType || 'km') : 'km',
+      scope: (ex && ex.scope === 'specific') ? 'specific' : 'all',
+      selectedTrucks: selMap,
+      truckQ: '',
+      notifs: (ex && Array.isArray(ex.notificationChannels) && ex.notificationChannels.length) ? ex.notificationChannels.slice() : ['app', 'ai', 'anomaly'],
+      editedInt: !!ex
+    };
     var inp = 'width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text-primary);font-size:13px;box-sizing:border-box';
-    showDlg(ex ? '✏️ Modifier Règle Récurrente' : '➕ Nouvelle Règle Récurrente',
-      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
-        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Nom de l\'opération *</label><input id="rrName" style="' + inp + '" value="' + esc(ex ? ex.name : '') + '" placeholder="Ex: Pneus Avant, Plaquettes Frein, Graissage…"></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Catégorie</label><select id="rrCat" style="' + inp + '">' +
-          ['maintenance', 'transport', 'papers', 'fuel'].map(function (c) { return '<option value="' + c + '"' + ((ex ? ex.category : 'maintenance') === c ? ' selected' : '') + '>' + catLabel(c) + '</option>'; }).join('') + '</select></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Variable GPS / App *</label><select id="rrTrig" style="' + inp + '">' +
-          ['km', 'days', 'fuel_liters', 'refill_count', 'missions'].map(function (t) { return '<option value="' + t + '"' + ((ex ? ex.triggerType : 'km') === t ? ' selected' : '') + '>' + trigLabel(t) + '</option>'; }).join('') + '</select></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Norme Théorique *</label><input id="rrInt" type="number" style="' + inp + '" value="' + (ex ? ex.intervalValue : 70000) + '"></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Alerter avant (seuil)</label><input id="rrWarn" type="number" style="' + inp + '" value="' + (ex ? ex.warnBefore : 3500) + '"></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Tolérance Usure Tôt (%)</label><input id="rrEarly" type="number" style="' + inp + '" value="' + (ex ? ex.earlyTolerancePct : 20) + '"></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Tolérance Retard (%)</label><input id="rrLate" type="number" style="' + inp + '" value="' + (ex ? ex.lateTolerancePct : 10) + '"></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Périmètre</label><select id="rrScope" style="' + inp + '"><option value="all"' + (!ex || ex.scope !== 'specific' ? ' selected' : '') + '>Toute la flotte</option><option value="specific"' + (ex && ex.scope === 'specific' ? ' selected' : '') + '>Camions spécifiques</option></select></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Camions (si spécifique, ex: T001, T012)</label><input id="rrTrucks" style="' + inp + '" value="' + esc(ex && ex.truckNames ? ex.truckNames.join(', ') : '') + '"></div>' +
-        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Notes</label><input id="rrNotes" style="' + inp + '" value="' + esc(ex ? ex.notes : '') + '"></div>' +
-      '</div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">' +
-        '<button onclick="document.getElementById(\'rrModalOverlay\').remove()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);cursor:pointer">Annuler</button>' +
-        '<button onclick="RecurringRulesUI.saveRule(\'' + esc(ex ? ex.ruleId : '') + '\')" style="padding:8px 18px;border-radius:8px;border:none;background:#1d4ed8;color:#fff;font-weight:800;cursor:pointer">💾 Enregistrer</button></div>');
+    var presetsHtml = '<div style="margin-bottom:12px"><div style="font-size:11px;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px">✨ Suggestions rapides (1 clic pour pré-remplir)</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px">' + RULE_PRESETS.map(function (p, i) {
+        return '<button type="button" onclick="RecurringRulesUI.applyPreset(' + i + ')" style="padding:5px 10px;border-radius:999px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text-primary);font-size:11.5px;font-weight:700;cursor:pointer">' +
+          p.icon + ' ' + esc(p.name) + ' <span style="color:#2563eb">(' + fmtN(p.intervalValue) + ' ' + TRIG_META[p.triggerType].short + ')</span></button>';
+      }).join('') + '</div></div>';
+    var trigBtns = '<div style="margin-bottom:12px"><div style="font-size:11px;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px">1. Type de suivi / Unité *</div>' +
+      '<div id="rrTrigBar" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:6px">' +
+      Object.keys(TRIG_META).map(function (t) {
+        return '<button type="button" data-trig="' + t + '" onclick="RecurringRulesUI.setTrig(\'' + t + '\')" style="padding:8px 6px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg-elevated);color:var(--text-primary);font-size:11.5px;font-weight:700;cursor:pointer;text-align:center">' + TRIG_META[t].btnLabel + '</button>';
+      }).join('') + '</div><div id="rrTrigHint" style="font-size:11px;color:var(--text-muted);margin-top:5px"></div></div>';
+    var fieldsHtml = '<div style="display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-bottom:10px">' +
+      '<div><label style="font-size:11px;font-weight:700">2. Nom de l\'opération *</label><input id="rrName" style="' + inp + '" value="' + esc(ex ? ex.name : '') + '" oninput="RecurringRulesUI.updatePreview()" placeholder="Ex: Graissage Châssis, Pneus Avant…"></div>' +
+      '<div><label style="font-size:11px;font-weight:700">Catégorie</label><select id="rrCat" style="' + inp + '" onchange="RecurringRulesUI.updatePreview()">' +
+        ['maintenance', 'transport', 'papers', 'fuel'].map(function (c) { return '<option value="' + c + '"' + ((ex ? ex.category : 'maintenance') === c ? ' selected' : '') + '>' + catLabel(c) + '</option>'; }).join('') + '</select></div></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px">' +
+        '<div><label id="rrIntLbl" style="font-size:11px;font-weight:700">Intervalle théorique *</label><div style="position:relative;display:flex;align-items:center">' +
+          '<input id="rrInt" type="number" min="1" style="' + inp + ';padding-right:76px;font-weight:800" value="' + (ex ? ex.intervalValue : 70000) + '" oninput="RecurringRulesUI.onManualInt()">' +
+          '<span id="rrIntUnit" style="position:absolute;right:6px;background:rgba(37,99,235,.12);color:#1d4ed8;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:800">km</span></div></div>' +
+        '<div><label id="rrWarnLbl" style="font-size:11px;font-weight:700">Pré-alerte avant échéance</label><div style="position:relative;display:flex;align-items:center">' +
+          '<input id="rrWarn" type="number" min="0" style="' + inp + ';padding-right:76px;font-weight:700" value="' + (ex ? ex.warnBefore : 3500) + '" oninput="RecurringRulesUI.updatePreview()">' +
+          '<span id="rrWarnUnit" style="position:absolute;right:6px;background:rgba(217,119,6,.14);color:#b45309;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:800">km</span></div></div></div>' +
+      '<div id="rrQuickVals" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px"></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">' +
+        '<div><label style="font-size:11px;font-weight:700">🔴 Anomalie Usure Prématurée (-%)</label><input id="rrEarly" type="number" min="1" max="90" style="' + inp + '" value="' + (ex ? ex.earlyTolerancePct : 20) + '" oninput="RecurringRulesUI.updatePreview()"></div>' +
+        '<div><label style="font-size:11px;font-weight:700">🟠 Anomalie Retard Norme (+%)</label><input id="rrLate" type="number" min="1" max="100" style="' + inp + '" value="' + (ex ? ex.lateTolerancePct : 10) + '" oninput="RecurringRulesUI.updatePreview()"></div></div>' +
+      '<div style="margin-bottom:12px"><div style="font-size:11px;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px">3. Camions concernés</div>' +
+        '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+          '<button type="button" id="rrScAll" onclick="RecurringRulesUI.setScope(\'all\')" style="flex:1;padding:8px;border-radius:9px;border:1.5px solid var(--border);font-weight:700;font-size:12px;cursor:pointer">🌐 Toute la flotte (' + trucks.length + ' camions)</button>' +
+          '<button type="button" id="rrScSpec" onclick="RecurringRulesUI.setScope(\'specific\')" style="flex:1;padding:8px;border-radius:9px;border:1.5px solid var(--border);font-weight:700;font-size:12px;cursor:pointer">🎯 Camions spécifiques (clic)</button></div>' +
+        '<div id="rrTruckPickerWrap" style="display:none;border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--bg-elevated)"></div></div>' +
+      '<div style="margin-bottom:12px"><div style="font-size:11px;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px">4. Notifications à recevoir</div>' +
+        '<div id="rrNotifWrap" style="display:grid;grid-template-columns:1fr 1fr;gap:6px"></div></div>' +
+      '<div style="margin-bottom:10px"><label style="font-size:11px;font-weight:700">Notes (optionnel)</label><input id="rrNotes" style="' + inp + '" value="' + esc(ex ? ex.notes : '') + '" placeholder="Consigne atelier, marque conseillée…"></div>' +
+      '<div id="rrLiveSummary" style="padding:10px 12px;border-radius:10px;background:rgba(37,99,235,.08);border:1px solid rgba(37,99,235,.25);font-size:12px;line-height:1.5;margin-bottom:12px"></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px">' +
+        '<button type="button" onclick="document.getElementById(\'rrModalOverlay\').remove()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text-primary);cursor:pointer">Annuler</button>' +
+        '<button type="button" onclick="RecurringRulesUI.saveRule(\'' + esc(ex ? ex.ruleId : '') + '\')" style="padding:9px 20px;border-radius:8px;border:none;background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;font-weight:800;cursor:pointer">💾 Enregistrer la règle</button></div>';
+    showDlg(ex ? '✏️ Modifier Règle Récurrente' : '➕ Nouvelle Règle Récurrente', presetsHtml + trigBtns + fieldsHtml, 720);
+    syncModalUI(false);
+  }
+
+  function syncModalUI(resetValues) {
+    var m = R.modal; if (!m) return;
+    var meta = TRIG_META[m.trig] || TRIG_META.km;
+    document.querySelectorAll('#rrTrigBar button').forEach(function (btn) {
+      var on = btn.getAttribute('data-trig') === m.trig;
+      btn.style.background = on ? 'linear-gradient(135deg,#1e3a8a,#2563eb)' : 'var(--bg-elevated)';
+      btn.style.color = on ? '#fff' : 'var(--text-primary)';
+      btn.style.borderColor = on ? '#2563eb' : 'var(--border)';
+    });
+    var hint = document.getElementById('rrTrigHint'); if (hint) hint.textContent = meta.hint;
+    var u1 = document.getElementById('rrIntUnit'); if (u1) u1.textContent = meta.unit;
+    var u2 = document.getElementById('rrWarnUnit'); if (u2) u2.textContent = meta.unit;
+    var l1 = document.getElementById('rrIntLbl'); if (l1) l1.textContent = 'Intervalle théorique (en ' + meta.unit + ') *';
+    var l2 = document.getElementById('rrWarnLbl'); if (l2) l2.textContent = 'Pré-alerte avant échéance (en ' + meta.unit + ')';
+    var iEl = document.getElementById('rrInt'), wEl = document.getElementById('rrWarn');
+    if (resetValues && iEl && wEl) { iEl.value = meta.defInt; wEl.value = meta.defWarn; }
+    var qWrap = document.getElementById('rrQuickVals');
+    if (qWrap) {
+      qWrap.innerHTML = '<span style="font-size:11px;color:var(--text-muted);align-self:center;margin-right:4px">Valeurs rapides :</span>' +
+        meta.quick.map(function (v) {
+          var lbl = m.trig === 'days' ? (v === 365 ? '365 j (1 an)' : (v === 180 ? '180 j (6 mois)' : (v === 30 ? '30 j (1 mois)' : v + ' j'))) : (fmtN(v) + ' ' + meta.short);
+          return '<button type="button" onclick="RecurringRulesUI.setQuickVal(' + v + ')" style="padding:3px 9px;border-radius:999px;border:1px solid var(--border);background:var(--bg-surface);color:#1d4ed8;font-size:11px;font-weight:700;cursor:pointer">' + lbl + '</button>';
+        }).join('');
+    }
+    var scAll = document.getElementById('rrScAll'), scSpec = document.getElementById('rrScSpec'), pWrap = document.getElementById('rrTruckPickerWrap');
+    if (scAll && scSpec) {
+      scAll.style.background = m.scope === 'all' ? '#1d4ed8' : 'var(--bg-elevated)'; scAll.style.color = m.scope === 'all' ? '#fff' : 'var(--text-primary)';
+      scSpec.style.background = m.scope === 'specific' ? '#1d4ed8' : 'var(--bg-elevated)'; scSpec.style.color = m.scope === 'specific' ? '#fff' : 'var(--text-primary)';
+    }
+    if (pWrap) { pWrap.style.display = m.scope === 'specific' ? 'block' : 'none'; if (m.scope === 'specific') renderTruckPicker(); }
+    renderNotifOpts();
+    updatePreview();
+  }
+
+  function renderTruckPicker() {
+    var wrap = document.getElementById('rrTruckPickerWrap'), m = R.modal;
+    if (!wrap || !m) return;
+    var trucks = fleetTrucks(), selIds = Object.keys(m.selectedTrucks);
+    var q = (m.truckQ || '').toLowerCase();
+    var filtered = trucks.filter(function (t) { return !q || (t.name + ' ' + t.driver).toLowerCase().indexOf(q) >= 0; });
+    var pills = selIds.length
+      ? selIds.map(function (id) {
+          return '<span style="display:inline-flex;align-items:center;gap:4px;background:#1d4ed8;color:#fff;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700">' +
+            '🚛 ' + esc(m.selectedTrucks[id]) +
+            ' <button type="button" onclick="RecurringRulesUI.toggleTruck(\'' + esc(id) + '\')" style="border:none;background:transparent;color:#fff;cursor:pointer;font-weight:900;padding:0 2px">×</button></span>';
+        }).join('')
+      : '<span style="font-size:11.5px;color:var(--text-muted)">Aucun camion sélectionné — cliquez sur les camions ci-dessous pour les ajouter :</span>';
+    wrap.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap">' +
+        '<span style="font-size:11.5px;font-weight:800;color:#1d4ed8">' + selIds.length + ' camion(s) sélectionné(s)</span>' +
+        '<div style="display:flex;gap:6px">' +
+          '<button type="button" onclick="RecurringRulesUI.selectAllTrucks()" style="padding:3px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:11px;font-weight:700;cursor:pointer">Tout cocher</button>' +
+          '<button type="button" onclick="RecurringRulesUI.clearTrucks()" style="padding:3px 8px;border-radius:6px;border:1px solid rgba(239,68,68,.3);background:rgba(239,68,68,.08);color:#dc2626;font-size:11px;font-weight:700;cursor:pointer">Vider</button>' +
+        '</div></div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:5px;padding:7px;border-radius:8px;background:var(--bg-surface);border:1px solid var(--border);margin-bottom:8px;min-height:30px">' + pills + '</div>' +
+      '<input id="rrTruckSearch" placeholder="🔍 Filtrer un camion réel (ex: T001, T022, Ali…)" value="' + esc(m.truckQ) + '" oninput="RecurringRulesUI.filterTruckPicker(this.value)" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;box-sizing:border-box;margin-bottom:7px">' +
+      '<div style="max-height:150px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:5px">' +
+        (filtered.length ? filtered.map(function (t) {
+          var on = !!m.selectedTrucks[t.id];
+          return '<button type="button" onclick="RecurringRulesUI.toggleTruck(\'' + esc(t.id) + '\')" style="display:flex;align-items:center;justify-content:space-between;padding:6px 9px;border-radius:8px;border:1.5px solid ' + (on ? '#059669' : 'var(--border)') + ';background:' + (on ? 'rgba(16,185,129,.12)' : 'var(--bg-surface)') + ';color:var(--text-primary);font-size:11.5px;font-weight:700;cursor:pointer;text-align:left">' +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (on ? '✅ ' : '➕ ') + esc(t.name) + '</span>' +
+            (t.driver ? '<span style="font-size:10px;color:var(--text-muted);margin-left:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:58px">' + esc(t.driver.split(' ')[0]) + '</span>' : '') +
+          '</button>';
+        }).join('') : '<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);font-size:12px;padding:10px">Aucun camion trouvé</div>') +
+      '</div>';
+    var inp = document.getElementById('rrTruckSearch');
+    if (inp && m.truckQ) { inp.focus(); inp.setSelectionRange(m.truckQ.length, m.truckQ.length); }
+  }
+
+  function renderNotifOpts() {
+    var wrap = document.getElementById('rrNotifWrap'), m = R.modal;
+    if (!wrap || !m) return;
+    wrap.innerHTML = NOTIF_OPTS.map(function (o) {
+      var on = m.notifs.indexOf(o.id) >= 0;
+      return '<button type="button" onclick="RecurringRulesUI.toggleNotif(\'' + o.id + '\')" style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:9px;border:1.5px solid ' + (on ? '#2563eb' : 'var(--border)') + ';background:' + (on ? 'rgba(37,99,235,.09)' : 'var(--bg-elevated)') + ';color:var(--text-primary);cursor:pointer;text-align:left">' +
+        '<span style="font-size:14px;line-height:1.1">' + (on ? '☑️' : '⬜') + '</span>' +
+        '<span><div style="font-size:11.5px;font-weight:800">' + o.label + '</div><div style="font-size:10.5px;color:var(--text-muted)">' + o.desc + '</div></span></button>';
+    }).join('');
+  }
+
+  function updatePreview() {
+    var box = document.getElementById('rrLiveSummary'), m = R.modal;
+    if (!box || !m) return;
+    var meta = TRIG_META[m.trig] || TRIG_META.km;
+    var nm = ((document.getElementById('rrName') || {}).value || '').trim() || 'Cette opération';
+    var iv = Number((document.getElementById('rrInt') || {}).value) || 0;
+    var wn = Number((document.getElementById('rrWarn') || {}).value) || 0;
+    var ea = Number((document.getElementById('rrEarly') || {}).value) || 20;
+    var la = Number((document.getElementById('rrLate') || {}).value) || 10;
+    var minOk = Math.round(iv * (1 - ea / 100)), maxOk = Math.round(iv * (1 + la / 100));
+    var selNames = Object.keys(m.selectedTrucks).map(function (id) { return m.selectedTrucks[id]; });
+    var scopeTxt = m.scope === 'specific'
+      ? (selNames.length ? '<b>' + selNames.length + ' camion(s)</b> (' + esc(selNames.slice(0, 6).join(', ')) + (selNames.length > 6 ? '…' : '') + ')' : '<span style="color:#dc2626"><b>⚠️ 0 camion sélectionné</b></span>')
+      : '<b>Toute la flotte</b>';
+    var nTxt = m.notifs.length ? m.notifs.map(function (id) { var x = NOTIF_OPTS.find(function (o) { return o.id === id; }); return x ? x.label.split(' ')[0] + ' ' + id.toUpperCase() : id; }).join(' · ') : 'Aucune';
+    box.innerHTML = '📋 <b>Résumé :</b> Suivi <b>' + esc(nm) + '</b> sur ' + scopeTxt + ' tous les <b>' + fmtN(iv) + ' ' + meta.unit + '</b> (pré-alerte <b>' + fmtN(wn) + ' ' + meta.unit + '</b> avant).' +
+      '<br>🔍 <b>Détection Anomalies :</b> 🔴 Usure tôt si &lt; <b>' + fmtN(minOk) + ' ' + meta.unit + '</b> · 🟢 Normal entre <b>' + fmtN(minOk) + '</b> et <b>' + fmtN(maxOk) + ' ' + meta.unit + '</b> · 🟠 Retard si &gt; <b>' + fmtN(maxOk) + ' ' + meta.unit + '</b>.' +
+      '<br>🔔 <b>Notifications :</b> ' + nTxt;
   }
 
   async function saveRule(ruleId) {
-    var tNames = (document.getElementById('rrTrucks').value || '').split(/[,;\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    var m = R.modal || { trig: 'km', scope: 'all', selectedTrucks: {}, notifs: ['app'], icon: '🔁' };
+    var selIds = Object.keys(m.selectedTrucks || {});
+    var selNames = selIds.map(function (id) { return m.selectedTrucks[id]; });
+    if (m.scope === 'specific' && !selIds.length) return notify('Cliquez sur au moins 1 camion réel dans la liste.', 'warning');
     var body = {
       name: document.getElementById('rrName').value.trim(),
+      icon: m.icon || (TRIG_META[m.trig] && TRIG_META[m.trig].icon) || '🔁',
       category: document.getElementById('rrCat').value,
-      triggerType: document.getElementById('rrTrig').value,
+      triggerType: m.trig,
       intervalValue: Number(document.getElementById('rrInt').value),
       warnBefore: Number(document.getElementById('rrWarn').value),
       earlyTolerancePct: Number(document.getElementById('rrEarly').value),
       lateTolerancePct: Number(document.getElementById('rrLate').value),
-      scope: document.getElementById('rrScope').value,
-      truckNames: tNames,
+      scope: m.scope,
+      truckDeviceIds: m.scope === 'specific' ? selIds : [],
+      truckNames: m.scope === 'specific' ? selNames : [],
+      notifyUsers: (m.notifs || []).length > 0,
+      notificationChannels: m.notifs || ['app'],
       notes: document.getElementById('rrNotes').value.trim()
     };
-    if (!body.name || !body.intervalValue) return notify('Nom et norme théorique (>0) requis.', 'warning');
+    if (!body.name || !body.intervalValue) return notify('Nom et intervalle théorique (>0) requis.', 'warning');
     var url = apiBase() + '/api/recurring/rules' + (ruleId ? ('/' + encodeURIComponent(ruleId)) : '');
     var r = await fetch(url, { method: ruleId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     var j = await r.json();
     if (!r.ok) return notify(j.error || 'Erreur', 'error');
     var ov = document.getElementById('rrModalOverlay'); if (ov) ov.remove();
-    notify('Règle enregistrée !', 'success');
+    notify('✅ Règle "' + body.name + '" enregistrée !', 'success');
     load();
   }
 
-  function openLogModal(ruleId, deviceId) {
+  async function openLogModal(ruleId, deviceId) {
+    await ensureTrucksLoaded();
     var rules = (R.data && R.data.rules) || [];
     var trucks = fleetTrucks();
     var inp = 'width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text-primary);font-size:13px;box-sizing:border-box';
     showDlg('✓ Enregistrer un Changement / Renouvellement (Théorique vs Réel)',
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
-        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Règle *</label><select id="rlRule" style="' + inp + '">' +
-          rules.map(function (r) { return '<option value="' + esc(r.ruleId) + '"' + (r.ruleId === ruleId ? ' selected' : '') + '>' + esc(r.icon || '🔁') + ' ' + esc(r.name) + ' (' + fmtN(r.intervalValue) + ' ' + esc(r.triggerType) + ')</option>'; }).join('') + '</select></div>' +
-        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Camion *</label><select id="rlTruck" style="' + inp + '">' +
-          trucks.map(function (t) { var id = String(t.id || t.deviceId); return '<option value="' + esc(id) + '" data-odo="' + (t.odometer || 0) + '"' + (id === String(deviceId || '') ? ' selected' : '') + '>' + esc(t.name || t.truckName || id) + ' (' + fmtN(t.odometer || 0) + ' km)</option>'; }).join('') + '</select></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Date</label><input id="rlDate" type="date" style="' + inp + '" value="' + new Date().toISOString().slice(0, 10) + '"></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Compteur actuel (km / valeur)</label><input id="rlMetric" type="number" style="' + inp + '" placeholder="Auto GPS si vide"></div>' +
-        '<div><label style="font-size:11px;font-weight:700">Delta réel (optionnel, ex: 52000)</label><input id="rlDelta" type="number" style="' + inp + '" placeholder="Calculé auto vs précédent"></div>' +
+        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Règle *</label><select id="rlRule" style="' + inp + '" onchange="RecurringRulesUI.syncLogUnit()">' +
+          rules.map(function (r) { var tm = TRIG_META[r.triggerType] || TRIG_META.km; return '<option value="' + esc(r.ruleId) + '"' + (r.ruleId === ruleId ? ' selected' : '') + '>' + esc(r.icon || '🔁') + ' ' + esc(r.name) + ' — norme : ' + fmtN(r.intervalValue) + ' ' + tm.unit + '</option>'; }).join('') + '</select></div>' +
+        '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Camion réel *</label><select id="rlTruck" style="' + inp + '">' +
+          trucks.map(function (t) { return '<option value="' + esc(t.id) + '" data-odo="' + (t.odometer || 0) + '"' + (t.id === String(deviceId || '') ? ' selected' : '') + '>🚛 ' + esc(t.name) + (t.driver ? ' — ' + esc(t.driver) : '') + ' (' + fmtN(t.odometer || 0) + ' km)</option>'; }).join('') + '</select></div>' +
+        '<div><label style="font-size:11px;font-weight:700">Date du changement</label><input id="rlDate" type="date" style="' + inp + '" value="' + new Date().toISOString().slice(0, 10) + '"></div>' +
+        '<div><label id="rlMetricLbl" style="font-size:11px;font-weight:700">Compteur actuel (km)</label><input id="rlMetric" type="number" style="' + inp + '" placeholder="Auto GPS si vide"></div>' +
+        '<div><label id="rlDeltaLbl" style="font-size:11px;font-weight:700">Valeur réelle parcourue (optionnel)</label><input id="rlDelta" type="number" style="' + inp + '" placeholder="Calculé auto vs précédent"></div>' +
         '<div><label style="font-size:11px;font-weight:700">Coût (DA)</label><input id="rlCost" type="number" style="' + inp + '" value="0"></div>' +
         '<div style="grid-column:1/-1"><label style="font-size:11px;font-weight:700">Note / Observation</label><input id="rlNote" style="' + inp + '" placeholder="Ex: Pneu avant droit éclaté, marque Michelin…"></div>' +
       '</div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">' +
-        '<button onclick="document.getElementById(\'rrModalOverlay\').remove()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);cursor:pointer">Annuler</button>' +
-        '<button onclick="RecurringRulesUI.saveLog()" style="padding:8px 18px;border-radius:8px;border:none;background:#059669;color:#fff;font-weight:800;cursor:pointer">✓ Valider & Analyser Anomalie</button></div>');
+        '<button type="button" onclick="document.getElementById(\'rrModalOverlay\').remove()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);cursor:pointer">Annuler</button>' +
+        '<button type="button" onclick="RecurringRulesUI.saveLog()" style="padding:8px 18px;border-radius:8px;border:none;background:#059669;color:#fff;font-weight:800;cursor:pointer">✓ Valider & Analyser Anomalie</button></div>', 600);
+    syncLogUnit();
+  }
+
+  function syncLogUnit() {
+    var sel = document.getElementById('rlRule'); if (!sel || !R.data || !R.data.rules) return;
+    var r = R.data.rules.find(function (x) { return x.ruleId === sel.value; }); if (!r) return;
+    var tm = TRIG_META[r.triggerType] || TRIG_META.km;
+    var mL = document.getElementById('rlMetricLbl'), dL = document.getElementById('rlDeltaLbl'), mI = document.getElementById('rlMetric');
+    if (mL) mL.textContent = r.triggerType === 'km' ? 'Odomètre actuel (en km)' : ('Valeur compteur actuelle (en ' + tm.unit + ')');
+    if (dL) dL.textContent = 'Delta réel depuis dernier changement (en ' + tm.unit + ', optionnel)';
+    if (mI) mI.placeholder = r.triggerType === 'km' ? 'Auto odomètre GPS si vide' : ('Calculé auto en ' + tm.unit);
   }
 
   async function saveLog() {
@@ -5142,6 +5347,38 @@
     setSub: function (s) { R.sub = s; render(); },
     setSearch: function (q) { R.search = q; render(); },
     openRuleModal: openRuleModal, saveRule: saveRule, deleteRule: deleteRule,
+    applyPreset: function (idx) {
+      var p = RULE_PRESETS[idx]; if (!p || !R.modal) return;
+      R.modal.trig = p.triggerType; R.modal.icon = p.icon; R.modal.editedInt = false;
+      var set = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
+      set('rrName', p.name); set('rrCat', p.category); set('rrInt', p.intervalValue); set('rrWarn', p.warnBefore); set('rrNotes', p.notes);
+      syncModalUI(false);
+    },
+    setTrig: function (t) { if (!R.modal) return; R.modal.trig = t; syncModalUI(true); },
+    setQuickVal: function (v) {
+      var iEl = document.getElementById('rrInt'), wEl = document.getElementById('rrWarn');
+      if (iEl) iEl.value = v;
+      if (wEl) wEl.value = Math.max(1, Math.round(v * 0.1));
+      updatePreview();
+    },
+    onManualInt: function () { if (R.modal) R.modal.editedInt = true; updatePreview(); },
+    setScope: function (sc) { if (!R.modal) return; R.modal.scope = sc; syncModalUI(false); },
+    toggleTruck: function (id) {
+      if (!R.modal) return;
+      if (R.modal.selectedTrucks[id]) delete R.modal.selectedTrucks[id];
+      else { var t = fleetTrucks().find(function (x) { return x.id === id; }); if (t) R.modal.selectedTrucks[id] = t.name; }
+      renderTruckPicker(); updatePreview();
+    },
+    filterTruckPicker: function (q) { if (!R.modal) return; R.modal.truckQ = q; renderTruckPicker(); },
+    selectAllTrucks: function () { if (!R.modal) return; fleetTrucks().forEach(function (t) { R.modal.selectedTrucks[t.id] = t.name; }); renderTruckPicker(); updatePreview(); },
+    clearTrucks: function () { if (!R.modal) return; R.modal.selectedTrucks = {}; renderTruckPicker(); updatePreview(); },
+    toggleNotif: function (id) {
+      if (!R.modal) return;
+      var i = R.modal.notifs.indexOf(id);
+      if (i >= 0) R.modal.notifs.splice(i, 1); else R.modal.notifs.push(id);
+      renderNotifOpts(); updatePreview();
+    },
+    updatePreview: updatePreview, syncLogUnit: syncLogUnit,
     openLogModal: openLogModal, saveLog: saveLog, deleteLog: deleteLog, exportExcel: exportExcel
   };
 })();
