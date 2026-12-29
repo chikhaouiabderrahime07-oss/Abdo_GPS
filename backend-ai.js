@@ -1245,19 +1245,19 @@ function createActionsEngine(deps) {
       const ch = normKey(chassis);
       if (ch.length >= 5) {
         if (chassisExact.has(ch)) return { truck: chassisExact.get(ch), matchedBy: 'Châssis' };
-        // Unique VIN suffix match (last 6-8 chars)
         const suffixHits = all.filter((t) => {
           const tch = normKey(t.chassisNumber);
           return tch.length >= 6 && (tch.endsWith(ch) || (ch.length >= 6 && ch.endsWith(tch.slice(-6))));
         });
         if (suffixHits.length === 1) return { truck: suffixHits[0], matchedBy: 'Châssis (VIN)' };
       }
+      // Explicit fleet code (e.g. T001..T080) MUST beat old DB immatriculation so a swapped plate never matches the wrong truck!
+      const cd = normCode(truckName);
+      if (cd && codeExact.has(cd)) return { truck: codeExact.get(cd), matchedBy: 'Code' };
       const im = normKey(immat);
       if (im.length >= 4) {
         if (immatExact.has(im)) return { truck: immatExact.get(im), matchedBy: 'Immatriculation' };
       }
-      const cd = normCode(truckName);
-      if (cd && codeExact.has(cd)) return { truck: codeExact.get(cd), matchedBy: 'Code' };
       const nm = normKey(truckName);
       if (nm && nameExact.has(nm)) return { truck: nameExact.get(nm), matchedBy: 'Nom' };
       return null;
@@ -2109,11 +2109,21 @@ function createActionsEngine(deps) {
       if (args.sheetName && normKey(t.sheet) !== normKey(args.sheetName)) return;
       allRows.push(...t.rows);
     });
+    // Guard against LLM passing ambiguous/wrong column overrides when section-disambiguated columns exist
+    const safeArgs = Object.assign({}, args || {});
+    const sampleKeys = allRows[0] ? Object.keys(allRows[0]) : [];
+    const plainKey = (k) => String(k || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const hasKey = (v) => v && sampleKeys.some((k) => normKey(k) === normKey(v));
+    if (safeArgs.immatCol && (!hasKey(safeArgs.immatCol) || /remorq|trailer|semi/.test(plainKey(safeArgs.immatCol)))) delete safeArgs.immatCol;
+    if (safeArgs.situationCol && (!hasKey(safeArgs.situationCol) || /chauf|driver|remorq|trailer/.test(plainKey(safeArgs.situationCol)))) delete safeArgs.situationCol;
+    if (safeArgs.driverSituationCol && (!hasKey(safeArgs.driverSituationCol) || /camion|truck|remorq|trailer/.test(plainKey(safeArgs.driverSituationCol)))) delete safeArgs.driverSituationCol;
+    if (safeArgs.trailerCol && (!hasKey(safeArgs.trailerCol) || (/immat|plate|matricul/.test(plainKey(safeArgs.trailerCol)) && sampleKeys.some((k) => /^remorque$/i.test(plainKey(k)))))) delete safeArgs.trailerCol;
+    if (safeArgs.trailerStatusCol && (!hasKey(safeArgs.trailerStatusCol) || /camion|truck|chauf|driver/.test(plainKey(safeArgs.trailerStatusCol)))) delete safeArgs.trailerStatusCol;
     return await buildBulkRowsProposal(
       fleet,
       allRows,
-      args,
-      args.title || `Import Excel (${batch.tables.length} feuille(s), ${allRows.length} lignes)`,
+      safeArgs,
+      safeArgs.title || `Import Excel (${batch.tables.length} feuille(s), ${allRows.length} lignes)`,
       collector
     );
   }
@@ -2244,7 +2254,8 @@ function createActionsEngine(deps) {
       const dstId = String(newTruckDeviceId);
       if (oldTruckId) {
         const oldT = await Truck.findOne({ deviceId: oldTruckId });
-        if (oldT && (!oldT.driverId || oldT.driverId === driverDoc.driverId || normKey(oldT.driverName) === normKey(driverDoc.name))) {
+        const sameOwner = oldT && (normKey(oldT.driverName) === normKey(driverDoc.name) || (!oldT.driverName && oldT.driverId && oldT.driverId === driverDoc.driverId));
+        if (sameOwner) {
           snapOnce(snapTrucks, oldT); oldT.driverId = ''; oldT.driverName = ''; oldT.driverPhone = ''; await oldT.save();
         }
       }
@@ -2333,7 +2344,8 @@ function createActionsEngine(deps) {
       const dstId = String(op.newTruckDeviceId);
       if (oldTruckId) {
         const oldT = await Truck.findOne({ deviceId: oldTruckId });
-        if (oldT) { snapOnce(snapTrucks, oldT); oldT.trailerId = ''; oldT.trailer = ''; await oldT.save(); }
+        const sameTrl = oldT && (normKey(oldT.trailer) === normKey(trl.immatriculation) || (!oldT.trailer && oldT.trailerId && oldT.trailerId === trl.trailerId));
+        if (sameTrl) { snapOnce(snapTrucks, oldT); oldT.trailerId = ''; oldT.trailer = ''; await oldT.save(); }
       }
       const newT = await Truck.findOne({ deviceId: dstId });
       if (newT) { snapOnce(snapTrucks, newT); newT.trailerId = trl.trailerId; newT.trailer = trl.immatriculation; await newT.save(); }
@@ -2602,17 +2614,66 @@ function createActionsEngine(deps) {
         }
         appliedCount++;
       }
-      for (const dop of driverOps) {
-        let existing = dop.driverId ? await Driver.findOne({ driverId: dop.driverId }) : null;
-        if (!existing && dop.name) {
-          existing = await Driver.findOne({ name: new RegExp('^' + dop.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') });
+      if (driverOps.length > 3 && typeof Driver.bulkWrite === 'function') {
+        const allDrv = await Driver.find({}).lean();
+        const byIdD = new Map(), byNameD = new Map(), byTruckD = new Map();
+        allDrv.forEach((d) => {
+          if (d.driverId) byIdD.set(String(d.driverId), d);
+          byNameD.set(normKey(d.name), d);
+          if (d.assignedTruckDeviceId) byTruckD.set(String(d.assignedTruckDeviceId), d);
+        });
+        const drvBulk = [], drvIns = [], trkDrvBulk = [], touchedIds = new Set();
+        const incomingTruckDevSet = new Set(driverOps.map((o) => String(o.deviceId || '')).filter(Boolean));
+        for (const dop of driverOps) {
+          if (!dop.name) continue;
+          const ex = (dop.driverId && byIdD.get(String(dop.driverId))) || byNameD.get(normKey(dop.name));
+          const dstId = String(dop.deviceId || '');
+          const prevOnDst = dstId ? byTruckD.get(dstId) : null;
+          if (prevOnDst && (!ex || String(prevOnDst._id) !== String(ex._id)) && !touchedIds.has(String(prevOnDst._id))) {
+            snapOnce(snapDrivers, prevOnDst); touchedIds.add(String(prevOnDst._id));
+            drvBulk.push({ updateOne: { filter: { _id: prevOnDst._id }, update: { $set: { assignedTruckDeviceId: '', assignedTruckName: '', statusUpdatedAt: new Date() } } } });
+            historyToInsert.push(makeHistoryRow({ eventType: 'swap_driver', entityType: 'driver', fromTruckDeviceId: dstId, fromTruckName: dop.truckName, truckDeviceId: dstId, truckName: dop.truckName, driverId: prevOnDst.driverId, driverName: prevOnDst.name, notes: `Remplacé par ${dop.name} sur ${dop.truckName}`, status: 'swapped', performedBy: actorName }));
+          }
+          if (ex) {
+            snapOnce(snapDrivers, ex); touchedIds.add(String(ex._id));
+            const $set = { assignedTruckDeviceId: dstId, assignedTruckName: dop.truckName || '', statusUpdatedAt: new Date() };
+            if (dop.situation) $set.situation = dop.situation;
+            if (dop.phone) $set.phone = dop.phone;
+            if (dop.assignedTrailer) $set.assignedTrailer = dop.assignedTrailer;
+            if (dop.notes !== undefined) $set.notes = dop.notes;
+            if (dop.licenseNumber) $set.licenseNumber = dop.licenseNumber;
+            if (dop.licenseExpiry) $set.licenseExpiry = dop.licenseExpiry;
+            drvBulk.push({ updateOne: { filter: { _id: ex._id }, update: { $set } } });
+            if (dstId && String(ex.assignedTruckDeviceId || '') !== dstId) {
+              historyToInsert.push(makeHistoryRow({ eventType: ex.assignedTruckDeviceId ? 'swap_truck' : 'assignment', entityType: 'driver', fromTruckDeviceId: ex.assignedTruckDeviceId || '', fromTruckName: ex.assignedTruckName || '', toTruckDeviceId: dstId, toTruckName: dop.truckName, truckDeviceId: dstId, truckName: dop.truckName, driverId: ex.driverId, driverName: ex.name, notes: ex.assignedTruckName ? `Déplacé de ${ex.assignedTruckName} vers ${dop.truckName}` : `Affecté sur ${dop.truckName}`, status: 'active', performedBy: actorName }));
+            }
+            if (dop.situation && dop.situation !== ex.situation) {
+              historyToInsert.push(makeHistoryRow({ eventType: 'status_change', entityType: 'driver', previousSituation: ex.situation || '', newSituation: dop.situation, truckDeviceId: dstId, truckName: dop.truckName, driverId: ex.driverId, driverName: ex.name, notes: `Import Dispo : ${ex.situation || '—'} → ${dop.situation}`, status: 'completed', performedBy: actorName }));
+            }
+            if (dstId) trkDrvBulk.push({ updateOne: { filter: { deviceId: dstId }, update: { $set: { driverId: ex.driverId, driverName: ex.name, ...(dop.phone ? { driverPhone: dop.phone } : {}) } } } });
+          } else {
+            const newId = dop.driverId || ('DRV_' + crypto.randomBytes(4).toString('hex').toUpperCase());
+            drvIns.push({ driverId: newId, name: dop.name, phone: dop.phone || '', licenseNumber: dop.licenseNumber || '', licenseExpiry: dop.licenseExpiry || undefined, assignedTrailer: dop.assignedTrailer || '', notes: dop.notes || '', situation: dop.situation || 'disponible', assignedTruckDeviceId: dstId, assignedTruckName: dop.truckName || '', statusUpdatedAt: new Date() });
+            if (dstId) trkDrvBulk.push({ updateOne: { filter: { deviceId: dstId }, update: { $set: { driverId: newId, driverName: dop.name, ...(dop.phone ? { driverPhone: dop.phone } : {}) } } } });
+            historyToInsert.push(makeHistoryRow({ eventType: 'assignment', entityType: 'driver', truckDeviceId: dstId, truckName: dop.truckName, driverId: newId, driverName: dop.name, newSituation: dop.situation || 'disponible', notes: `Nouveau chauffeur affecté sur ${dop.truckName}`, status: 'active', performedBy: actorName }));
+          }
+          appliedCount++;
         }
-        if (existing) {
-          await applyDriverSyncAndHistory({ driverDoc: existing, newTruckDeviceId: dop.deviceId, newTruckName: dop.truckName, unassignTruck: false, newSituation: dop.situation || '', updates: { phone: dop.phone, licenseNumber: dop.licenseNumber, licenseExpiry: dop.licenseExpiry, assignedTrailer: dop.assignedTrailer, notes: dop.notes || undefined }, reason: 'Mise à jour affectation via Douroub AI', actorName, snapTrucks, snapDrivers, createdByCol, historyToInsert });
-        } else if (dop.name) {
-          const created = await Driver.create({ driverId: dop.driverId || ('DRV_' + crypto.randomBytes(4).toString('hex').toUpperCase()), name: dop.name, phone: dop.phone || '', licenseNumber: dop.licenseNumber || '', licenseExpiry: dop.licenseExpiry || undefined, assignedTrailer: dop.assignedTrailer || '', notes: dop.notes || '', situation: dop.situation || 'disponible' });
-          createdByCol.Driver.push(created._id);
-          await applyDriverSyncAndHistory({ driverDoc: created, newTruckDeviceId: dop.deviceId, newTruckName: dop.truckName, unassignTruck: false, newSituation: '', updates: null, reason: 'Nouveau chauffeur affecté via Douroub AI', actorName, snapTrucks, snapDrivers, createdByCol, historyToInsert });
+        if (drvIns.length) { const ins = await Driver.insertMany(drvIns); ins.forEach((d) => createdByCol.Driver.push(d._id)); }
+        if (drvBulk.length) await Driver.bulkWrite(drvBulk, { ordered: false });
+        if (trkDrvBulk.length && Truck) await Truck.bulkWrite(trkDrvBulk, { ordered: false });
+        void incomingTruckDevSet;
+      } else {
+        for (const dop of driverOps) {
+          let existing = dop.driverId ? await Driver.findOne({ driverId: dop.driverId }) : null;
+          if (!existing && dop.name) existing = await Driver.findOne({ name: new RegExp('^' + dop.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') });
+          if (existing) {
+            await applyDriverSyncAndHistory({ driverDoc: existing, newTruckDeviceId: dop.deviceId, newTruckName: dop.truckName, unassignTruck: false, newSituation: dop.situation || '', updates: { phone: dop.phone, licenseNumber: dop.licenseNumber, licenseExpiry: dop.licenseExpiry, assignedTrailer: dop.assignedTrailer, notes: dop.notes || undefined }, reason: 'Mise à jour affectation via Douroub AI', actorName, snapTrucks, snapDrivers, createdByCol, historyToInsert });
+          } else if (dop.name) {
+            const created = await Driver.create({ driverId: dop.driverId || ('DRV_' + crypto.randomBytes(4).toString('hex').toUpperCase()), name: dop.name, phone: dop.phone || '', licenseNumber: dop.licenseNumber || '', licenseExpiry: dop.licenseExpiry || undefined, assignedTrailer: dop.assignedTrailer || '', notes: dop.notes || '', situation: dop.situation || 'disponible' });
+            createdByCol.Driver.push(created._id);
+            await applyDriverSyncAndHistory({ driverDoc: created, newTruckDeviceId: dop.deviceId, newTruckName: dop.truckName, unassignTruck: false, newSituation: '', updates: null, reason: 'Nouveau chauffeur affecté via Douroub AI', actorName, snapTrucks, snapDrivers, createdByCol, historyToInsert });
+          }
         }
       }
     }
@@ -2620,31 +2681,43 @@ function createActionsEngine(deps) {
       for (const top of trailerOps) appliedCount += await applyTrailerSyncAndHistory(top, { actorName, snapTrucks, snapTrailers, historyToInsert });
     }
     if (Trailer && upsertTrailerOps.length) {
-      for (const ut of upsertTrailerOps) {
-        let trl = await Trailer.findOne({ immatriculation: new RegExp('^' + String(ut.immatriculation).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') });
-        if (!trl) {
-          trl = await Trailer.create({
-            trailerId: 'TRL-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
-            immatriculation: ut.immatriculation, type: ut.type || 'Plateau',
-            chassisNumber: ut.plateNumber || '', notes: ut.notes || '',
-            status: ut.status || (ut.deviceId ? 'attele' : 'disponible'),
-            attachedTruckDeviceId: '', attachedTruckName: ''
-          });
-          createdByCol.Trailer.push(trl._id);
-        }
-        const trlSet = { type: ut.type || trl.type, status: ut.status || (ut.deviceId ? 'attele' : trl.status) };
-        if (ut.notes) trlSet.notes = ut.notes;
-        if (ut.plateNumber && !trl.chassisNumber) trlSet.chassisNumber = ut.plateNumber;
-        appliedCount += await applyTrailerSyncAndHistory({
-          trailerMongoId: trl._id, newTruckDeviceId: ut.deviceId || '', newTruckName: ut.truckName || '',
-          detachTruck: false, $set: trlSet,
-          reason: 'Reconstruction Dispo / Import Excel'
-        }, { actorName, snapTrucks, snapTrailers, historyToInsert });
-        if (ut.deviceId && Driver) {
-          const drv = await Driver.findOne({ assignedTruckDeviceId: String(ut.deviceId) });
-          if (drv && drv.assignedTrailer !== ut.immatriculation) {
-            snapOnce(snapDrivers, drv); drv.assignedTrailer = ut.immatriculation; await drv.save();
+      if (upsertTrailerOps.length > 3 && typeof Trailer.bulkWrite === 'function') {
+        const allTrl = await Trailer.find({}).lean();
+        const byImmatT = new Map();
+        allTrl.forEach((tr) => { byImmatT.set(normKey(tr.immatriculation), tr); if (tr.chassisNumber) byImmatT.set(normKey(tr.chassisNumber), tr); });
+        const trlBulk = [], trlIns = [], trkTrlBulk = [];
+        for (const ut of upsertTrailerOps) {
+          const ex = byImmatT.get(normKey(ut.immatriculation)) || (ut.plateNumber ? byImmatT.get(normKey(ut.plateNumber)) : null);
+          const dstId = String(ut.deviceId || '');
+          const st = ut.status || (dstId ? 'attele' : 'disponible');
+          if (ex) {
+            snapOnce(snapTrailers, ex);
+            const $set = { type: ut.type || ex.type || 'Plateau', status: st, attachedTruckDeviceId: dstId, attachedTruckName: ut.truckName || '' };
+            if (ut.notes) $set.notes = ut.notes;
+            if (ut.plateNumber && !ex.chassisNumber) $set.chassisNumber = ut.plateNumber;
+            trlBulk.push({ updateOne: { filter: { _id: ex._id }, update: { $set } } });
+            if (dstId) trkTrlBulk.push({ updateOne: { filter: { deviceId: dstId }, update: { $set: { trailerId: ex.trailerId, trailer: ex.immatriculation } } } });
+          } else {
+            const newTid = 'TRL-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+            trlIns.push({ trailerId: newTid, immatriculation: ut.immatriculation, type: ut.type || 'Plateau', chassisNumber: ut.plateNumber || '', notes: ut.notes || '', status: st, attachedTruckDeviceId: dstId, attachedTruckName: ut.truckName || '' });
+            if (dstId) trkTrlBulk.push({ updateOne: { filter: { deviceId: dstId }, update: { $set: { trailerId: newTid, trailer: ut.immatriculation } } } });
           }
+          appliedCount++;
+        }
+        if (trlIns.length) { const ins = await Trailer.insertMany(trlIns); ins.forEach((tr) => createdByCol.Trailer.push(tr._id)); }
+        if (trlBulk.length) await Trailer.bulkWrite(trlBulk, { ordered: false });
+        if (trkTrlBulk.length && Truck) await Truck.bulkWrite(trkTrlBulk, { ordered: false });
+      } else {
+        for (const ut of upsertTrailerOps) {
+          let trl = await Trailer.findOne({ immatriculation: new RegExp('^' + String(ut.immatriculation).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') });
+          if (!trl) {
+            trl = await Trailer.create({ trailerId: 'TRL-' + crypto.randomBytes(3).toString('hex').toUpperCase(), immatriculation: ut.immatriculation, type: ut.type || 'Plateau', chassisNumber: ut.plateNumber || '', notes: ut.notes || '', status: ut.status || (ut.deviceId ? 'attele' : 'disponible'), attachedTruckDeviceId: '', attachedTruckName: '' });
+            createdByCol.Trailer.push(trl._id);
+          }
+          const trlSet = { type: ut.type || trl.type, status: ut.status || (ut.deviceId ? 'attele' : trl.status) };
+          if (ut.notes) trlSet.notes = ut.notes;
+          if (ut.plateNumber && !trl.chassisNumber) trlSet.chassisNumber = ut.plateNumber;
+          appliedCount += await applyTrailerSyncAndHistory({ trailerMongoId: trl._id, newTruckDeviceId: ut.deviceId || '', newTruckName: ut.truckName || '', detachTruck: false, $set: trlSet, reason: 'Reconstruction Dispo / Import Excel' }, { actorName, snapTrucks, snapTrailers, historyToInsert });
         }
       }
     }
@@ -8588,6 +8661,13 @@ function registerRoutes(app, deps) {
           }
         }
       }
+      // Guarantee real executable proposal card when user uploads a Dispo/Driver/Truck table & LLM forgot to invoke the tool
+      if (preBatchInfo && wantsDriverTableSync && !collector.actions.some((a) => a && a.type === 'ai_proposal')) {
+        try {
+          const autoProp = await actionsEngine.proposeBulkExcelApply(fleet, { batchId: preBatchInfo.batchId, mode: 'dispo', replaceAllRelations: wantsReplaceAll }, collector);
+          if (autoProp && autoProp.error && !finalReply) finalReply = `⚠️ ${autoProp.error}`;
+        } catch (_) {}
+      }
       if (!finalReply) {
         finalReply = collector.steps.length
           ? (`✅ Opérations effectuées : ${collector.steps.join(' · ')}.`)
@@ -8595,7 +8675,7 @@ function registerRoutes(app, deps) {
       }
 
       const parsedDir = extractDirectivesFromReply(finalReply);
-      finalReply = parsedDir.cleanText || finalReply;
+      finalReply = (parsedDir.cleanText || finalReply).replace(/\u05D5/g, 'و').replace(/[\u0590-\u05FF]/g, '');
       const finalFollowUps = parsedDir.followUps.length
         ? parsedDir.followUps
         : buildSmartFollowUps(message, collector, fleet, language);

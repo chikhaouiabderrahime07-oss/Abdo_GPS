@@ -219,9 +219,14 @@ test('Real company Dispo Excel (.xlsx with merged A1:K1 date, duplicate Immatric
   assert.equal(batch.totalRows, 6, 'Merged A1:K1 date row must be skipped -> 6 truck rows');
 
   const collector = { steps: [], actions: [], downloads: [] };
-  const res = await eng.proposeBulkExcelApply(fleet, { batchId: batch.batchId, mode: 'dispo' }, collector);
+  // Even if LLM passes wrong/swapped column overrides, safeArgs guards protect the exact section columns!
+  const res = await eng.proposeBulkExcelApply(fleet, {
+    batchId: batch.batchId, mode: 'dispo',
+    immatCol: 'Immatriculation Remorque', situationCol: 'état Chauffeur', trailerCol: 'Immatriculation Remorque'
+  }, collector);
   assert.equal(res.counts.matched, 6);
   assert.equal(res.counts.unmatched, 0);
+  assert.equal(collector.actions.some((a) => a.type === 'ai_proposal'), true);
 
   const prop = eng.getPendingProposal(res.proposalId);
   const byTruck = (name) => prop.operations.find((o) => o.kind === 'update_truck' && o.truckName === name);
