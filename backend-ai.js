@@ -6619,22 +6619,24 @@ function registerRoutes(app, deps) {
       },
       {
         name: 'manage_recurring_rules',
-        description: 'Gère les règles récurrentes prédictives (Pneus 70k km, Plaquettes 45k km, Graissage 15j, Filtre Gasoil 10k L, Contrôle Technique, Assurance ou toute règle sur km/days/fuel_liters/refill_count/missions), enregistre un remplacement avec analyse automatique Théorique vs Réel (usure prématurée / retard / normal), et génère le rapport d\'anomalies.',
+        description: 'Gère les règles récurrentes prédictives (Pneus 70k km, Plaquettes 45k km, Graissage 15j, Filtre Gasoil 10k L, Visites Zone/Site ex: Guedila, Excès vitesse, Heures d\'arrêt, Nb pannes, Missions, Papiers), enregistre un remplacement avec analyse automatique Théorique vs Réel (usure prématurée / retard / normal), et génère le rapport d\'anomalies.',
         parameters: {
           type: 'OBJECT',
           properties: {
             action: { type: 'STRING', description: 'status | create_rule | update_rule | delete_rule | log_action | anomalies_report' },
             ruleId: { type: 'STRING' },
-            name: { type: 'STRING', description: 'Nom de la règle (ex: Changement Pneus, Graissage Châssis)' },
-            category: { type: 'STRING', description: 'maintenance | transport | papers | fuel | all' },
-            triggerType: { type: 'STRING', description: 'km | days | fuel_liters | refill_count | missions' },
-            intervalValue: { type: 'NUMBER', description: 'Seuil théorique (ex: 70000 km, 15 jours, 10000 L)' },
+            name: { type: 'STRING', description: 'Nom de la règle (ex: Changement Pneus, Visites Guedila, Graissage Châssis)' },
+            category: { type: 'STRING', description: 'maintenance | transport | zones | papers | fuel | all' },
+            triggerType: { type: 'STRING', description: 'km | days | fuel_liters | refill_count | missions | zone_visits | speed_violations | idle_hours | maint_count' },
+            targetZoneName: { type: 'STRING', description: 'Nom de la zone/site cible pour triggerType=zone_visits (ex: Guedila, SITE DED BISKRA)' },
+            intervalValue: { type: 'NUMBER', description: 'Seuil théorique (ex: 70000 km, 15 jours, 10000 L, 10 visites)' },
             warnBefore: { type: 'NUMBER' },
             scope: { type: 'STRING', description: 'all | specific' },
             truckNames: { type: 'ARRAY', items: { type: 'STRING' } },
             truckName: { type: 'STRING', description: 'Nom du camion pour log_action ou filtre' },
             actualMetricValue: { type: 'NUMBER', description: 'Kilométrage ou compteur actuel lors du changement' },
             actualDelta: { type: 'NUMBER', description: 'Delta réel parcouru/consommé depuis le précédent changement (optionnel)' },
+            notificationChannels: { type: 'ARRAY', items: { type: 'STRING' }, description: 'app | email | ai | anomaly' },
             cost: { type: 'NUMBER' },
             note: { type: 'STRING' },
             date: { type: 'STRING' },
@@ -7353,20 +7355,23 @@ function registerRoutes(app, deps) {
     if (name === 'manage_recurring_rules') {
       collector.steps.push(`🔁 Règles récurrentes (${args.action || 'status'})`);
       const act = String(args.action || 'status').toLowerCase();
-      const engDeps = { Truck, Driver, Trailer, Maintenance, Refuel, SpeedViolation, FleetAssignmentHistory, auditSafety };
+      const engDeps = { Truck, Driver, Trailer, Maintenance, Refuel, SpeedViolation, ZoneEvent, FleetAssignmentHistory, auditSafety, getSettings };
       if (act === 'create_rule') {
         const RuleM = recurringEngine.RecurringRule;
         const ruleId = args.ruleId || `RULE_${Date.now().toString(36).toUpperCase()}`;
         const scope = (args.scope === 'specific' || (Array.isArray(args.truckNames) && args.truckNames.length)) ? 'specific' : 'all';
         const matched = scope === 'specific' ? filterTrucksByNames(fleet, args.truckNames || []) : [];
+        const trig = args.triggerType || 'km';
         const doc = await RuleM.create({
           ruleId, name: String(args.name || 'Nouvelle règle récurrente').trim(),
-          category: args.category || 'maintenance', triggerType: args.triggerType || 'km',
+          category: args.category || (trig === 'zone_visits' ? 'zones' : 'maintenance'),
+          triggerType: trig, targetZoneName: String(args.targetZoneName || '').trim(),
           intervalValue: Number(args.intervalValue) || 10000,
           warnBefore: Number(args.warnBefore) || Math.round((Number(args.intervalValue) || 10000) * 0.1),
           scope, truckDeviceIds: matched.map((t) => String(t.id)),
           truckNames: matched.map((t) => t.name).concat(Array.isArray(args.truckNames) ? args.truckNames : []).filter((v, i, a) => a.indexOf(v) === i),
           earlyTolerancePct: Number(args.earlyTolerancePct ?? 20), lateTolerancePct: Number(args.lateTolerancePct ?? 10),
+          notificationChannels: Array.isArray(args.notificationChannels) ? args.notificationChannels : ['app', 'ai', 'anomaly'],
           enabled: args.enabled !== false, notes: String(args.note || ''), createdBy: 'Douroub AI'
         });
         return { applied: true, action: 'create_rule', rule: doc.toObject ? doc.toObject() : doc };
@@ -7375,8 +7380,9 @@ function registerRoutes(app, deps) {
         const RuleM = recurringEngine.RecurringRule;
         const q = args.ruleId ? { ruleId: args.ruleId } : { name: new RegExp(String(args.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') };
         const upd = {};
-        ['name', 'category', 'triggerType', 'scope', 'notes'].forEach((k) => { if (args[k] !== undefined) upd[k] = args[k]; });
+        ['name', 'category', 'triggerType', 'targetZoneName', 'scope', 'notes'].forEach((k) => { if (args[k] !== undefined) upd[k] = args[k]; });
         ['intervalValue', 'warnBefore', 'earlyTolerancePct', 'lateTolerancePct'].forEach((k) => { if (args[k] !== undefined) upd[k] = Number(args[k]); });
+        if (Array.isArray(args.notificationChannels)) upd.notificationChannels = args.notificationChannels;
         if (args.enabled !== undefined) upd.enabled = !!args.enabled;
         const rule = await RuleM.findOneAndUpdate(q, { $set: upd }, { new: true }).lean();
         return rule ? { applied: true, action: 'update_rule', rule } : { error: 'Règle introuvable' };
@@ -7407,7 +7413,7 @@ function registerRoutes(app, deps) {
     }
     if (name === 'get_driver_and_truck_kpi_report') {
       collector.steps.push(`📊 KPI Séparés Chauffeurs & Camions (${args.days || 90}j)`);
-      const engDeps = { Truck, Driver, Trailer, Maintenance, Refuel, SpeedViolation, FleetAssignmentHistory };
+      const engDeps = { Truck, Driver, Trailer, Maintenance, Refuel, SpeedViolation, ZoneEvent, FleetAssignmentHistory };
       const kpiData = await recurringEngine.computeDriverAndTruckKPIs(engDeps, {
         days: args.days || '90', driverName: args.driverName || '', truckName: args.truckName || ''
       });
@@ -7452,9 +7458,9 @@ function registerRoutes(app, deps) {
         const buf = await wb.xlsx.writeBuffer();
         const saved = storeDownload(Buffer.from(buf), `KPI_Chauffeurs_Camions_${kpiData.summary.periodDays}j_${new Date().toISOString().slice(0, 10)}.xlsx`);
         collector.downloads.push(saved);
-        return { summary: kpiData.summary, drivers: scope === 'trucks' ? [] : kpiData.drivers.slice(0, 40), trucks: scope === 'drivers' ? [] : kpiData.trucks.slice(0, 40), excelDownload: saved };
+        return { summary: kpiData.summary, zoneVisitsSummary: (kpiData.zoneVisitsSummary || []).slice(0, 30), drivers: scope === 'trucks' ? [] : kpiData.drivers.slice(0, 40), trucks: scope === 'drivers' ? [] : kpiData.trucks.slice(0, 40), excelDownload: saved };
       }
-      return { summary: kpiData.summary, drivers: scope === 'trucks' ? [] : kpiData.drivers.slice(0, 45), trucks: scope === 'drivers' ? [] : kpiData.trucks.slice(0, 45) };
+      return { summary: kpiData.summary, zoneVisitsSummary: (kpiData.zoneVisitsSummary || []).slice(0, 30), drivers: scope === 'trucks' ? [] : kpiData.drivers.slice(0, 45), trucks: scope === 'drivers' ? [] : kpiData.trucks.slice(0, 45) };
     }
     return { error: 'Unknown tool' };
   }

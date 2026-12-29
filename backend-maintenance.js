@@ -1987,10 +1987,11 @@ const _recurringAndKpiMod = (() => {
   const RecurringRuleSchema = new mongoose.Schema({
     ruleId: { type: String, unique: true, index: true },
     name: { type: String, required: true },
-    category: { type: String, enum: ['maintenance', 'transport', 'papers', 'fuel'], default: 'maintenance' },
+    category: { type: String, enum: ['maintenance', 'transport', 'papers', 'fuel', 'zones'], default: 'maintenance' },
     icon: { type: String, default: '🔁' },
     color: { type: String, default: '#3b82f6' },
-    triggerType: { type: String, enum: ['km', 'days', 'fuel_liters', 'refill_count', 'missions'], required: true },
+    triggerType: { type: String, enum: ['km', 'days', 'fuel_liters', 'refill_count', 'missions', 'zone_visits', 'speed_violations', 'idle_hours', 'maint_count'], required: true },
+    targetZoneName: { type: String, default: '' },
     intervalValue: { type: Number, required: true },
     warnBefore: { type: Number, default: 0 },
     scope: { type: String, enum: ['all', 'specific'], default: 'all' },
@@ -2011,6 +2012,7 @@ const _recurringAndKpiMod = (() => {
     ruleName: { type: String, required: true },
     category: { type: String, default: 'maintenance' },
     triggerType: { type: String, required: true },
+    targetZoneName: { type: String, default: '' },
     intervalValue: { type: Number, required: true },
     deviceId: { type: String, required: true, index: true },
     truckName: { type: String, default: '' },
@@ -2052,25 +2054,44 @@ const _recurringAndKpiMod = (() => {
   }
 
   function unitLabel(t) {
-    return t === 'km' ? 'km' : (t === 'days' ? 'j' : (t === 'fuel_liters' ? 'L' : (t === 'refill_count' ? 'pleins' : 'missions')));
+    return ({
+      km: 'km', days: 'j', fuel_liters: 'L', refill_count: 'pleins',
+      missions: 'missions', zone_visits: 'visites', speed_violations: 'excès',
+      idle_hours: 'h arrêt', maint_count: 'interventions'
+    })[t] || t;
   }
 
   async function evaluateRecurringRules(deps, opts = {}) {
     const RuleM = deps.RecurringRule || RecurringRule;
     const LogM = deps.RecurringRuleLog || RecurringRuleLog;
-    const { Truck, Refuel, FleetAssignmentHistory } = deps;
+    const { Truck, Refuel, FleetAssignmentHistory, ZoneEvent, SpeedViolation, Maintenance, getSettings } = deps;
     await ensureDefaultRecurringRules(RuleM);
 
     const ruleFilter = {};
-    if (opts.category && opts.category !== 'all') ruleFilter.category = opts.category;
+    if (opts.category === 'maintenance_hub') ruleFilter.category = { $in: ['maintenance', 'fuel'] };
+    else if (opts.category === 'transport_hub') ruleFilter.category = { $in: ['transport', 'zones', 'papers'] };
+    else if (opts.category && opts.category !== 'all') ruleFilter.category = opts.category;
     if (opts.ruleId) ruleFilter.ruleId = opts.ruleId;
-    const [rules, logs, trucks, refuels, missions] = await Promise.all([
+    const [rules, logs, trucks, refuels, missions, zoneEvs, speeds, maints] = await Promise.all([
       RuleM.find(ruleFilter).sort({ createdAt: 1 }).lean(),
       LogM.find({}).sort({ date: -1 }).limit(2000).lean(),
       Truck ? Truck.find({}).lean() : [],
       Refuel ? Refuel.find({}).select('deviceId truckName addedLiters timestamp').lean() : [],
-      FleetAssignmentHistory ? FleetAssignmentHistory.find({ eventType: 'mission_start' }).select('truckDeviceId truckName timestamp').lean() : []
+      FleetAssignmentHistory ? FleetAssignmentHistory.find({ eventType: 'mission_start' }).select('truckDeviceId truckName timestamp legs').lean() : [],
+      ZoneEvent ? ZoneEvent.find({}).select('deviceId truckName zoneName entryTime durationMinutes').lean() : [],
+      SpeedViolation ? SpeedViolation.find({}).select('deviceId timestamp').lean() : [],
+      Maintenance ? Maintenance.find({}).select('deviceId date status').lean() : []
     ]);
+
+    const zoneSet = new Set();
+    const cfg = typeof getSettings === 'function' ? (getSettings() || {}) : {};
+    (cfg.customLocations || []).forEach((z) => { if (z && z.name) zoneSet.add(String(z.name).trim()); });
+    (cfg.clients || []).forEach((c) => {
+      if (c && c.name) zoneSet.add(String(c.name).trim());
+      ((c && c.finalClients) || []).forEach((f) => { if (f && f.name) zoneSet.add(String(f.name).trim()); });
+    });
+    zoneEvs.forEach((z) => { if (z && z.zoneName) zoneSet.add(String(z.zoneName).trim()); });
+    const availableZones = Array.from(zoneSet).filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr'));
 
     const latestLogMap = new Map();
     logs.forEach((l) => {
@@ -2110,13 +2131,34 @@ const _recurringAndKpiMod = (() => {
         } else if (rule.triggerType === 'missions') {
           usage = missions.filter((m) => String(m.truckDeviceId) === String(t.deviceId) && new Date(m.timestamp).getTime() >= sinceMs).length;
           currentMetric = usage;
+        } else if (rule.triggerType === 'zone_visits') {
+          const zq = String(rule.targetZoneName || '').toLowerCase().trim();
+          const zMatch = (nm) => !zq || String(nm || '').toLowerCase().includes(zq);
+          const zeCnt = zoneEvs.filter((z) => String(z.deviceId) === String(t.deviceId) && Number(z.entryTime || 0) >= sinceMs && zMatch(z.zoneName)).length;
+          const legCnt = missions.reduce((s, m) => {
+            if (String(m.truckDeviceId) !== String(t.deviceId)) return s;
+            return s + (m.legs || []).filter((lg) => lg.enteredAt && new Date(lg.enteredAt).getTime() >= sinceMs && zMatch(lg.zoneName || lg.clientName || lg.finalClientName)).length;
+          }, 0);
+          usage = zeCnt || legCnt;
+          currentMetric = usage;
+        } else if (rule.triggerType === 'speed_violations') {
+          usage = speeds.filter((sp) => String(sp.deviceId) === String(t.deviceId) && new Date(sp.timestamp).getTime() >= sinceMs).length;
+          currentMetric = usage;
+        } else if (rule.triggerType === 'idle_hours') {
+          const mins = zoneEvs.filter((z) => String(z.deviceId) === String(t.deviceId) && Number(z.entryTime || 0) >= sinceMs).reduce((s, z) => s + (Number(z.durationMinutes) || 0), 0);
+          usage = Math.round((mins / 60) * 10) / 10;
+          currentMetric = usage;
+        } else if (rule.triggerType === 'maint_count') {
+          usage = maints.filter((m) => String(m.deviceId) === String(t.deviceId) && m.status !== 'annule' && new Date(m.date).getTime() >= sinceMs).length;
+          currentMetric = usage;
         }
-        const remaining = rule.intervalValue - usage;
+        const remaining = Math.round((rule.intervalValue - usage) * 10) / 10;
         const pct = Math.min(200, Math.round((usage / Math.max(1, rule.intervalValue)) * 100));
         const status = remaining <= 0 ? 'overdue' : (remaining <= warnThr ? 'warning' : 'ok');
         alerts.push({
           ruleId: rule.ruleId, ruleName: rule.name, icon: rule.icon || '🔁', color: rule.color || '#3b82f6',
-          category: rule.category, triggerType: rule.triggerType, unit: unitLabel(rule.triggerType),
+          category: rule.category, triggerType: rule.triggerType, targetZoneName: rule.targetZoneName || '',
+          unit: unitLabel(rule.triggerType),
           intervalValue: rule.intervalValue, warnBefore: warnThr,
           deviceId: String(t.deviceId), truckName: t.truckName || String(t.deviceId), driverName: t.driverName || '',
           lastDate: last ? last.date : null, lastMetricValue: last ? last.actualMetricValue : null,
@@ -2132,7 +2174,7 @@ const _recurringAndKpiMod = (() => {
     alerts.sort((a, b) => (order[a.status] - order[b.status]) || (a.remaining - b.remaining));
     const anomalies = logs.filter((l) => l.anomalyStatus === 'early_anomaly' || l.anomalyStatus === 'late_anomaly');
     return {
-      rules, alerts,
+      rules, alerts, availableZones,
       dueAlerts: alerts.filter((a) => a.status !== 'ok'),
       logs: logs.slice(0, 200),
       anomalies: anomalies.slice(0, 100),
@@ -2152,7 +2194,7 @@ const _recurringAndKpiMod = (() => {
   async function logRecurringAction(deps, body = {}, actor = 'Admin') {
     const RuleM = deps.RecurringRule || RecurringRule;
     const LogM = deps.RecurringRuleLog || RecurringRuleLog;
-    const { Truck, Refuel, FleetAssignmentHistory } = deps;
+    const { Truck, Refuel, FleetAssignmentHistory, ZoneEvent, SpeedViolation, Maintenance } = deps;
     await ensureDefaultRecurringRules(RuleM);
 
     let rule = body.ruleId ? await RuleM.findOne({ ruleId: String(body.ruleId) }).lean() : null;
@@ -2205,6 +2247,30 @@ const _recurringAndKpiMod = (() => {
         actualDelta = await FleetAssignmentHistory.countDocuments({ truckDeviceId: deviceId, eventType: 'mission_start', timestamp: { $gte: prev.date, $lte: eventDate } });
       }
       if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
+    } else if (rule.triggerType === 'zone_visits') {
+      if (actualDelta === null && prev && ZoneEvent) {
+        const zq = String(rule.targetZoneName || '').trim();
+        const q = { deviceId, entryTime: { $gte: new Date(prev.date).getTime(), $lte: eventDate.getTime() } };
+        if (zq) q.zoneName = new RegExp(zq.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        actualDelta = await ZoneEvent.countDocuments(q);
+      }
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
+    } else if (rule.triggerType === 'speed_violations') {
+      if (actualDelta === null && prev && SpeedViolation) {
+        actualDelta = await SpeedViolation.countDocuments({ deviceId, timestamp: { $gte: prev.date, $lte: eventDate } });
+      }
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
+    } else if (rule.triggerType === 'idle_hours') {
+      if (actualDelta === null && prev && ZoneEvent) {
+        const zRows = await ZoneEvent.find({ deviceId, entryTime: { $gte: new Date(prev.date).getTime(), $lte: eventDate.getTime() } }).select('durationMinutes').lean();
+        actualDelta = Math.round((zRows.reduce((s, z) => s + (Number(z.durationMinutes) || 0), 0) / 60) * 10) / 10;
+      }
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
+    } else if (rule.triggerType === 'maint_count') {
+      if (actualDelta === null && prev && Maintenance) {
+        actualDelta = await Maintenance.countDocuments({ deviceId, date: { $gte: prev.date, $lte: eventDate } });
+      }
+      if (Number.isNaN(actualMetricValue)) actualMetricValue = actualDelta !== null ? actualDelta : 0;
     }
 
     const theoreticalTarget = Number(rule.intervalValue);
@@ -2231,7 +2297,7 @@ const _recurringAndKpiMod = (() => {
     const doc = await LogM.create({
       logId: `RLOG-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       ruleId: rule.ruleId, ruleName: rule.name, category: rule.category,
-      triggerType: rule.triggerType, intervalValue: theoreticalTarget,
+      triggerType: rule.triggerType, targetZoneName: rule.targetZoneName || '', intervalValue: theoreticalTarget,
       deviceId, truckName, driverName: String(body.driverName || (truck && truck.driverName) || ''),
       date: eventDate, previousMetricValue: prev ? prev.actualMetricValue : null,
       actualMetricValue: Number.isNaN(actualMetricValue) ? 0 : actualMetricValue,
@@ -2305,21 +2371,22 @@ const _recurringAndKpiMod = (() => {
 
   async function computeDriverAndTruckKPIs(deps, opts = {}) {
     const LogM = deps.RecurringRuleLog || RecurringRuleLog;
-    const { Driver, Truck, FleetAssignmentHistory, Refuel, Maintenance, SpeedViolation } = deps;
+    const { Driver, Truck, FleetAssignmentHistory, Refuel, Maintenance, SpeedViolation, ZoneEvent } = deps;
     const nowMs = Date.now();
     const isAll = String(opts.days || '90').toLowerCase() === 'all';
     const daysNum = isAll ? 3650 : Math.max(1, Math.min(3650, Number(opts.days) || 90));
     const windowStartMs = isAll ? (nowMs - 365 * 86400000) : (nowMs - daysNum * 86400000);
     const dateFilter = isAll ? {} : { $gte: new Date(windowStartMs) };
 
-    const [drivers, trucks, allHist, refuels, maints, speeds, rLogs] = await Promise.all([
+    const [drivers, trucks, allHist, refuels, maints, speeds, rLogs, zoneEvs] = await Promise.all([
       Driver ? Driver.find({}).lean() : [],
       Truck ? Truck.find({}).lean() : [],
       FleetAssignmentHistory ? FleetAssignmentHistory.find({}).sort({ timestamp: 1 }).lean() : [],
       Refuel ? Refuel.find(isAll ? {} : { timestamp: dateFilter }).select('deviceId truckName addedLiters cost timestamp').lean() : [],
       Maintenance ? Maintenance.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName type status date exitDate cost totalCost').lean() : [],
       SpeedViolation ? SpeedViolation.find(isAll ? {} : { timestamp: dateFilter }).select('deviceId truckName driverName speed timestamp').lean() : [],
-      LogM.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName anomalyStatus cost date').lean()
+      LogM.find(isAll ? {} : { date: dateFilter }).select('deviceId truckName anomalyStatus cost date').lean(),
+      ZoneEvent ? ZoneEvent.find(isAll ? {} : { entryTime: { $gte: windowStartMs } }).select('deviceId truckName zoneName zoneType entryTime durationMinutes').lean() : []
     ]);
 
     const earliestHistMs = isAll && allHist.length ? new Date(allHist[0].timestamp || windowStartMs).getTime() : windowStartMs;
@@ -2380,6 +2447,18 @@ const _recurringAndKpiMod = (() => {
       const tRLogs = rLogs.filter((l) => String(l.deviceId) === devId);
       const earlyAnom = tRLogs.filter((l) => l.anomalyStatus === 'early_anomaly').length;
       const lateAnom = tRLogs.filter((l) => l.anomalyStatus === 'late_anomaly').length;
+      const tZones = zoneEvs.filter((z) => String(z.deviceId) === devId || (tNameLc && String(z.truckName || '').toLowerCase().trim() === tNameLc));
+      const zMap = new Map();
+      tZones.forEach((z) => {
+        const zn = String(z.zoneName || 'Zone inconnue').trim();
+        const cur = zMap.get(zn) || { zoneName: zn, count: 0, dwellHours: 0 };
+        cur.count += 1;
+        cur.dwellHours = Math.round((cur.dwellHours + (Number(z.durationMinutes) || 0) / 60) * 10) / 10;
+        zMap.set(zn, cur);
+      });
+      const zoneVisits = Array.from(zMap.values()).sort((a, b) => b.count - a.count);
+      const totalZoneDwellHours = Math.round(zoneVisits.reduce((s, z) => s + z.dwellHours, 0) * 10) / 10;
+      const tSpeeds = speeds.filter((sp) => String(sp.deviceId) === devId).length;
       const downtimeDays = Math.round((stats.maintenance.days + stats.panne.days) * 10) / 10;
       const denom = Math.max(0.1, totalDays);
       return {
@@ -2393,7 +2472,10 @@ const _recurringAndKpiMod = (() => {
         totalKm: Math.round(winEvs.reduce((s, h) => s + (Number(h.distanceKm || h.estimatedDistanceKm) || 0), 0)),
         fuelLiters, refillCount: tRefs.length, fuelCostDA,
         maintenanceCount: tMaints.length, maintenanceCostDA: maintCostDA + Math.round(tRLogs.reduce((s, l) => s + (Number(l.cost) || 0), 0)),
-        recurringAnomaliesCount: earlyAnom + lateAnom, earlyAnomalies: earlyAnom, lateAnomalies: lateAnom
+        recurringAnomaliesCount: earlyAnom + lateAnom, earlyAnomalies: earlyAnom, lateAnomalies: lateAnom,
+        speedViolations: tSpeeds, totalZoneVisits: tZones.length, totalZoneDwellHours,
+        topZone: zoneVisits[0] ? `${zoneVisits[0].zoneName} (${zoneVisits[0].count}x)` : '—',
+        zoneVisits: zoneVisits.slice(0, 15)
       };
     });
 
@@ -2427,7 +2509,27 @@ const _recurringAndKpiMod = (() => {
         mostBrokenTruck: [...truckReports].sort((a, b) => b.downtimeDays - a.downtimeDays)[0]?.truckName || '—'
       }
     };
-    return { summary, drivers: driverReports, trucks: truckReports };
+    const globalZonesMap = new Map();
+    zoneEvs.forEach((z) => {
+      const zn = String(z.zoneName || 'Zone inconnue').trim();
+      const cur = globalZonesMap.get(zn) || { zoneName: zn, zoneType: z.zoneType || 'unknown', totalVisits: 0, totalDwellHours: 0, byTruck: {} };
+      cur.totalVisits += 1;
+      cur.totalDwellHours = Math.round((cur.totalDwellHours + (Number(z.durationMinutes) || 0) / 60) * 10) / 10;
+      const tn = String(z.truckName || z.deviceId || '');
+      if (tn) cur.byTruck[tn] = (cur.byTruck[tn] || 0) + 1;
+      globalZonesMap.set(zn, cur);
+    });
+    const zoneVisitsSummary = Array.from(globalZonesMap.values()).map((z) => {
+      const entries = Object.entries(z.byTruck).sort((a, b) => b[1] - a[1]);
+      return {
+        zoneName: z.zoneName, zoneType: z.zoneType, totalVisits: z.totalVisits,
+        uniqueTrucks: entries.length, totalDwellHours: z.totalDwellHours,
+        topTruck: entries[0] ? `${entries[0][0]} (${entries[0][1]}x)` : '—',
+        trucksBreakdown: entries.slice(0, 10).map(([truckName, count]) => ({ truckName, count }))
+      };
+    }).sort((a, b) => b.totalVisits - a.totalVisits);
+
+    return { summary, drivers: driverReports, trucks: truckReports, zoneVisitsSummary };
   }
 
   function registerRecurringAndKpiRoutes(app, deps) {
@@ -2464,6 +2566,7 @@ const _recurringAndKpiMod = (() => {
         const doc = await RuleM.create({
           ruleId, name: String(b.name).trim(), category: b.category || 'maintenance',
           icon: b.icon || '🔁', color: b.color || '#3b82f6', triggerType: b.triggerType,
+          targetZoneName: String(b.targetZoneName || '').trim(),
           intervalValue: Number(b.intervalValue),
           warnBefore: Number(b.warnBefore) || Math.round(Number(b.intervalValue) * 0.1),
           scope: b.scope === 'specific' ? 'specific' : 'all',
@@ -2483,7 +2586,7 @@ const _recurringAndKpiMod = (() => {
       try {
         const b = req.body || {};
         const upd = {};
-        ['name', 'category', 'icon', 'color', 'triggerType', 'scope', 'notes'].forEach((k) => { if (b[k] !== undefined) upd[k] = b[k]; });
+        ['name', 'category', 'icon', 'color', 'triggerType', 'targetZoneName', 'scope', 'notes'].forEach((k) => { if (b[k] !== undefined) upd[k] = b[k]; });
         ['intervalValue', 'warnBefore', 'earlyTolerancePct', 'lateTolerancePct'].forEach((k) => { if (b[k] !== undefined) upd[k] = Number(b[k]); });
         if (b.enabled !== undefined) upd.enabled = !!b.enabled;
         if (b.notifyUsers !== undefined) upd.notifyUsers = !!b.notifyUsers;

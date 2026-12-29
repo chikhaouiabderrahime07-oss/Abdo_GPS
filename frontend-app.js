@@ -21038,6 +21038,9 @@ function ui_showPrompt(msg, defaultVal, title) {
   }
 
   async function saveWorkbook(wb, filename) {
+    var wsZ = wb.addWorksheet('Visites Zones');
+    wsZ.addRow(['Zone / Site', 'Total Visites', 'Camions Uniques', 'Temps Total (h)', 'Top Camion']);
+    (K.data.zoneVisitsSummary || []).forEach(function (z) { wsZ.addRow([z.zoneName, z.totalVisits, z.uniqueTrucks, z.totalDwellHours, z.topTruck]); });
     var buf = await wb.xlsx.writeBuffer();
     var blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     var url = URL.createObjectURL(blob), a = document.createElement('a');
@@ -21366,9 +21369,12 @@ function ui_showPrompt(msg, defaultVal, title) {
 
   async function loadRegistryData() {
     try {
-      var r = await fetch(apiBase() + '/api/trucks/all');
-      var list = await r.json();
-      K.regTrucks = Array.isArray(list) ? list.sort(function (a, b) { return String(a.truckName || '').localeCompare(String(b.truckName || '')); }) : [];
+      var r = await fetch(apiBase() + '/api/trucks/db');
+      var list = r.ok ? await r.json() : [];
+      if (!Array.isArray(list) || !list.length) {
+        if (window.ui && Array.isArray(window.ui.trucks)) list = window.ui.trucks.map(function (t) { return Object.assign({ deviceId: t.id || t.deviceId, truckName: t.name || t.truckName }, t); });
+      }
+      K.regTrucks = Array.isArray(list) ? list.sort(function (a, b) { return String(a.truckName || '').localeCompare(String(b.truckName || ''), 'fr', { numeric: true }); }) : [];
       renderRegistryTable();
     } catch (e) {
       var b = document.getElementById('fleetRegistryBody');
@@ -21446,6 +21452,9 @@ function ui_showPrompt(msg, defaultVal, title) {
     var ws = wb.addWorksheet('Parc Camions');
     ws.addRow(['Camion', 'Device ID', 'N° Châssis', 'Immatriculation', 'Carte Naftal', 'Chauffeur', 'Remorque', 'Situation']);
     K.regTrucks.forEach(function (t) { ws.addRow([t.truckName, t.deviceId, t.chassisNumber || '', t.immatriculation || '', t.carteNaftal || '', t.driverName || '', t.trailer || '', t.situation || 'disponible']); });
+    var wsZ = wb.addWorksheet('Visites Zones');
+    wsZ.addRow(['Zone / Site', 'Total Visites', 'Camions Uniques', 'Temps Total (h)', 'Top Camion']);
+    (K.data.zoneVisitsSummary || []).forEach(function (z) { wsZ.addRow([z.zoneName, z.totalVisits, z.uniqueTrucks, z.totalDwellHours, z.topTruck]); });
     var buf = await wb.xlsx.writeBuffer();
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     a.download = 'Parc_Camions_Chassis_' + new Date().toISOString().slice(0, 10) + '.xlsx'; a.click();
@@ -21514,9 +21523,9 @@ function ui_showPrompt(msg, defaultVal, title) {
             '<td style="padding:8px;font-weight:700;color:' + (d.speedViolations ? '#dc2626' : 'var(--text-muted)') + '">' + (d.speedViolations || 0) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     } else if (K.tab === 'trucks') {
-      var trks = (K.data.trucks || []).filter(function (t) { return !q || (t.truckName + ' ' + t.chassisNumber + ' ' + t.currentDriver + ' ' + (t.driversRotated || []).join(' ')).toLowerCase().indexOf(q) >= 0; });
+      var trks = (K.data.trucks || []).filter(function (t) { return !q || (t.truckName + ' ' + t.chassisNumber + ' ' + t.currentDriver + ' ' + t.topZone + ' ' + (t.driversRotated || []).join(' ')).toLowerCase().indexOf(q) >= 0; });
       bodyHtml = '<div style="overflow-x:auto;border:1px solid var(--border);border-radius:12px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:rgba(136,19,55,.08);text-align:left">' +
-        '<th style="padding:9px">Camion</th><th style="padding:9px">Uptime %</th><th style="padding:9px">Missions</th><th style="padding:9px">Maintenance</th><th style="padding:9px">Panne</th><th style="padding:9px">Chauffeurs (Rotations)</th><th style="padding:9px">Gasoil (L)</th><th style="padding:9px">Coût Maint</th><th style="padding:9px">Anomalies</th></tr></thead><tbody>' +
+        '<th style="padding:9px">Camion</th><th style="padding:9px">Uptime %</th><th style="padding:9px">Missions</th><th style="padding:9px">Maint.</th><th style="padding:9px">Panne</th><th style="padding:9px">Chauffeurs (Rotations)</th><th style="padding:9px">Visites Zones</th><th style="padding:9px">Gasoil (L)</th><th style="padding:9px">Coût Maint</th><th style="padding:9px">Anomalies</th></tr></thead><tbody>' +
         trks.map(function (t) {
           var st = t.situations || {};
           return '<tr style="border-top:1px solid var(--border)">' +
@@ -21526,17 +21535,28 @@ function ui_showPrompt(msg, defaultVal, title) {
             '<td style="padding:8px">' + cellStat(st.maintenance, '#d97706') + '</td>' +
             '<td style="padding:8px">' + cellStat(st.panne, '#dc2626') + '</td>' +
             '<td style="padding:8px;font-size:11px">' + esc((t.driversRotated || []).join(', ') || '—') + '</td>' +
+            '<td style="padding:8px;font-size:11px"><b style="color:#1d4ed8">' + (t.totalZoneVisits || 0) + '</b> <span style="color:var(--text-muted)">(' + esc(t.topZone || '—') + ')</span></td>' +
             '<td style="padding:8px;font-weight:700">' + fmtN(t.fuelLiters) + ' L</td>' +
             '<td style="padding:8px;font-weight:700">' + fmtN(t.maintenanceCostDA) + ' DA</td>' +
             '<td style="padding:8px;font-weight:700;color:' + (t.recurringAnomaliesCount ? '#dc2626' : '#059669') + '">' + (t.recurringAnomaliesCount ? ('⚠️ ' + t.recurringAnomaliesCount + ' (' + t.earlyAnomalies + ' tôt / ' + t.lateAnomalies + ' tard)') : '🟢 0') + '</td></tr>';
         }).join('') + '</tbody></table></div>';
+    } else if (K.tab === 'zones') {
+      var zList = (K.data.zoneVisitsSummary || []).filter(function (z) { return !q || (z.zoneName + ' ' + z.topTruck).toLowerCase().indexOf(q) >= 0; });
+      bodyHtml = zList.length
+        ? '<div style="overflow-x:auto;border:1px solid var(--border);border-radius:12px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:rgba(30,58,138,.08);text-align:left">' +
+            '<th style="padding:9px">Zone / Site / Client</th><th style="padding:9px">Total Visites</th><th style="padding:9px">Camions Uniques</th><th style="padding:9px">Temps Total (h)</th><th style="padding:9px">Top Camion</th><th style="padding:9px">Détail par Camion</th></tr></thead><tbody>' +
+            zList.map(function (z) {
+              var brk = (z.trucksBreakdown || []).map(function (x) { return '<span style="display:inline-block;padding:2px 7px;margin:1px 3px 1px 0;border-radius:999px;background:rgba(37,99,235,.12);color:#1d4ed8;font-weight:700;font-size:11px">' + esc(x.truckName) + ': ' + x.count + 'x</span>'; }).join('');
+              return '<tr style="border-top:1px solid var(--border)"><td style="padding:8px;font-weight:800">📍 ' + esc(z.zoneName) + '</td><td style="padding:8px;font-weight:900;color:#1d4ed8">' + z.totalVisits + '</td><td style="padding:8px">' + z.uniqueTrucks + '</td><td style="padding:8px">' + z.totalDwellHours + ' h</td><td style="padding:8px;font-weight:700">' + esc(z.topTruck) + '</td><td style="padding:8px">' + brk + '</td></tr>';
+            }).join('') + '</tbody></table></div>'
+        : '<div style="padding:24px;text-align:center;color:var(--text-muted);border:1px solid var(--border);border-radius:12px">Aucune visite de zone enregistrée sur cette période.</div>';
     } else {
       bodyHtml = '<div id="transportRecurringMount"></div>';
     }
 
     el.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">' +
-      '<div><h4 style="margin:0;font-size:14px;color:var(--text-primary)"><i class="fa-solid fa-ranking-star" style="color:#1d4ed8"></i> KPI Séparés — Cycle de Vie Chauffeurs vs Camions & Règles Récurrentes</h4>' +
-      '<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">Comptage automatique des occurrences et jours exacts par chauffeur ET séparément par camion (même en cas de changement de chauffeur).</div></div>' +
+      '<div><h4 style="margin:0;font-size:14px;color:var(--text-primary)"><i class="fa-solid fa-ranking-star" style="color:#1d4ed8"></i> KPI Séparés — Cycle de Vie Chauffeurs vs Camions, Visites Zones & Règles Transport</h4>' +
+      '<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">Comptage automatique des occurrences/jours par chauffeur ET séparément par camion, visites de lieux & règles récurrentes Transport.</div></div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
         pBtn('30', '30j') + pBtn('90', '90j') + pBtn('365', '1 an') + pBtn('all', 'Tout') +
         '<button onclick="FleetLifecycleUI.exportKpiExcel()" style="padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-weight:700;font-size:11.5px;cursor:pointer"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Export KPI Excel</button>' +
@@ -21544,11 +21564,12 @@ function ui_showPrompt(msg, defaultVal, title) {
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">' +
         tBtn('drivers', '👤 Par Chauffeur (' + (K.data.drivers || []).length + ')') +
         tBtn('trucks', '🚛 Par Camion (' + (K.data.trucks || []).length + ')') +
-        tBtn('recurring', '🔁 Règles Récurrentes & Papiers') +
+        tBtn('zones', '📍 Visites Zones (' + (K.data.zoneVisitsSummary || []).length + ')') +
+        tBtn('recurring', '🔁 Règles Transport & Zones') +
         '<span style="flex:1"></span>' +
-        '<input placeholder="Filtrer chauffeur ou camion…" value="' + esc(K.q) + '" oninput="FleetLifecycleUI.setQ(this.value)" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;min-width:190px">' +
+        '<input placeholder="Filtrer chauffeur, camion ou zone…" value="' + esc(K.q) + '" oninput="FleetLifecycleUI.setQ(this.value)" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary);font-size:12px;min-width:190px">' +
       '</div>' + bodyHtml;
-    if (K.tab === 'recurring' && window.RecurringRulesUI && RecurringRulesUI.mount) RecurringRulesUI.mount('transportRecurringMount');
+    if (K.tab === 'recurring' && window.RecurringRulesUI && RecurringRulesUI.mount) RecurringRulesUI.mount('transportRecurringMount', 'transport');
   }
 
   async function exportKpiExcel() {
@@ -21566,6 +21587,9 @@ function ui_showPrompt(msg, defaultVal, title) {
       var st = t.situations || {};
       wsT.addRow([t.truckName, t.chassisNumber, t.uptimePct + '%', st.mission.count, st.mission.days, st.maintenance.count, st.maintenance.days, st.panne.count, st.panne.days, (t.driversRotated || []).join(', '), t.fuelLiters, t.maintenanceCostDA, t.recurringAnomaliesCount]);
     });
+    var wsZ = wb.addWorksheet('Visites Zones');
+    wsZ.addRow(['Zone / Site', 'Total Visites', 'Camions Uniques', 'Temps Total (h)', 'Top Camion']);
+    (K.data.zoneVisitsSummary || []).forEach(function (z) { wsZ.addRow([z.zoneName, z.totalVisits, z.uniqueTrucks, z.totalDwellHours, z.topTruck]); });
     var buf = await wb.xlsx.writeBuffer();
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     a.download = 'KPI_Separes_Chauffeurs_Camions_' + K.days + 'j_' + new Date().toISOString().slice(0, 10) + '.xlsx'; a.click();

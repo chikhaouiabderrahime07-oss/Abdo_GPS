@@ -16,6 +16,7 @@ function makeMemModel(initial = []) {
   const matchVal = (docVal, cond) => {
     if (cond instanceof RegExp) return cond.test(String(docVal || ''));
     if (cond && typeof cond === 'object' && !Array.isArray(cond) && !(cond instanceof Date)) {
+      if ('$in' in cond && !cond.$in.map(String).includes(String(docVal))) return false;
       if ('$gte' in cond && new Date(docVal).getTime() < new Date(cond.$gte).getTime()) return false;
       if ('$lte' in cond && new Date(docVal).getTime() > new Date(cond.$lte).getTime()) return false;
       return true;
@@ -209,6 +210,53 @@ test('frontend-app.js fetch 403 interceptor does NOT disconnect on business 403,
   await sandbox.window.fetch('/api/trucks', { method: 'GET' });
   assert.equal(store.fleetAccessCode, undefined);
   assert.equal(reloaded, 1);
+});
+
+test('New triggers (zone_visits, speed_violations, idle_hours, maint_count), Maintenance vs Transport separation & Zone Visits KPI', async () => {
+  const now = Date.now();
+  const RuleM = makeMemModel([
+    { ruleId: 'R_ZONE', name: 'Visites Guedila', category: 'zones', triggerType: 'zone_visits', targetZoneName: 'Guedila', intervalValue: 3, warnBefore: 1, scope: 'all', enabled: true },
+    { ruleId: 'R_SPD', name: 'Excès Vitesse', category: 'transport', triggerType: 'speed_violations', intervalValue: 2, warnBefore: 1, scope: 'all', enabled: true },
+    { ruleId: 'R_IDLE', name: 'Heures Arrêt', category: 'transport', triggerType: 'idle_hours', intervalValue: 5, warnBefore: 1, scope: 'all', enabled: true },
+    { ruleId: 'R_MNT', name: 'Audit Pannes', category: 'maintenance', triggerType: 'maint_count', intervalValue: 2, warnBefore: 1, scope: 'all', enabled: true }
+  ]);
+  const LogM = makeMemModel([]);
+  const Truck = makeMemModel([{ deviceId: '1001', truckName: 'T001', odometer: 120000, createdAt: new Date(now - 30 * 86400000) }]);
+  const ZoneEvent = makeMemModel([
+    { deviceId: '1001', truckName: 'T001', zoneName: 'Site Guedila Est', entryTime: now - 5 * 86400000, durationMinutes: 180 },
+    { deviceId: '1001', truckName: 'T001', zoneName: 'Site Guedila Est', entryTime: now - 3 * 86400000, durationMinutes: 180 },
+    { deviceId: '1001', truckName: 'T001', zoneName: 'Site Guedila Est', entryTime: now - 1 * 86400000, durationMinutes: 60 },
+    { deviceId: '1001', truckName: 'T001', zoneName: 'Oran Port', entryTime: now - 2 * 86400000, durationMinutes: 60 }
+  ]);
+  const SpeedViolation = makeMemModel([
+    { deviceId: '1001', speed: 102, timestamp: new Date(now - 4 * 86400000) },
+    { deviceId: '1001', speed: 110, timestamp: new Date(now - 1 * 86400000) }
+  ]);
+  const Maintenance = makeMemModel([
+    { deviceId: '1001', truckName: 'T001', type: 'Freins', status: 'termine', date: new Date(now - 6 * 86400000) },
+    { deviceId: '1001', truckName: 'T001', type: 'Pneu', status: 'termine', date: new Date(now - 2 * 86400000) }
+  ]);
+
+  // Verify transport_hub evaluates zone_visits / speed_violations / idle_hours
+  const trRes = await backendMaintenance.evaluateRecurringRules({ RecurringRule: RuleM, RecurringRuleLog: LogM, Truck, ZoneEvent, SpeedViolation, Maintenance }, { category: 'transport_hub' });
+  const zAlert = trRes.alerts.find((a) => a.ruleId === 'R_ZONE');
+  assert.ok(zAlert);
+  assert.equal(zAlert.usage, 3); // 3 Guedila visits (Oran excluded!)
+  assert.equal(zAlert.status, 'overdue');
+  assert.equal(trRes.alerts.find((a) => a.ruleId === 'R_SPD').status, 'overdue'); // 2/2 speed violations
+  assert.equal(trRes.alerts.find((a) => a.ruleId === 'R_IDLE').usage, 8); // 480 min = 8h >= 5h -> overdue
+  assert.equal(trRes.alerts.find((a) => a.ruleId === 'R_MNT'), undefined); // maintenance excluded from transport_hub
+
+  // Verify maintenance_hub excludes zone_visits!
+  const mnRes = await backendMaintenance.evaluateRecurringRules({ RecurringRule: RuleM, RecurringRuleLog: LogM, Truck, ZoneEvent, SpeedViolation, Maintenance }, { category: 'maintenance_hub' });
+  assert.equal(mnRes.alerts.find((a) => a.ruleId === 'R_ZONE'), undefined);
+  assert.equal(mnRes.alerts.find((a) => a.ruleId === 'R_MNT').status, 'overdue');
+
+  // Verify KPI zoneVisitsSummary
+  const kpi = await backendMaintenance.computeDriverAndTruckKPIs({ Driver: makeMemModel([]), Truck, FleetAssignmentHistory: makeMemModel([]), Refuel: makeMemModel([]), Maintenance, SpeedViolation, ZoneEvent, RecurringRuleLog: LogM }, { days: '30' });
+  assert.equal(kpi.zoneVisitsSummary[0].zoneName, 'Site Guedila Est');
+  assert.equal(kpi.zoneVisitsSummary[0].totalVisits, 3);
+  assert.equal(kpi.trucks[0].totalZoneVisits, 4);
 });
 
 test('New AI tools manage_recurring_rules & get_driver_and_truck_kpi_report exist in POSSIBILITY_TREE and backend-ai.js', () => {

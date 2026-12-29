@@ -3851,7 +3851,7 @@ backendMaintenance.registerVidangeSmartRoutes(app, {
 // --- RECURRING RULES (PNEUS/FREINS/GRAISSAGE/PAPIERS/CARBURANT) & SEPARATED DRIVER/TRUCK KPIs ---
 backendMaintenance.registerRecurringAndKpiRoutes(app, {
   checkAccess, auditSafety, Truck, Driver, Trailer, Maintenance, Refuel,
-  SpeedViolation, FleetAssignmentHistory, getSettings: () => SYSTEM_SETTINGS
+  SpeedViolation, ZoneEvent, FleetAssignmentHistory, getSettings: () => SYSTEM_SETTINGS
 });
 
 // --- GEMINI AI FLEET CHATBOT + ON-DEMAND EXCEL — see backend-ai.js ---
@@ -4443,6 +4443,12 @@ app.post('/api/maintenance/delete', checkAccess, async (req, res) => {
 });
 
 // ✅ NEW: Get all trucks from DB with their metadata (chassis, imm, carte naftal, trailer, driver, situation)
+app.get('/api/trucks/all', checkAccess, async (req, res) => {
+  try {
+    const trucks = await Truck.find({}, 'deviceId truckName chassisNumber immatriculation carteNaftal trailer trailerType driverId driverName driverPhone situation lastFuelLiters lastFuelPercent lat lng speed lastUpdate odometer manualOdometer manualOdometerAt').sort({ truckName: 1 }).lean();
+    res.json(fmt(trucks));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.get('/api/trucks/db', checkAccess, async (req, res) => {
   try {
     const trucks = await Truck.find({}, 'deviceId truckName chassisNumber immatriculation carteNaftal trailer trailerType driverId driverName driverPhone situation lastFuelLiters lastFuelPercent lat lng speed lastUpdate odometer manualOdometer manualOdometerAt').sort({ truckName: 1 }).lean();
