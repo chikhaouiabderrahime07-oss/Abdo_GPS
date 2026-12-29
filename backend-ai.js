@@ -5466,7 +5466,7 @@ function registerRoutes(app, deps) {
     reconcileVidangeOverrideForDevice, reloadSettingsInMemory, recurringEngine: injectedRecurringEngine,
     getSettings, getTruckConfig, calculateVidangeStatus,
     resolveLocationName, getLiveTrucksSnapshot, fetchGpsHistoryWindow,
-    normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, httpFetch, getDefaultGeminiKeys, getDefaultNvidiaKeys
+    normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, httpFetch, getDefaultGeminiKeys
   } = deps;
   const recurringEngine = injectedRecurringEngine || require('./backend-maintenance');
 
@@ -7975,65 +7975,37 @@ function registerRoutes(app, deps) {
     return s || clean;
   }
 
-  // ── SUPER-ORCHESTRATOR: NVIDIA NIM Primary (Live-Verified Sub-Second Nemotron 550B Ultra / 120B VL / 30B Lightning) + Silent Gemini Backup ──
-  const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
-  const NVIDIA_FAST_MODELS = ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
-  const NVIDIA_PRO_MODELS = ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
-  const NVIDIA_VISION_MODELS = ['nvidia/nemotron-3.5-super-vl-120b-a12b'];
-  const PRO_MODELS = ['gemini-2.5-pro'];
-  const FLASH_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-  const SMART_MODELS = [...FLASH_MODELS];
-  const BASIC_MODELS = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-flash-lite-latest'];
+  // ── SUPER-ORCHESTRATOR: Gemini 3/4 Multi-Account × Multi-Model Matrix Rotation (~1,100+ RPD / free key) ──
+  const PRO_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash', 'gemini-4-helium', 'gemini-3.8-flash'];
+  const FLASH_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash'];
+  const SMART_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-4-helium', 'gemini-3.8-flash'];
+  const BASIC_MODELS = ['gemma-4-31b-it', 'gemma-4-26b-a4b-it'];
   let rrCursor = 0;
-  let nvRrCursor = 0;
-  const nvCooldowns = new Map();
-  const nvInvalidKeys = new Set();
-  const proCooldowns = new Map();
-  const smartCooldowns = new Map();
-  const basicCooldowns = new Map();
+  const modelKeyCooldowns = new Map(); // `${key}::${model}` -> { until, strikes, reason }
+  const retiredModels = new Map(); // model -> until (skip 404 retired models without penalizing keys)
   const invalidKeySet = new Set();
   let lastActiveTier = 'smart';
   let lastTierReason = '';
-  let nvCatalogIds = null;
-  let nvCatalogAt = 0;
 
-  async function refreshNvidiaCatalogIfNeeded() {
-    if (nvCatalogIds && (Date.now() - nvCatalogAt) < 6 * 3600000) return nvCatalogIds;
-    try {
-      const r = await doFetch('https://integrate.api.nvidia.com/v1/models', { signal: AbortSignal.timeout(4000) });
-      if (r && r.ok) {
-        const j = await r.json().catch(() => ({}));
-        const ids = new Set((j.data || []).map((x) => x && x.id).filter(Boolean));
-        if (ids.size >= 5) { nvCatalogIds = ids; nvCatalogAt = Date.now(); }
-      }
-    } catch (_) {}
-    return nvCatalogIds;
+  function isModelKeyReady(key, mdl, now) {
+    if (invalidKeySet.has(key)) return false;
+    const ret = retiredModels.get(mdl);
+    if (ret && ret > now) return false;
+    const cd = modelKeyCooldowns.get(`${key}::${mdl}`);
+    return !(cd && cd.until > now);
   }
 
-  function getActiveNvidiaKeyPool() {
-    const s = (getSettings && getSettings()) || {};
-    const list = [];
-    const seen = new Set();
-    if (Array.isArray(s.nvidiaApiKeys)) {
-      s.nvidiaApiKeys.forEach((k) => {
-        if (k && k.enabled !== false && k.key && !seen.has(k.key)) { seen.add(k.key); list.push(k); }
-      });
-    }
-    if (typeof getDefaultNvidiaKeys === 'function') {
-      getDefaultNvidiaKeys(s).forEach((d) => {
-        if (d && d.key && !seen.has(d.key)) {
-          const saved = Array.isArray(s.nvidiaApiKeys) && s.nvidiaApiKeys.find((x) => x && (x.id === d.id || x.key === d.key));
-          if (saved && saved.enabled === false) return;
-          seen.add(d.key); list.push(d);
-        }
-      });
-    }
-    const envNv = String(process.env.NVIDIA_API_KEY || '').trim();
-    if (envNv && !seen.has(envNv)) {
-      seen.add(envNv);
-      list.push({ id: 'env_nv', label: 'Env NVIDIA_API_KEY', key: envNv, enabled: true });
-    }
-    return list;
+  function hasAnyModelReadyForKey(key, models, now) {
+    return models.some((m) => isModelKeyReady(key, m, now));
+  }
+
+  function minCooldownSecForKey(key, models, now) {
+    let minMs = Infinity;
+    models.forEach((m) => {
+      const cd = modelKeyCooldowns.get(`${key}::${m}`);
+      if (cd && cd.until > now) minMs = Math.min(minMs, cd.until - now);
+    });
+    return Number.isFinite(minMs) ? Math.ceil(minMs / 1000) : 0;
   }
 
   function shouldUseProPlanner(message, hasFiles, hasRawTable, forcePro) {
@@ -8134,68 +8106,53 @@ function registerRoutes(app, deps) {
     const today = new Date().toISOString().slice(0, 10);
     if (usageTracker.day !== today) { usageTracker.day = today; usageTracker.requestsToday = 0; usageTracker.timestamps = []; }
     usageTracker.timestamps = usageTracker.timestamps.filter((t) => now - t <= 60000);
-    let smartHealthy = 0, basicHealthy = 0, cooldown = 0, invalid = 0;
+    let proHealthy = 0, smartHealthy = 0, basicHealthy = 0, cooldown = 0, invalid = 0;
     const keysDetail = pool.map((k) => {
       if (invalidKeySet.has(k.key)) {
         invalid++;
-        return { label: k.label || 'Compte', status: 'invalid', tier: 'none', cooldownSec: 0, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
+        return { label: k.label || 'Compte', status: 'invalid', tier: 'none', cooldownSec: 0, readyModels: 0, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
       }
-      const scd = smartCooldowns.get(k.key);
-      const bcd = basicCooldowns.get(k.key);
-      const smartReady = !(scd && scd.until > now);
-      const basicReady = !(bcd && bcd.until > now);
+      const proReady = hasAnyModelReadyForKey(k.key, PRO_MODELS, now);
+      const smartReady = hasAnyModelReadyForKey(k.key, SMART_MODELS, now);
+      const basicReady = hasAnyModelReadyForKey(k.key, BASIC_MODELS, now);
+      const readyModels = SMART_MODELS.filter((m) => isModelKeyReady(k.key, m, now)).length;
+      if (proReady) proHealthy++;
       if (smartReady) smartHealthy++;
       if (basicReady) basicHealthy++;
-      let status = 'ready', tier = 'smart', cooldownSec = 0;
+      let status = 'ready', tier = proReady ? 'pro' : 'smart', cooldownSec = 0;
       if (!smartReady && basicReady) {
         status = 'basic_only';
         tier = 'basic';
-        cooldownSec = Math.ceil((scd.until - now) / 1000);
+        cooldownSec = minCooldownSecForKey(k.key, SMART_MODELS, now);
       } else if (!smartReady && !basicReady) {
         cooldown++;
         status = 'cooldown';
         tier = 'none';
-        cooldownSec = Math.ceil((Math.min(scd.until, bcd.until) - now) / 1000);
+        cooldownSec = minCooldownSecForKey(k.key, [...SMART_MODELS, ...BASIC_MODELS], now);
       }
-      return { label: k.label || 'Compte', status, tier, cooldownSec, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
+      return { label: k.label || 'Compte', status, tier, cooldownSec, readyModels, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
     });
-    const nvPool = getActiveNvidiaKeyPool();
-    let nvHealthy = 0, nvCooldown = 0, nvInvalid = 0;
-    const nvidiaKeysDetail = nvPool.map((k) => {
-      if (nvInvalidKeys.has(k.key)) { nvInvalid++; return { label: k.label || 'NVIDIA NIM', status: 'invalid', tier: 'none', cooldownSec: 0, calls: k.totalCalls || 0, errors429: k.errors429 || 0 }; }
-      const ncd = nvCooldowns.get(k.key);
-      if (ncd && ncd.until > now) { nvCooldown++; return { label: k.label || 'NVIDIA NIM', status: 'cooldown', tier: 'none', cooldownSec: Math.ceil((ncd.until - now) / 1000), calls: k.totalCalls || 0, errors429: k.errors429 || 0 }; }
-      nvHealthy++;
-      return { label: k.label || 'NVIDIA NIM', status: 'ready', tier: 'nvidia', cooldownSec: 0, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
-    });
-    const hasNvidia = nvHealthy > 0;
-    const primaryEngine = hasNvidia ? 'nvidia' : (smartHealthy > 0 ? 'gemini' : (basicHealthy > 0 ? 'gemini_basic' : 'local'));
-    const activeTier = hasNvidia ? 'nvidia' : (!pool.length ? 'local' : (smartHealthy > 0 ? 'smart' : (basicHealthy > 0 ? 'basic' : 'exhausted')));
-    // NEVER show orange quota degraded banner while NVIDIA NIM is healthy!
-    const quotaDegraded = !hasNvidia && (activeTier === 'basic' || activeTier === 'exhausted' || lastActiveTier === 'basic');
-    const dailyCapEst = Math.max(0, nvPool.length * 5000 + pool.length * 1500);
-    const rpmCapEst = Math.max(0, nvPool.length * 40 + pool.length * 15);
-    const proHealthy = nvHealthy + pool.filter((k) => !invalidKeySet.has(k.key) && !(proCooldowns.get(k.key) && proCooldowns.get(k.key).until > now)).length;
+    const primaryEngine = smartHealthy > 0 ? 'gemini' : (basicHealthy > 0 ? 'gemini_basic' : 'local');
+    const activeTier = !pool.length ? 'local' : (proHealthy > 0 ? 'pro' : (smartHealthy > 0 ? 'smart' : (basicHealthy > 0 ? 'basic' : 'exhausted')));
+    const quotaDegraded = pool.length > 0 && (activeTier === 'basic' || activeTier === 'exhausted' || lastActiveTier === 'basic');
+    const dailyCapEst = Math.max(0, pool.length * 1100);
+    const rpmCapEst = Math.max(0, pool.length * 30);
     const sObj = (getSettings && getSettings()) || {};
     return {
       primaryEngine,
-      nvidiaTotalKeys: nvPool.length,
-      nvidiaHealthyKeys: nvHealthy,
-      nvidiaCooldownKeys: nvCooldown,
-      nvidiaInvalidKeys: nvInvalid,
-      nvidiaKeysDetail,
-      totalKeys: nvPool.length + pool.length,
-      healthyKeys: nvHealthy + (smartHealthy > 0 ? smartHealthy : basicHealthy),
+      totalKeys: pool.length,
+      healthyKeys: smartHealthy > 0 ? smartHealthy : basicHealthy,
       proHealthyKeys: proHealthy,
-      smartHealthyKeys: nvHealthy + smartHealthy,
+      smartHealthyKeys: smartHealthy,
       basicHealthyKeys: basicHealthy,
+      activeModelMatrixCount: SMART_MODELS.length,
       openRouterConfigured: !!String(sObj.openRouterApiKey || '').trim(),
-      orchestratorReady: hasNvidia || (proHealthy > 0 && smartHealthy > 0),
-      cooldownKeys: nvCooldown + cooldown,
-      invalidKeys: nvInvalid + invalid,
+      orchestratorReady: proHealthy > 0 && smartHealthy > 0,
+      cooldownKeys: cooldown,
+      invalidKeys: invalid,
       activeTier,
       quotaDegraded,
-      tierReason: quotaDegraded ? (lastTierReason || 'Quota du modèle intelligent épuisé sur tous les comptes — mode basique actif.') : '',
+      tierReason: quotaDegraded ? (lastTierReason || 'Quota Gemini 3/4 saturé sur tous les comptes — bascule sur Gemma 4.') : '',
       requestsToday: usageTracker.requestsToday,
       rpmLast60s: usageTracker.timestamps.length,
       rpmCapEst, dailyCapEst,
@@ -8205,163 +8162,6 @@ function registerRoutes(app, deps) {
       keysDetail
     };
   }
-
-  function normalizeOpenAiSchema(node) {
-    if (!node || typeof node !== 'object') return node;
-    if (Array.isArray(node)) return node.map(normalizeOpenAiSchema);
-    const out = {};
-    Object.keys(node).forEach((k) => {
-      if (k === 'type' && typeof node[k] === 'string') out[k] = node[k].toLowerCase();
-      else out[k] = normalizeOpenAiSchema(node[k]);
-    });
-    return out;
-  }
-
-  function geminiToolsToOpenAI(routedTools) {
-    const decls = (routedTools && routedTools[0] && routedTools[0].functionDeclarations) || [];
-    return decls.map((d) => ({
-      type: 'function',
-      function: {
-        name: d.name,
-        description: String(d.description || '').slice(0, 1024),
-        parameters: normalizeOpenAiSchema(d.parameters || { type: 'object', properties: {} })
-      }
-    }));
-  }
-
-  function geminiContentsToOpenAIMessages(sysText, contents) {
-    const msgs = [{ role: 'system', content: String(sysText || '') }];
-    let tcSeq = 0;
-    const callIdByName = new Map();
-    (contents || []).forEach((turn) => {
-      const parts = Array.isArray(turn.parts) ? turn.parts : [];
-      if (turn.role === 'model') {
-        const fnCalls = parts.filter((p) => p && p.functionCall);
-        const text = parts.filter((p) => p && typeof p.text === 'string' && !p.thought).map((p) => p.text).join('\n').trim();
-        if (fnCalls.length) {
-          const tool_calls = fnCalls.map((p) => {
-            const id = p.functionCall._id || (`call_${++tcSeq}_${p.functionCall.name}`);
-            callIdByName.set(p.functionCall.name, id);
-            return { id, type: 'function', function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args || {}) } };
-          });
-          msgs.push({ role: 'assistant', content: text || null, tool_calls });
-        } else if (text) {
-          msgs.push({ role: 'assistant', content: text });
-        }
-        return;
-      }
-      const fnResps = parts.filter((p) => p && p.functionResponse);
-      if (fnResps.length) {
-        fnResps.forEach((p) => {
-          const nm = p.functionResponse.name;
-          const id = p.functionResponse._id || callIdByName.get(nm) || (`call_${++tcSeq}_${nm}`);
-          msgs.push({ role: 'tool', tool_call_id: id, name: nm, content: JSON.stringify(p.functionResponse.response || {}).slice(0, 14000) });
-        });
-        return;
-      }
-      const imgs = parts.filter((p) => p && p.inlineData && p.inlineData.data && /^image\//i.test(p.inlineData.mimeType || ''));
-      const txt = parts.filter((p) => p && typeof p.text === 'string').map((p) => p.text).join('\n\n').trim();
-      if (imgs.length) {
-        const contentArr = [];
-        if (txt) contentArr.push({ type: 'text', text: txt });
-        imgs.slice(0, 4).forEach((im) => contentArr.push({ type: 'image_url', image_url: { url: `data:${im.inlineData.mimeType};base64,${im.inlineData.data}` } }));
-        msgs.push({ role: 'user', content: contentArr });
-      } else if (txt) {
-        msgs.push({ role: 'user', content: txt });
-      }
-    });
-    return msgs;
-  }
-
-  async function callNvidiaWithRotation(stageHint, sysText, contents, routedTools, hasImage) {
-    const nvPool = getActiveNvidiaKeyPool();
-    if (!nvPool.length) return null;
-    const liveIds = await refreshNvidiaCatalogIfNeeded();
-    const pickLive = (arr) => {
-      if (!liveIds || !liveIds.size) return arr;
-      const filtered = arr.filter((m) => liveIds.has(m));
-      return filtered.length ? filtered : arr;
-    };
-    const modelChain = hasImage
-      ? pickLive(NVIDIA_VISION_MODELS)
-      : (stageHint === 'pro' ? pickLive(NVIDIA_PRO_MODELS) : pickLive(NVIDIA_FAST_MODELS));
-    const messages = geminiContentsToOpenAIMessages(sysText, contents);
-    const tools = hasImage ? undefined : geminiToolsToOpenAI(routedTools);
-    const now = Date.now();
-    let rotated = 0, lastErr = null;
-
-    for (const mdl of modelChain) {
-      const n = nvPool.length;
-      const startIdx = nvRrCursor % n;
-      nvRrCursor = (nvRrCursor + 1) % Math.max(1, n * 1000);
-      const timeoutMs = hasImage ? 11000 : 8000;
-      for (let attempt = 0; attempt < n; attempt++) {
-        const entry = nvPool[(startIdx + attempt) % n];
-        if (nvInvalidKeys.has(entry.key)) continue;
-        const cd = nvCooldowns.get(entry.key);
-        if (cd && cd.until > now) continue;
-        const t0 = Date.now();
-        let res, j = {};
-        try {
-          const payload = { model: mdl, messages, temperature: 0.25, max_tokens: 2048, chat_template_kwargs: { enable_thinking: false } };
-          if (tools && tools.length) { payload.tools = tools; payload.tool_choice = 'auto'; }
-          res = await doFetch(NVIDIA_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${entry.key}` },
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(timeoutMs)
-          });
-          j = await res.json().catch(() => ({}));
-        } catch (netErr) {
-          lastErr = netErr;
-          if (/abort|timeout/i.test(String(netErr && (netErr.name || netErr.message)))) break;
-          rotated++; continue;
-        }
-        if (res.ok) {
-          const msg = j && j.choices && j.choices[0] && j.choices[0].message;
-          if (!msg) { rotated++; continue; }
-          const latMs = Date.now() - t0;
-          recordApiHit(latMs);
-          entry.totalCalls = (entry.totalCalls || 0) + 1;
-          entry.lastStatus = 'ready';
-          nvCooldowns.delete(entry.key);
-          const rawTxt = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-          const outParts = [];
-          if (rawTxt) outParts.push({ text: rawTxt });
-          (msg.tool_calls || []).forEach((tc) => {
-            if (!tc || !tc.function || !tc.function.name) return;
-            let parsedArgs = {};
-            try { parsedArgs = JSON.parse(tc.function.arguments || '{}'); } catch (_) {}
-            outParts.push({ functionCall: { _id: tc.id, name: tc.function.name, args: parsedArgs } });
-          });
-          if (!outParts.length) { rotated++; continue; }
-          const tier = hasImage ? 'vision' : (/pro|550b/i.test(mdl) ? 'pro' : 'smart');
-          lastActiveTier = 'nvidia';
-          lastTierReason = '';
-          return {
-            gJson: { candidates: [{ content: { role: 'model', parts: outParts } }] },
-            modelUsed: mdl, keyLabel: entry.label || 'NVIDIA NIM', provider: 'nvidia',
-            rotated, latencyMs: latMs, tier, quotaDegraded: false, tierReason: ''
-          };
-        }
-        const errMsg = (j.error && j.error.message) || j.detail || `NVIDIA HTTP ${res.status}`;
-        lastErr = new Error(errMsg);
-        if (res.status === 429 || /rate|quota|limit/i.test(errMsg)) {
-          nvCooldowns.set(entry.key, { until: Date.now() + 45000 });
-          entry.errors429 = (entry.errors429 || 0) + 1;
-          entry.lastStatus = 'cooldown';
-          rotated++; continue;
-        }
-        if (res.status === 401 || res.status === 403) {
-          nvInvalidKeys.add(entry.key); entry.lastStatus = 'invalid'; rotated++; continue;
-        }
-        if (res.status === 404 || res.status === 400 || res.status >= 500) break; // Try next model in cascade
-      }
-    }
-    if (lastErr) collectorLogSilent(lastErr);
-    return null;
-  }
-  function collectorLogSilent() {}
 
   async function callOpenRouterCompat(sysText, userMsg, hist) {
     const sObj = (getSettings && getSettings()) || {};
@@ -8385,26 +8185,47 @@ function registerRoutes(app, deps) {
     return { text: String(text).trim(), modelUsed: orModel };
   }
 
+  function buildGeminiRequestBody(mdl, bodyObj) {
+    const out = Object.assign({}, bodyObj);
+    const gc = Object.assign({}, (bodyObj && bodyObj.generationConfig) || {});
+    if (/^gemini-4|^gemini-3\.(8|7|6)/i.test(mdl)) {
+      gc.thinkingConfig = { thinkingLevel: 'low' };
+    } else if (/^gemini-3/i.test(mdl)) {
+      gc.thinkingConfig = { thinkingLevel: 'minimal' };
+    } else {
+      delete gc.thinkingConfig;
+    }
+    out.generationConfig = gc;
+    return out;
+  }
+
   async function callGeminiWithRotation(preferredModel, autoFallback, bodyObj, stageHint) {
     const pool = getActiveKeyPool();
     if (!pool.length) throw new Error('Aucune clé Gemini configurée.');
 
-    // Orchestrator Cascade: 'pro' tries Gemini 2.5 Pro -> Gemini 2.5 Flash -> Basic Lite; 'flash' tries Flash -> Basic Lite
+    // Multi-Account × Multi-Model Matrix Rotation:
+    // Exhaust ALL accounts on each smart Gemini 3/4 model before stepping down to the next model (1,100+ RPD per free key)
+    const pref = String(preferredModel || '').trim();
+    const isRetiredPref = /^(gemini-2\.5-(pro|flash)|gemini-2\.0-flash|gemini-4-argon)$/i.test(pref);
+    const uniq = (arr) => Array.from(new Set(arr.filter(Boolean)));
+    const proModels = uniq([!isRetiredPref && pref && /pro|4-|3\.(8|5)-flash/i.test(pref) ? pref : null, ...PRO_MODELS]);
+    const flashModels = uniq([!isRetiredPref && pref && !/gemma/i.test(pref) ? pref : null, ...FLASH_MODELS]);
+
     const tierPlan = stageHint === 'pro'
       ? [
-          { tier: 'pro', models: PRO_MODELS, cdMap: proCooldowns, timeoutMs: 18000 },
-          { tier: 'smart', models: FLASH_MODELS, cdMap: smartCooldowns, timeoutMs: 14000 },
-          { tier: 'basic', models: BASIC_MODELS, cdMap: basicCooldowns, timeoutMs: 9000 }
+          { tier: 'pro', models: proModels, timeoutMs: 16000 },
+          { tier: 'smart', models: flashModels, timeoutMs: 13000 },
+          { tier: 'basic', models: BASIC_MODELS, timeoutMs: 11000 }
         ]
       : [
-          { tier: 'smart', models: FLASH_MODELS, cdMap: smartCooldowns, timeoutMs: 14000 },
-          { tier: 'basic', models: BASIC_MODELS, cdMap: basicCooldowns, timeoutMs: 9000 }
+          { tier: 'smart', models: flashModels, timeoutMs: 13000 },
+          { tier: 'basic', models: BASIC_MODELS, timeoutMs: 11000 }
         ];
-    if (autoFallback === false && preferredModel && !/gemini-3/i.test(preferredModel)) {
-      const isBasic = /lite/i.test(preferredModel);
-      const isPro = /pro/i.test(preferredModel);
+    if (autoFallback === false && pref && !isRetiredPref) {
+      const isBasic = /gemma/i.test(pref);
+      const isPro = /pro|4-/i.test(pref);
       tierPlan.length = 0;
-      tierPlan.push({ tier: isPro ? 'pro' : (isBasic ? 'basic' : 'smart'), models: [preferredModel], cdMap: isPro ? proCooldowns : (isBasic ? basicCooldowns : smartCooldowns), timeoutMs: 16000 });
+      tierPlan.push({ tier: isPro ? 'pro' : (isBasic ? 'basic' : 'smart'), models: [pref], timeoutMs: 16000 });
     }
 
     let lastErr = null, rotated = 0, smartQuotaHitAll = false;
@@ -8413,14 +8234,18 @@ function registerRoutes(app, deps) {
     for (const stage of tierPlan) {
       let stage429s = 0, stageTried = 0;
       for (const mdl of stage.models) {
+        const retUntil = retiredModels.get(mdl);
+        if (retUntil && retUntil > now) continue;
         const n = pool.length;
         const startIdx = rrCursor % n;
         rrCursor = (rrCursor + 1) % Math.max(1, n * 1000);
+        const reqPayload = buildGeminiRequestBody(mdl, bodyObj);
 
         for (let attempt = 0; attempt < n; attempt++) {
           const entry = pool[(startIdx + attempt) % n];
           if (invalidKeySet.has(entry.key)) continue;
-          const cd = stage.cdMap.get(entry.key);
+          const mkKey = `${entry.key}::${mdl}`;
+          const cd = modelKeyCooldowns.get(mkKey);
           if (cd && cd.until > now) {
             if (stage.tier === 'smart') stage429s++;
             continue;
@@ -8433,12 +8258,15 @@ function registerRoutes(app, deps) {
           try {
             gRes = await doFetch(endpoint, {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(bodyObj), signal: AbortSignal.timeout(stage.timeoutMs)
+              body: JSON.stringify(reqPayload), signal: AbortSignal.timeout(stage.timeoutMs)
             });
             gJson = await gRes.json().catch(() => ({}));
           } catch (netErr) {
             lastErr = netErr;
-            if (/abort|timeout/i.test(String(netErr && (netErr.name || netErr.message)))) break;
+            if (/abort|timeout/i.test(String(netErr && (netErr.name || netErr.message)))) {
+              modelKeyCooldowns.set(mkKey, { until: Date.now() + 25000, strikes: 1, reason: 'timeout' });
+              break; // Switch to next faster model immediately
+            }
             rotated++;
             continue;
           }
@@ -8448,10 +8276,10 @@ function registerRoutes(app, deps) {
             recordApiHit(latMs);
             entry.totalCalls = (entry.totalCalls || 0) + 1;
             entry.lastStatus = 'ready';
-            stage.cdMap.delete(entry.key);
+            modelKeyCooldowns.delete(mkKey);
             lastActiveTier = stage.tier;
             lastTierReason = stage.tier === 'basic'
-              ? (smartQuotaHitAll ? 'Quota du modèle intelligent épuisé sur tous les comptes — bascule automatique sur le modèle basique.' : 'Modèle intelligent temporairement saturé — bascule automatique sur le modèle basique.')
+              ? (smartQuotaHitAll ? 'Quota Gemini 3/4 épuisé sur tous les comptes — bascule sur Gemma 4.' : 'Gemini 3/4 temporairement saturé — bascule sur Gemma 4.')
               : '';
             return {
               gJson, modelUsed: mdl, keyLabel: entry.label || 'Compte Google',
@@ -8467,12 +8295,11 @@ function registerRoutes(app, deps) {
 
           if (gRes.status === 429 || /quota|rate|resource_exhausted/i.test(errMsg)) {
             const strikes = ((cd && cd.strikes) || 0) + 1;
-            stage.cdMap.set(entry.key, { until: Date.now() + (strikes >= 3 ? 5 * 60000 : 75000), strikes });
+            modelKeyCooldowns.set(mkKey, { until: Date.now() + (strikes >= 2 ? 10 * 60000 : 75000), strikes, reason: '429' });
             entry.errors429 = (entry.errors429 || 0) + 1;
-            entry.lastStatus = 'cooldown';
             stage429s++;
             rotated++;
-            continue;
+            continue; // Rotate to next Google account for THIS same model!
           }
           if (gRes.status === 401 || gRes.status === 403 || /api key not valid/i.test(errMsg)) {
             invalidKeySet.add(entry.key);
@@ -8480,7 +8307,14 @@ function registerRoutes(app, deps) {
             rotated++;
             continue;
           }
-          if (gRes.status === 404 || gRes.status === 503 || gRes.status === 500) break;
+          if (gRes.status === 404) {
+            retiredModels.set(mdl, Date.now() + 60 * 60000);
+            break; // Skip retired model globally without penalizing key
+          }
+          if (gRes.status === 503 || gRes.status === 500 || (gRes.status === 400 && /thinking|not supported|system|tool/i.test(errMsg))) {
+            modelKeyCooldowns.set(mkKey, { until: Date.now() + 25000, strikes: 1, reason: String(gRes.status) });
+            break; // Try next model immediately
+          }
           throw lastErr;
         }
       }
@@ -8616,9 +8450,9 @@ function registerRoutes(app, deps) {
     res.json({
       success: true,
       ready: stats.totalKeys > 0,
-      mode: stats.primaryEngine === 'nvidia' ? 'nvidia' : (stats.totalKeys > 0 ? 'gemini' : 'local-fallback'),
+      mode: stats.totalKeys > 0 ? 'gemini' : 'local-fallback',
       primaryEngine: stats.primaryEngine,
-      model: stats.primaryEngine === 'nvidia' ? NVIDIA_FAST_MODELS[0] : (stats.activeTier === 'basic' ? BASIC_MODELS[0] : SMART_MODELS[0]),
+      model: stats.activeTier === 'basic' ? BASIC_MODELS[0] : (stats.activeTier === 'pro' ? PRO_MODELS[0] : SMART_MODELS[0]),
       activeTier: stats.activeTier,
       quotaDegraded: stats.quotaDegraded,
       tierReason: stats.tierReason,
@@ -8755,9 +8589,8 @@ function registerRoutes(app, deps) {
     const hasAtt = Array.isArray(attachments) && attachments.length > 0;
     const s = (getSettings && getSettings()) || {};
     const pool = getActiveKeyPool();
-    const nvPool = getActiveNvidiaKeyPool();
-    const hasAnyLlm = nvPool.length > 0 || pool.length > 0;
-    const model = String(s.geminiModel || 'gemini-2.5-flash').trim();
+    const hasAnyLlm = pool.length > 0;
+    const model = String(s.geminiModel || 'gemini-3-flash-preview').trim();
     const autoFallback = s.geminiAutoFallback !== false;
     const fleet = await buildFleetDataset();
     const collector = { downloads: [], images: [], matchedTrucks: [], uiCommands: [], actions: [], steps: [], actorName, req };
@@ -8922,14 +8755,12 @@ function registerRoutes(app, deps) {
       const useProFirst = shouldUseProPlanner(message, hasAtt || !!imageBase64, !!preBatchInfo, !!forcePro);
       const routedTools = selectRelevantTools(message, hasAtt || !!imageBase64, !!preBatchInfo);
       const toolsSentCount = (routedTools[0] && routedTools[0].functionDeclarations && routedTools[0].functionDeclarations.length) || 0;
-      const isImageGenReq = /^\/image\b|g[eé]n[eè]re.*image|cr[eé]e.*image|dessine|صنع صورة|ارسم|توليد صورة/i.test(String(message || ''));
-      const hasInlineImage = contents.some((c) => (c.parts || []).some((p) => p && p.inlineData && /^image\//i.test(p.inlineData.mimeType || '')));
       let finalReply = '';
-      let lastProvider = nvPool.length && !isImageGenReq ? 'nvidia' : 'gemini';
-      let lastModelUsed = lastProvider === 'nvidia' ? (hasInlineImage ? NVIDIA_VISION_MODELS[0] : (useProFirst ? NVIDIA_PRO_MODELS[0] : NVIDIA_FAST_MODELS[0])) : (useProFirst ? PRO_MODELS[0] : FLASH_MODELS[0]);
+      let lastProvider = 'gemini';
+      let lastModelUsed = useProFirst ? PRO_MODELS[0] : FLASH_MODELS[0];
       let lastKeyLabel = '';
       let lastTier = useProFirst ? 'pro' : 'smart';
-      let orchestratorMode = lastProvider === 'nvidia' ? (hasInlineImage ? 'nvidia_vision' : (useProFirst ? 'nvidia_pro' : 'nvidia_fast')) : (useProFirst ? 'pro_planner' : 'flash_executor');
+      let orchestratorMode = useProFirst ? 'pro_planner' : 'flash_executor';
       let lastDegraded = false;
       let lastReason = '';
       let totalRotated = 0;
@@ -8938,31 +8769,21 @@ function registerRoutes(app, deps) {
         for (let round = 0; round < 5; round++) {
           if (round > 0 && (Date.now() - reqStart) > 26000) break;
           const stageHint = (round === 0 && useProFirst) ? 'pro' : 'flash';
-          let rot = null;
-          if (nvPool.length && !isImageGenReq) {
-            rot = await callNvidiaWithRotation(stageHint, fullSysInstruction, contents, routedTools, hasInlineImage && round === 0);
-            if (rot) {
-              lastProvider = 'nvidia';
-              orchestratorMode = hasInlineImage && round === 0 ? 'nvidia_vision' : (stageHint === 'pro' ? 'nvidia_pro' : (round > 0 && useProFirst ? 'nvidia_pro_to_fast' : 'nvidia_fast'));
-            }
-          }
-          if (!rot && pool.length) {
-            if (round > 0 && useProFirst) orchestratorMode = 'pro_to_flash';
-            rot = await callGeminiWithRotation(model, autoFallback, {
-              systemInstruction: { parts: [{ text: fullSysInstruction }] },
-              contents,
-              tools: routedTools,
-              generationConfig: { temperature: 0.25, maxOutputTokens: 2800 }
-            }, stageHint);
-            lastProvider = 'gemini';
-          }
+          if (round > 0 && useProFirst) orchestratorMode = 'pro_to_flash';
+          const rot = await callGeminiWithRotation(model, autoFallback, {
+            systemInstruction: { parts: [{ text: fullSysInstruction }] },
+            contents,
+            tools: routedTools,
+            generationConfig: { temperature: 0.25, maxOutputTokens: 2800 }
+          }, stageHint);
           if (!rot) throw new Error('Aucun moteur IA disponible temporairement.');
           const gJson = rot.gJson;
+          lastProvider = 'gemini';
           lastModelUsed = rot.modelUsed;
           lastKeyLabel = rot.keyLabel;
           lastTier = rot.tier || lastTier;
-          lastDegraded = lastProvider === 'nvidia' ? false : !!rot.quotaDegraded;
-          lastReason = lastProvider === 'nvidia' ? '' : (rot.tierReason || '');
+          lastDegraded = !!rot.quotaDegraded;
+          lastReason = rot.tierReason || '';
           totalRotated += rot.rotated || 0;
 
           const cand = gJson.candidates && gJson.candidates[0];

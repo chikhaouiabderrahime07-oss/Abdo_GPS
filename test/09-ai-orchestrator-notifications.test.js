@@ -65,8 +65,8 @@ test('Auto-Orchestrator routes uploads/complex/forcePro to Gemini 2.5 Pro and no
   assert.equal(backendAi.shouldUseProPlanner('fais un rapport complet comparatif KPI sur toute la flotte', false, false, false), true);
 
   const src = fs.readFileSync(path.join(ROOT, 'backend-ai.js'), 'utf8');
-  assert.ok(src.includes("PRO_MODELS = ['gemini-2.5-pro']"));
-  assert.ok(src.includes("FLASH_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash']"));
+  assert.ok(src.includes("PRO_MODELS = ['gemini-3-flash-preview'"));
+  assert.ok(src.includes("FLASH_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite'"));
   assert.ok(src.includes('function selectRelevantTools('));
   assert.ok(src.includes('callOpenRouterCompat'));
 });

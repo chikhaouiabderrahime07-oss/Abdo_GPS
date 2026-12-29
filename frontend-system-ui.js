@@ -1401,41 +1401,30 @@
             '<button type="button" class="su-btn su-btn-pri" style="padding:8px 16px;font-size:12px" onclick="SuperuserGate.saveAppPassword()"><i class="fa-solid fa-floppy-disk"></i> Mettre à jour le Mot de Passe</button>' +
           '</div>' +
         '</div>' +
-        '<div class="su-sec-card" style="border-color:rgba(16,185,129,.45)">' +
-          '<h4><i class="fa-solid fa-microchip" style="color:#10b981"></i> Pool Illimité NVIDIA NIM (Moteur Principal · 40 RPM/clé)</h4>' +
-          '<div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">Moteur Next-Gen principal : <b>Qwen 4 · Kimi K3.1 Pro · Nemotron 550B · 120B VL Vision</b>. Collez autant de clés <code>nvapi-…</code> que voulu (1 par ligne, format optionnel <code>Compte 3: nvapi-…</code>).</div>' +
-          '<div id="suNvidiaStatus" style="font-size:11px;margin-top:6px;color:#94a3b8">Chargement…</div>' +
-          '<textarea id="suNvidiaBulk" class="su-input" rows="2" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:11.5px;resize:vertical" placeholder="Compte 3: nvapi-...\n(1 clé NVIDIA NIM par ligne — illimité)"></textarea>' +
-          '<div class="su-field-row" style="flex-wrap:wrap">' +
-            '<button type="button" class="su-btn su-btn-ok" style="padding:8px 13px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.saveNvidiaConfig()"><i class="fa-solid fa-plus"></i> Ajouter Clés NVIDIA</button>' +
-            '<button type="button" id="suTestNvidiaBtn" class="su-btn su-btn-ghost" style="padding:8px 12px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.testAiPool(\'nvidia\')"><i class="fa-solid fa-bolt" style="color:#10b981"></i> Tester NVIDIA</button>' +
-          '</div>' +
-          '<div id="suNvidiaKeyList" style="margin-top:9px;display:flex;flex-direction:column;gap:5px;max-height:150px;overflow-y:auto"></div>' +
-        '</div>' +
-        '<div class="su-sec-card" style="border-color:rgba(168,85,247,.35)">' +
-          '<h4><i class="fa-solid fa-robot" style="color:#a855f7"></i> Backup &amp; Images (/image) — Pool Clés Gemini &amp; OpenRouter</h4>' +
-          '<div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">Ajoutez autant de comptes Google Gemini gratuits/Pro que vous voulez (1 clé par ligne, format optionnel <code>Compte 1: AIzaSy…</code>). Rotation automatique + bascule anti-429.</div>' +
+        '<div class="su-sec-card" style="border-color:rgba(168,85,247,.45)">' +
+          '<h4><i class="fa-solid fa-robot" style="color:#a855f7"></i> Pool Illimité Gemini 3/4 (Rotation Multi-Comptes × Multi-Modèles · ~1 100 req/j/clé)</h4>' +
+          '<div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">Ajoutez autant de comptes Google AI Studio gratuits que voulu (1 clé par ligne, format optionnel <code>Compte 4: AIzaSy…</code>). Chaque clé cumule automatiquement les quotas séparés de <b>Gemini 3 Flash · 3.5 Flash · 4 Helium · 3.5 Flash-Lite (500/j) · 3.1 Flash-Lite (500/j)</b> — 10 comptes = ~11 000 chats/jour gratuits !</div>' +
           '<div id="suAiStatus" style="font-size:11px;margin-top:6px;color:#94a3b8">Chargement…</div>' +
-          '<textarea id="suGeminiBulk" class="su-input" rows="3" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:11.5px;resize:vertical" placeholder="Compte 4: AQ.Ab8...\nCompte 5: AIzaSy...\n(1 clé par ligne — supporte Vertex AQ. &amp; AI Studio AIza)"></textarea>' +
+          '<textarea id="suGeminiBulk" class="su-input" rows="3" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:11.5px;resize:vertical" placeholder="Compte 4: AQ.Ab8...\nCompte 5: AIzaSy...\n(1 clé par ligne — supporte AI Studio AIza &amp; AQ.)"></textarea>' +
           '<div class="su-field-row" style="flex-wrap:wrap">' +
-            '<select id="suGeminiModel" class="su-input" style="min-width:190px">' +
-              '<option value="gemini-2.5-flash">🔀 Auto-Orchestrator (Gemini 2.5 Pro + 2.5 Flash — Recommandé)</option>' +
-              '<option value="gemini-2.5-pro">🧠 Gemini 2.5 Pro (Raisonnement Max)</option>' +
-              '<option value="gemini-2.0-flash">⚡ Gemini 2.0 Flash (Ultra Rapide)</option>' +
-              '<option value="gemini-2.5-flash-lite">💨 Gemini 2.5 Flash-Lite (Quota Max Gratuit)</option>' +
-              '<option value="gemini-flash-latest">🔄 Gemini Flash Latest</option>' +
+            '<select id="suGeminiModel" class="su-input" style="min-width:210px">' +
+              '<option value="gemini-3-flash-preview">🔀 Auto-Rotation Gemini 3/4 (3 Flash + 3.5/3.1 Lite + 4 Helium — Recommandé)</option>' +
+              '<option value="gemini-3.5-flash">🧠 Gemini 3.5 Flash (Raisonnement Avancé)</option>' +
+              '<option value="gemini-4-helium">🚀 Gemini 4 Helium (Haute Intelligence)</option>' +
+              '<option value="gemini-3.5-flash-lite">⚡ Gemini 3.5 Flash-Lite (500 req/j par clé)</option>' +
+              '<option value="gemini-3.1-flash-lite">💨 Gemini 3.1 Flash-Lite (0.6s · 500 req/j par clé)</option>' +
             '</select>' +
             '<button type="button" class="su-btn su-btn-ok" style="padding:9px 13px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.saveAiConfig()"><i class="fa-solid fa-plus"></i> Ajouter / Sauver</button>' +
             '<button type="button" id="suTestPoolBtn" class="su-btn su-btn-ghost" style="padding:9px 12px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.testAiPool()"><i class="fa-solid fa-bolt" style="color:#f59e0b"></i> Tester Pool</button>' +
           '</div>' +
           '<label style="display:flex;align-items:center;gap:7px;margin-top:8px;font-size:11.5px;color:var(--text-secondary);cursor:pointer">' +
-            '<input id="suAiFallback" type="checkbox" checked style="accent-color:#a855f7"> Auto-Orchestrator : Pro sur Excel/Analyses + Flash rapide + bascule anti-429' +
+            '<input id="suAiFallback" type="checkbox" checked style="accent-color:#a855f7"> Rotation intelligente par modèle &amp; compte (bascule anti-429 / anti-503)' +
           '</label>' +
           '<div style="margin-top:9px;padding-top:9px;border-top:1px dashed var(--border)">' +
-            '<div style="font-size:11px;font-weight:700;color:#38bdf8;margin-bottom:5px">🌐 Secours Optionnel OpenRouter (DeepSeek / Claude / GPT-4o — 100% optionnel)</div>' +
+            '<div style="font-size:11px;font-weight:700;color:#38bdf8;margin-bottom:5px">🌐 Secours Optionnel OpenRouter (DeepSeek V4 :free / Claude / GPT — 100% optionnel)</div>' +
             '<div class="su-field-row" style="flex-wrap:wrap">' +
               '<input id="suOpenRouterKey" type="password" class="su-input" style="flex:1;min-width:160px;font-family:monospace;font-size:11px" placeholder="sk-or-v1-... (laisser vide si 100% Gemini gratuit)">' +
-              '<input id="suOpenRouterModel" type="text" class="su-input" style="width:210px;font-size:11px" value="deepseek/deepseek-chat-v3-0324:free" placeholder="Modèle OpenRouter">' +
+              '<input id="suOpenRouterModel" type="text" class="su-input" style="width:210px;font-size:11px" value="prime-intellect/intellect-4:free" placeholder="Modèle OpenRouter">' +
             '</div>' +
           '</div>' +
           '<div id="suAiKeyList" style="margin-top:10px;display:flex;flex-direction:column;gap:5px;max-height:175px;overflow-y:auto"></div>' +
@@ -1459,25 +1448,6 @@
 
     try {
       var ai = await api('/api/superuser/ai-config');
-      var nvEl = $('suNvidiaStatus'), nvListEl = $('suNvidiaKeyList');
-      if (nvEl) {
-        nvEl.innerHTML = (ai.nvidiaEnabledKeys || 0) > 0
-          ? '<span style="color:#10b981;font-weight:800"><i class="fa-solid fa-circle-check"></i> NVIDIA Actif : ' + (ai.nvidiaEnabledKeys || 0) + ' / ' + (ai.nvidiaTotalKeys || 0) + ' clé(s)</span> · ~' + ((ai.nvidiaEnabledKeys || 0) * 40) + ' RPM'
-          : '<span style="color:#f59e0b;font-weight:700"><i class="fa-solid fa-circle-info"></i> Aucune clé NVIDIA active — ajoutez une clé nvapi-…</span>';
-      }
-      if (nvListEl) {
-        var nks = Array.isArray(ai.nvidiaKeys) ? ai.nvidiaKeys : [];
-        nvListEl.innerHTML = nks.map(function (k) {
-          var dot = k.lastStatus === 'invalid' ? '🔴' : (k.lastStatus === 'cooldown' ? '⏳' : (k.enabled ? '🟢' : '⏸'));
-          return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:8px;background:rgba(16,185,129,.06);border:1px solid rgba(16,185,129,.25);font-size:11px">' +
-            '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + dot + ' <b>' + k.label + '</b> <code style="color:#94a3b8">' + k.maskedKey + '</code>' +
-              (k.totalCalls ? ' <span style="color:#10b981">(' + k.totalCalls + ' req)</span>' : '') + '</div>' +
-            '<div style="display:flex;gap:4px;flex-shrink:0">' +
-              '<button type="button" class="su-btn su-btn-ghost" style="padding:3px 7px;font-size:10px" onclick="SuperuserGate.toggleNvidiaKey(\'' + k.id + '\')">' + (k.enabled ? 'Pause' : 'Activer') + '</button>' +
-              '<button type="button" class="su-btn su-btn-ghost" style="padding:3px 7px;font-size:10px;color:#f87171" onclick="SuperuserGate.deleteNvidiaKey(\'' + k.id + '\')"><i class="fa-solid fa-trash"></i></button>' +
-            '</div></div>';
-        }).join('');
-      }
       var ael = $('suAiStatus');
       var listEl = $('suAiKeyList');
       if (ael) {
@@ -1609,44 +1579,16 @@
     } catch (e) { toast('❌ ' + e.message, 'error'); }
   }
 
-  async function saveNvidiaConfig() {
-    var bulk = $('suNvidiaBulk') ? $('suNvidiaBulk').value.trim() : '';
-    if (!bulk) { toast('Collez au moins une clé nvapi-… ci-dessus.', 'warning'); return; }
-    try {
-      var res = await api('/api/superuser/ai-config', 'POST', { nvidiaBulkKeys: bulk });
-      if ($('suNvidiaBulk')) $('suNvidiaBulk').value = '';
-      toast('⚡ Pool NVIDIA enregistré (' + (res.nvidiaEnabledKeys || 0) + ' clé(s) active(s)) !', 'success');
-      loadProtectedConfigs();
-      if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();
-    } catch (e) { toast('❌ ' + e.message, 'error'); }
-  }
-  async function toggleNvidiaKey(id) {
-    try {
-      await api('/api/superuser/ai-config', 'POST', { nvidiaToggleId: id });
-      loadProtectedConfigs();
-      if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();
-    } catch (e) { toast('❌ ' + e.message, 'error'); }
-  }
-  async function deleteNvidiaKey(id) {
-    if (!window.confirm('Supprimer cette clé NVIDIA du pool ?')) return;
-    try {
-      await api('/api/superuser/ai-config', 'POST', { nvidiaDeleteId: id });
-      toast('🗑️ Clé NVIDIA retirée du pool.', 'info');
-      loadProtectedConfigs();
-      if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();
-    } catch (e) { toast('❌ ' + e.message, 'error'); }
-  }
-
-  async function testAiPool(provider) {
-    var btn = provider === 'nvidia' ? $('suTestNvidiaBtn') : $('suTestPoolBtn');
+  async function testAiPool() {
+    var btn = $('suTestPoolBtn');
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Test…'; }
     try {
-      var r = await api('/api/superuser/ai-test', 'POST', { provider: provider || 'all' });
-      toast('⚡ Test Pool : ' + r.okCount + '/' + r.tested + ' clé(s) opérationnelle(s) !', r.okCount > 0 ? 'success' : 'warning');
+      var r = await api('/api/superuser/ai-test', 'POST', {});
+      toast('⚡ Test Pool Gemini 3/4 : ' + r.okCount + '/' + r.tested + ' clé(s) opérationnelle(s) !', r.okCount > 0 ? 'success' : 'warning');
       loadProtectedConfigs();
       if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();
     } catch (e) { toast('❌ ' + e.message, 'error'); }
-    if (btn) { btn.disabled = false; btn.innerHTML = provider === 'nvidia' ? '<i class="fa-solid fa-bolt" style="color:#10b981"></i> Tester NVIDIA' : '<i class="fa-solid fa-bolt" style="color:#f59e0b"></i> Tester Pool'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-bolt" style="color:#f59e0b"></i> Tester Pool'; }
   }
 
   function toggleVis(inputId, btn) {
@@ -1713,9 +1655,6 @@
     lockNow: lockNow,
     saveAppPassword: saveAppPassword,
     saveAiConfig: saveAiConfig,
-    saveNvidiaConfig: saveNvidiaConfig,
-    toggleNvidiaKey: toggleNvidiaKey,
-    deleteNvidiaKey: deleteNvidiaKey,
     toggleAiKey: toggleAiKey,
     deleteAiKey: deleteAiKey,
     testAiPool: testAiPool,

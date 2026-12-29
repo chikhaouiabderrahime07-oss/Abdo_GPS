@@ -681,29 +681,19 @@
     var rpm = pool.rpmLast60s || 0;
     var rpmCap = pool.rpmCapEst || (totalK * 15);
     var lat = pool.lastLatencyMs ? (pool.lastLatencyMs / 1000).toFixed(1) + 's' : '—';
-    var nvKeys = Array.isArray(pool.nvidiaKeysDetail) ? pool.nvidiaKeysDetail : [];
     var keys = Array.isArray(pool.keysDetail) ? pool.keysDetail : [];
-    var nvHtml = nvKeys.length
-      ? '<div style="font-size:10px;font-weight:800;color:#10b981;margin-top:6px">⚡ Moteur Principal — NVIDIA NIM (40 RPM / clé)</div>' +
-        nvKeys.map(function (k) {
-          var b = k.status === 'ready' ? '<span style="color:#10b981;font-weight:800">🟢 Prêt (Next-Gen)</span>'
-            : (k.status === 'cooldown' ? '<span style="color:#f59e0b;font-weight:800">⏳ Pause ' + (k.cooldownSec || 45) + 's</span>' : '<span style="color:#ef4444;font-weight:800">🔴 Invalide</span>');
-          return '<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-top:1px dashed var(--fai-brd2)">' +
-            '<span>⚡ ' + esc(k.label) + '</span>' +
-            '<span style="display:flex;gap:8px;align-items:center"><span style="color:var(--fai-muted)">' + (k.calls || 0) + ' appels</span>' + b + '</span></div>';
-        }).join('')
-      : '';
-    var keysHtml = nvHtml + (keys.length
-      ? '<div style="font-size:10px;font-weight:800;color:var(--fai-muted);margin-top:6px">🖼️ Backup &amp; Génération Images — Gemini</div>' +
+    var keysHtml = keys.length
+      ? '<div style="font-size:10px;font-weight:800;color:#7c3aed;margin-top:6px">⚡ Rotation Multi-Comptes × Multi-Modèles Gemini 3/4 (~1 100 req/j par clé)</div>' +
         keys.map(function (k) {
-          var badge = k.status === 'ready' ? '<span style="color:#10b981;font-weight:800">Prêt</span>'
-            : (k.status === 'basic_only' ? '<span style="color:#f59e0b;font-weight:800">Veille</span>'
-            : (k.status === 'cooldown' ? '<span style="color:#f59e0b;font-weight:800">Pause ' + (k.cooldownSec || 60) + 's</span>' : '<span style="color:#ef4444;font-weight:800">Invalide</span>'));
+          var rm = k.readyModels != null ? (' · ' + k.readyModels + '/' + (pool.activeModelMatrixCount || 7) + ' mod.') : '';
+          var badge = k.status === 'ready' ? '<span style="color:#10b981;font-weight:800">🟢 Prêt' + rm + '</span>'
+            : (k.status === 'basic_only' ? '<span style="color:#f59e0b;font-weight:800">Gemma 4</span>'
+            : (k.status === 'cooldown' ? '<span style="color:#f59e0b;font-weight:800">⏳ Pause ' + (k.cooldownSec || 60) + 's</span>' : '<span style="color:#ef4444;font-weight:800">🔴 Invalide</span>'));
           return '<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-top:1px dashed var(--fai-brd2)">' +
             '<span>🔑 ' + esc(k.label) + '</span>' +
             '<span style="display:flex;gap:8px;align-items:center"><span style="color:var(--fai-muted)">' + (k.calls || 0) + ' appels</span>' + badge + '</span></div>';
         }).join('')
-      : (!nvKeys.length ? '<div style="color:var(--fai-muted);padding:4px 0">Aucune clé IA active (Mode Local).</div>' : ''));
+      : '<div style="color:var(--fai-muted);padding:4px 0">Aucune clé Gemini active (Mode Local).</div>';
 
     return '<div class="fai-popover">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;font-weight:800">' +
@@ -826,12 +816,9 @@
     var degraded = isQuotaDegraded();
     var latStr = pool.lastLatencyMs ? (' · ⚡' + (pool.lastLatencyMs / 1000).toFixed(1) + 's') : '';
     if (!S.status.ready) return '🟡 Mode Local';
-    if (pool.primaryEngine === 'nvidia' && (pool.nvidiaHealthyKeys || 0) > 0) {
-      return '⚡ NVIDIA Next-Gen · ' + pool.nvidiaHealthyKeys + '/' + (pool.nvidiaTotalKeys || pool.nvidiaHealthyKeys) + ' clés · ' + (pool.rpmCapEst || 80) + ' RPM' + latStr;
-    }
     var remStr = pool.remainingEst != null ? (' · ' + pool.remainingEst.toLocaleString('fr-FR') + ' rest.') : '';
     var smartN = pool.smartHealthyKeys != null ? pool.smartHealthyKeys : (pool.healthyKeys || 0);
-    return degraded ? ('⚠️ Mode Basique (Quota Smart épuisé)' + latStr) : ('🧠 Smart · 🔑 ' + smartN + '/' + (pool.totalKeys || 0) + remStr + latStr);
+    return degraded ? ('⚠️ Mode Secours Gemma 4' + latStr) : ('🧠 Gemini 3/4 · 🔑 ' + smartN + '/' + (pool.totalKeys || 0) + remStr + latStr);
   }
 
   function updateStatusUi() {
@@ -1210,19 +1197,19 @@
           var aiTagHtml = '<div class="fai-ai-tag"><span>🤖 Douroub AI' + (m.isWelcome ? ' · Beta' : '') + '</span>' +
             (m.ts ? '<span style="font-weight:600;opacity:.75;white-space:nowrap">' + esc(formatRelTime(m.ts)) + '</span>' : '') + '</div>';
           var mdlName = String(m.modelUsed || '');
-          var nvShort = /kimi/i.test(mdlName) ? '🧠 Kimi K3.1 Pro'
-            : (/550b|ultra/i.test(mdlName) ? '🧠 Nemotron 550B'
-            : (/vl|120b/i.test(mdlName) ? '👁️ Nemotron 120B VL'
-            : (/qwen4/i.test(mdlName) ? '⚡ Qwen 4'
-            : (/glm/i.test(mdlName) ? '⚡ GLM-5.3 Flash'
-            : (/minimax/i.test(mdlName) ? '⚡ MiniMax M3.1' : '')))));
-          var tierBadge = nvShort ? '<span class="fai-meta-pill" style="color:#10b981;font-weight:800">' + nvShort + ' · NVIDIA</span>'
-            : (m.orchestratorMode === 'pro_to_flash' ? '<span class="fai-meta-pill" style="color:#7c3aed">🔀 Pro→Flash</span>'
-            : (m.tier === 'pro' || m.orchestratorMode === 'pro_planner' ? '<span class="fai-meta-pill" style="color:#7c3aed">🧠 Pro</span>'
+          var gmShort = /gemini-4-helium/i.test(mdlName) ? '🧠 Gemini 4 Helium'
+            : (/gemini-4-hydrogen/i.test(mdlName) ? '🧠 Gemini 4 Hydrogen'
+            : (/gemini-3\.8/i.test(mdlName) ? '🧠 Gemini 3.8 Flash'
+            : (/gemini-3\.5-flash-lite/i.test(mdlName) ? '⚡ Gemini 3.5 Lite'
+            : (/gemini-3\.5-flash/i.test(mdlName) ? '🧠 Gemini 3.5 Flash'
+            : (/gemini-3\.1-flash-lite/i.test(mdlName) ? '⚡ Gemini 3.1 Lite'
+            : (/gemini-3-flash/i.test(mdlName) ? '⚡ Gemini 3 Flash'
+            : (/gemma-4/i.test(mdlName) ? '⚠️ Gemma 4' : '')))))));
+          var tierBadge = gmShort ? '<span class="fai-meta-pill" style="color:' + (/gemma/i.test(mdlName) ? '#f59e0b' : (/4-|3\.8|3\.5-flash$/i.test(mdlName) ? '#7c3aed' : '#10b981')) + ';font-weight:800">' + gmShort + '</span>'
             : (m.tier === 'openrouter' ? '<span class="fai-meta-pill" style="color:#0284c7">🌐 OpenRouter</span>'
             : (m.orchestratorMode === 'local_deterministic' ? '<span class="fai-meta-pill" style="color:#059669">⚡ 0-Quota</span>'
             : (m.tier === 'basic' ? '<span class="fai-meta-pill" style="color:#f59e0b">⚠️ Basique</span>'
-            : (m.modelUsed ? '<span class="fai-meta-pill" style="color:#10b981">⚡ Flash</span>' : ''))))));
+            : (m.modelUsed ? '<span class="fai-meta-pill" style="color:#10b981">⚡ Gemini</span>' : ''))));
           var toolsBar = '<div class="fai-mtools">' + tierBadge +
             (m.latencyMs ? '<span class="fai-meta-pill">⚡ ' + (m.latencyMs / 1000).toFixed(1) + 's</span>' : '') +
             (m.keyLabel ? '<span class="fai-meta-pill">🔑 ' + esc(m.keyLabel) + '</span>' : '') +
@@ -1236,7 +1223,7 @@
           '</div>';
           return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + aiTagHtml + stepsHtml + imgHtml + renderMarkdown(m.text) + genImgsHtml + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
         }).join('') +
-        (S.loading ? '<div class="fai-msg model" style="display:flex;flex-direction:column;gap:5px;color:var(--fai-ai-tag)"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span><i class="fa-solid fa-sparkles fa-spin"></i> <b>Pipeline IA Next-Gen</b> · <b id="faiElapsed">' + (S._elapsedSec || 0) + 's</b></span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div><div class="fai-steps"><span class="fai-step">📊 Contexte Flotte</span><span class="fai-step">⚡ NVIDIA Nemotron 550B Ultra</span><span class="fai-step">🔧 Outils &amp; Audit…</span></div></div>' : '') +
+        (S.loading ? '<div class="fai-msg model" style="display:flex;flex-direction:column;gap:5px;color:var(--fai-ai-tag)"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span><i class="fa-solid fa-sparkles fa-spin"></i> <b>Pipeline Gemini 3/4</b> · <b id="faiElapsed">' + (S._elapsedSec || 0) + 's</b></span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div><div class="fai-steps"><span class="fai-step">📊 Contexte Flotte</span><span class="fai-step">🧠 Gemini 3/4 Multi-Comptes</span><span class="fai-step">🔧 Outils &amp; Audit…</span></div></div>' : '') +
       '</div>' +
       '<div id="faiDropOv" class="fai-drop-ov" style="display:none"><i class="fa-solid fa-cloud-arrow-up" style="font-size:34px"></i><span>Déposez vos fichiers ici (Image, PDF, Excel, Word, CSV…)</span></div>' +
       '<div id="faiSlashMenu"></div>' +
