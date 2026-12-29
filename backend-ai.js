@@ -2086,12 +2086,94 @@ function createActionsEngine(deps) {
       } catch (_) {}
     }
 
+    // Build instant 0-quota Executive Dispo Visual Card + Direction Excel Synthesis whenever a Dispo/Fleet table is parsed
+    let execCard = null;
+    if (matchedDeviceIds.size >= 2 && (mode === 'dispo' || mode === 'trucks_drivers' || mode === 'mixed')) {
+      const panneTrucks = [], vidangeTrucks = [], sansChauffeurTrucks = [], unavailDrivers = [], panneTrailers = [];
+      let dispoCount = 0, drvDispoCount = 0, recupN = 0, congeN = 0, maladieN = 0, anaN = 0, reposN = 0;
+      const trkOpByDev = new Map();
+      ops.filter((o) => o.kind === 'update_truck').forEach((o) => trkOpByDev.set(String(o.deviceId), o.$set || {}));
+      const drvOpByDev = new Map();
+      ops.filter((o) => o.kind === 'upsert_driver').forEach((o) => drvOpByDev.set(String(o.deviceId), o));
+      const trlOpByDev = new Map();
+      ops.filter((o) => o.kind === 'upsert_trailer').forEach((o) => trlOpByDev.set(String(o.deviceId), o));
+
+      for (const r of rows) {
+        const tn = pickCell(r, cfg.truckCol, /^(?:(?:n[°o]\s*|code\s*)?(?:camion|truck|vehicule|engin|tracteur|flotte)|code)\b/i);
+        const sitT = normalizeTruckSituation(pickCell(r, cfg.situationCol, /^(?!.*(?:chauf|driver|conduct|remorq|trailer)).*(?:situation|statut|etat|dispo)/i));
+        const comT = pickCell(r, cfg.truckCommentCol, /comment.*camion|note.*camion|observ.*camion/i);
+        const rawD = pickCell(r, cfg.driverNameCol, /^(?:(?:nom\s*)?(?:chauffeur|conducteur|driver)|nom)$/i);
+        const sitDRaw = pickCell(r, cfg.driverSituationCol, /(?:statut|situation|etat|disponibil).*ch/i);
+        const comD = pickCell(r, cfg.driverCommentCol, /(?:comment|note|motif|observ).*ch/i);
+        const trlN = pickCell(r, cfg.trailerCol, /^(?:(?:n[°o]\s*|code\s*)?(?:remorque|trailer|semi|citerne))$/i);
+        const sitTrl = normalizeTrailerStatus(pickCell(r, cfg.trailerStatusCol, /(?:statut|etat).*(?:remorq|trailer|semi)/i));
+        const comTrl = pickCell(r, cfg.trailerCommentCol, /(?:comment|note|observ).*(?:remorq|trailer|semi)/i);
+        if (!tn) continue;
+        const isSC = /^(?:sans\s*chauffeur|s\.?\s*c\.?)$/i.test(rawD) || /^s\.?\s*c\.?$/i.test(sitDRaw);
+        if (sitT === 'panne') panneTrucks.push({ truck: tn, comment: comT || 'En panne' });
+        else dispoCount++;
+        if (/vidang/i.test(comT)) vidangeTrucks.push({ truck: tn, comment: comT });
+        if (isSC) sansChauffeurTrucks.push(tn);
+        else if (rawD) {
+          const ns = normalizeDriverSituation(sitDRaw, comD);
+          if (ns === 'recup') { recupN++; unavailDrivers.push({ driver: rawD, truck: tn, status: 'Récupération', code: 'recup', note: comD }); }
+          else if (ns === 'conge') { congeN++; unavailDrivers.push({ driver: rawD, truck: tn, status: 'Congé', code: 'conge', note: comD }); }
+          else if (ns === 'maladie') { maladieN++; unavailDrivers.push({ driver: rawD, truck: tn, status: 'Maladie', code: 'maladie', note: comD }); }
+          else if (ns === 'suspendu') { anaN++; unavailDrivers.push({ driver: rawD, truck: tn, status: 'ANA / Absent', code: 'suspendu', note: comD || 'ANA' }); }
+          else if (ns === 'repos') { reposN++; unavailDrivers.push({ driver: rawD, truck: tn, status: 'Indisponible / Repos', code: 'repos', note: comD }); }
+          else drvDispoCount++;
+        }
+        if (trlN && (sitTrl === 'panne' || sitTrl === 'hors_service')) {
+          panneTrailers.push({ trailer: trlN, truck: tn, comment: comTrl || 'En panne' });
+        }
+      }
+
+      let synthUrl = '';
+      if (typeof storeDownload === 'function' && (panneTrucks.length || vidangeTrucks.length || unavailDrivers.length || panneTrailers.length)) {
+        try {
+          const wbS = new ExcelJS.Workbook();
+          const ws1 = wbS.addWorksheet('Synthese_Direction');
+          ws1.addRow(['Indicateur', 'Nombre', 'Détails']);
+          ws1.addRow(['Total Camions', matchedDeviceIds.size, `${dispoCount} Disponible · ${panneTrucks.length} En panne · ${sansChauffeurTrucks.length} Sans Chauffeur`]);
+          ws1.addRow(['Vidanges Signalées', vidangeTrucks.length, vidangeTrucks.map((x) => x.truck).join(', ')]);
+          ws1.addRow(['Chauffeurs Indisponibles', unavailDrivers.length, `${recupN} Récup · ${congeN} Congé · ${maladieN} Maladie · ${anaN} ANA · ${reposN} Repos`]);
+          ws1.addRow(['Remorques En Panne', panneTrailers.length, panneTrailers.map((x) => `${x.trailer}(${x.truck})`).join(', ')]);
+          const ws2 = wbS.addWorksheet('Camions_En_Panne');
+          ws2.addRow(['Camion', 'Motif / Panne']);
+          panneTrucks.forEach((x) => ws2.addRow([x.truck, x.comment]));
+          const ws3 = wbS.addWorksheet('Chauffeurs_Indisponibles');
+          ws3.addRow(['Chauffeur', 'Camion', 'Statut', 'Commentaire']);
+          unavailDrivers.forEach((x) => ws3.addRow([x.driver, x.truck, x.status, x.note || '']));
+          const sBuf = await wbS.xlsx.writeBuffer();
+          const savedS = storeDownload(Buffer.from(sBuf), `Synthese_Dispo_Direction_${new Date().toISOString().slice(0, 10)}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+          synthUrl = savedS.downloadUrl;
+          collector.downloads.push({ filename: savedS.filename, downloadUrl: savedS.downloadUrl, rowCount: matchedDeviceIds.size });
+        } catch (_) {}
+      }
+      execCard = {
+        type: 'executive_dispo_card',
+        title: `Audit Exécutif Dispo — ${matchedDeviceIds.size} Camions`,
+        date: new Date().toLocaleDateString('fr-FR'),
+        kpis: {
+          total: matchedDeviceIds.size, dispo: dispoCount, panne: panneTrucks.length,
+          vidange: vidangeTrucks.length, sansChauffeur: sansChauffeurTrucks.length,
+          driversDispo: drvDispoCount, recup: recupN, conge: congeN, maladie: maladieN, ana: anaN, repos: reposN,
+          panneTrailers: panneTrailers.length
+        },
+        panneTrucks, vidangeTrucks, sansChauffeurTrucks, unavailDrivers, panneTrailers,
+        synthExcelUrl: synthUrl
+      };
+      collector.actions.push(execCard);
+      void trkOpByDev; void drvOpByDev; void trlOpByDev;
+    }
+
     collector.steps.push(`📊 Dry-Run: ${matchedDeviceIds.size} camions, ${ops.length} op(s), ${unmatchedRows.length} non trouvés`);
     collector.actions.push(makeProposalActionCard(prop));
     return {
       proposalId: prop.proposalId,
       previewReady: true,
       counts: prop.counts,
+      executiveSummary: execCard ? execCard.kpis : undefined,
       unmatchedExcel: unmatchedUrl || undefined,
       samplePreview: previewRows.slice(0, 8),
       sampleUnmatched: unmatchedRows.slice(0, 8)
@@ -5367,7 +5449,7 @@ function registerRoutes(app, deps) {
     reconcileVidangeOverrideForDevice, reloadSettingsInMemory, recurringEngine: injectedRecurringEngine,
     getSettings, getTruckConfig, calculateVidangeStatus,
     resolveLocationName, getLiveTrucksSnapshot, fetchGpsHistoryWindow,
-    normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, httpFetch, getDefaultGeminiKeys
+    normalizeGpsHistoryMessages, parseGpsDateTimeFlexible, httpFetch, getDefaultGeminiKeys, getDefaultNvidiaKeys
   } = deps;
   const recurringEngine = injectedRecurringEngine || require('./backend-maintenance');
 
@@ -7876,18 +7958,66 @@ function registerRoutes(app, deps) {
     return s || clean;
   }
 
-  // ── ORCHESTRATOR CASCADE: Gemini 2.5 Pro (Planner) + Gemini 2.5 Flash (Fast Executor) + Basic Lite + Optional OpenRouter ──
+  // ── SUPER-ORCHESTRATOR: NVIDIA NIM Primary (Qwen 4 / GLM-5.3 Flash / Kimi K3.1 Pro / Nemotron 550B / 120B VL) + Silent Gemini Backup ──
+  const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
+  const NVIDIA_FAST_MODELS = ['qwen/qwen4-35b-a3b', 'z-ai/glm-5.3-flash', 'minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3.5-lightning-30b-a3b'];
+  const NVIDIA_PRO_MODELS = ['moonshotai/kimi-k3.1-pro', 'nvidia/nemotron-3-ultra-550b-a55b', 'qwen/qwen4-35b-a3b', 'z-ai/glm-5.3-flash'];
+  const NVIDIA_VISION_MODELS = ['nvidia/nemotron-3.5-super-vl-120b-a12b'];
   const PRO_MODELS = ['gemini-2.5-pro'];
   const FLASH_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
   const SMART_MODELS = [...FLASH_MODELS];
   const BASIC_MODELS = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-flash-lite-latest'];
   let rrCursor = 0;
+  let nvRrCursor = 0;
+  const nvCooldowns = new Map();
+  const nvInvalidKeys = new Set();
   const proCooldowns = new Map();
-  const smartCooldowns = new Map(); // Flash executor cooldowns
+  const smartCooldowns = new Map();
   const basicCooldowns = new Map();
-  const invalidKeySet = new Set();  // keys returning 401/403
-  let lastActiveTier = 'smart';     // 'pro' | 'smart' | 'basic' | 'openrouter' | 'local'
+  const invalidKeySet = new Set();
+  let lastActiveTier = 'smart';
   let lastTierReason = '';
+  let nvCatalogIds = null;
+  let nvCatalogAt = 0;
+
+  async function refreshNvidiaCatalogIfNeeded() {
+    if (nvCatalogIds && (Date.now() - nvCatalogAt) < 6 * 3600000) return nvCatalogIds;
+    try {
+      const r = await doFetch('https://integrate.api.nvidia.com/v1/models', { signal: AbortSignal.timeout(4000) });
+      if (r && r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const ids = new Set((j.data || []).map((x) => x && x.id).filter(Boolean));
+        if (ids.size >= 5) { nvCatalogIds = ids; nvCatalogAt = Date.now(); }
+      }
+    } catch (_) {}
+    return nvCatalogIds;
+  }
+
+  function getActiveNvidiaKeyPool() {
+    const s = (getSettings && getSettings()) || {};
+    const list = [];
+    const seen = new Set();
+    if (Array.isArray(s.nvidiaApiKeys)) {
+      s.nvidiaApiKeys.forEach((k) => {
+        if (k && k.enabled !== false && k.key && !seen.has(k.key)) { seen.add(k.key); list.push(k); }
+      });
+    }
+    if (typeof getDefaultNvidiaKeys === 'function') {
+      getDefaultNvidiaKeys(s).forEach((d) => {
+        if (d && d.key && !seen.has(d.key)) {
+          const saved = Array.isArray(s.nvidiaApiKeys) && s.nvidiaApiKeys.find((x) => x && (x.id === d.id || x.key === d.key));
+          if (saved && saved.enabled === false) return;
+          seen.add(d.key); list.push(d);
+        }
+      });
+    }
+    const envNv = String(process.env.NVIDIA_API_KEY || '').trim();
+    if (envNv && !seen.has(envNv)) {
+      seen.add(envNv);
+      list.push({ id: 'env_nv', label: 'Env NVIDIA_API_KEY', key: envNv, enabled: true });
+    }
+    return list;
+  }
 
   function shouldUseProPlanner(message, hasFiles, hasRawTable, forcePro) {
     if (forcePro === true) return true;
@@ -8012,22 +8142,40 @@ function registerRoutes(app, deps) {
       }
       return { label: k.label || 'Compte', status, tier, cooldownSec, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
     });
-    const activeTier = !pool.length ? 'local' : (smartHealthy > 0 ? 'smart' : (basicHealthy > 0 ? 'basic' : 'exhausted'));
-    const quotaDegraded = activeTier === 'basic' || activeTier === 'exhausted' || lastActiveTier === 'basic';
-    const dailyCapEst = Math.max(0, pool.length * 1500);
-    const rpmCapEst = Math.max(0, pool.length * 15);
-    const proHealthy = pool.filter((k) => !invalidKeySet.has(k.key) && !(proCooldowns.get(k.key) && proCooldowns.get(k.key).until > now)).length;
+    const nvPool = getActiveNvidiaKeyPool();
+    let nvHealthy = 0, nvCooldown = 0, nvInvalid = 0;
+    const nvidiaKeysDetail = nvPool.map((k) => {
+      if (nvInvalidKeys.has(k.key)) { nvInvalid++; return { label: k.label || 'NVIDIA NIM', status: 'invalid', tier: 'none', cooldownSec: 0, calls: k.totalCalls || 0, errors429: k.errors429 || 0 }; }
+      const ncd = nvCooldowns.get(k.key);
+      if (ncd && ncd.until > now) { nvCooldown++; return { label: k.label || 'NVIDIA NIM', status: 'cooldown', tier: 'none', cooldownSec: Math.ceil((ncd.until - now) / 1000), calls: k.totalCalls || 0, errors429: k.errors429 || 0 }; }
+      nvHealthy++;
+      return { label: k.label || 'NVIDIA NIM', status: 'ready', tier: 'nvidia', cooldownSec: 0, calls: k.totalCalls || 0, errors429: k.errors429 || 0 };
+    });
+    const hasNvidia = nvHealthy > 0;
+    const primaryEngine = hasNvidia ? 'nvidia' : (smartHealthy > 0 ? 'gemini' : (basicHealthy > 0 ? 'gemini_basic' : 'local'));
+    const activeTier = hasNvidia ? 'nvidia' : (!pool.length ? 'local' : (smartHealthy > 0 ? 'smart' : (basicHealthy > 0 ? 'basic' : 'exhausted')));
+    // NEVER show orange quota degraded banner while NVIDIA NIM is healthy!
+    const quotaDegraded = !hasNvidia && (activeTier === 'basic' || activeTier === 'exhausted' || lastActiveTier === 'basic');
+    const dailyCapEst = Math.max(0, nvPool.length * 5000 + pool.length * 1500);
+    const rpmCapEst = Math.max(0, nvPool.length * 40 + pool.length * 15);
+    const proHealthy = nvHealthy + pool.filter((k) => !invalidKeySet.has(k.key) && !(proCooldowns.get(k.key) && proCooldowns.get(k.key).until > now)).length;
     const sObj = (getSettings && getSettings()) || {};
     return {
-      totalKeys: pool.length,
-      healthyKeys: smartHealthy > 0 ? smartHealthy : basicHealthy,
+      primaryEngine,
+      nvidiaTotalKeys: nvPool.length,
+      nvidiaHealthyKeys: nvHealthy,
+      nvidiaCooldownKeys: nvCooldown,
+      nvidiaInvalidKeys: nvInvalid,
+      nvidiaKeysDetail,
+      totalKeys: nvPool.length + pool.length,
+      healthyKeys: nvHealthy + (smartHealthy > 0 ? smartHealthy : basicHealthy),
       proHealthyKeys: proHealthy,
-      smartHealthyKeys: smartHealthy,
+      smartHealthyKeys: nvHealthy + smartHealthy,
       basicHealthyKeys: basicHealthy,
       openRouterConfigured: !!String(sObj.openRouterApiKey || '').trim(),
-      orchestratorReady: proHealthy > 0 && smartHealthy > 0,
-      cooldownKeys: cooldown,
-      invalidKeys: invalid,
+      orchestratorReady: hasNvidia || (proHealthy > 0 && smartHealthy > 0),
+      cooldownKeys: nvCooldown + cooldown,
+      invalidKeys: nvInvalid + invalid,
       activeTier,
       quotaDegraded,
       tierReason: quotaDegraded ? (lastTierReason || 'Quota du modèle intelligent épuisé sur tous les comptes — mode basique actif.') : '',
@@ -8040,6 +8188,162 @@ function registerRoutes(app, deps) {
       keysDetail
     };
   }
+
+  function normalizeOpenAiSchema(node) {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(normalizeOpenAiSchema);
+    const out = {};
+    Object.keys(node).forEach((k) => {
+      if (k === 'type' && typeof node[k] === 'string') out[k] = node[k].toLowerCase();
+      else out[k] = normalizeOpenAiSchema(node[k]);
+    });
+    return out;
+  }
+
+  function geminiToolsToOpenAI(routedTools) {
+    const decls = (routedTools && routedTools[0] && routedTools[0].functionDeclarations) || [];
+    return decls.map((d) => ({
+      type: 'function',
+      function: {
+        name: d.name,
+        description: String(d.description || '').slice(0, 1024),
+        parameters: normalizeOpenAiSchema(d.parameters || { type: 'object', properties: {} })
+      }
+    }));
+  }
+
+  function geminiContentsToOpenAIMessages(sysText, contents) {
+    const msgs = [{ role: 'system', content: String(sysText || '') }];
+    let tcSeq = 0;
+    const callIdByName = new Map();
+    (contents || []).forEach((turn) => {
+      const parts = Array.isArray(turn.parts) ? turn.parts : [];
+      if (turn.role === 'model') {
+        const fnCalls = parts.filter((p) => p && p.functionCall);
+        const text = parts.filter((p) => p && typeof p.text === 'string' && !p.thought).map((p) => p.text).join('\n').trim();
+        if (fnCalls.length) {
+          const tool_calls = fnCalls.map((p) => {
+            const id = p.functionCall._id || (`call_${++tcSeq}_${p.functionCall.name}`);
+            callIdByName.set(p.functionCall.name, id);
+            return { id, type: 'function', function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args || {}) } };
+          });
+          msgs.push({ role: 'assistant', content: text || null, tool_calls });
+        } else if (text) {
+          msgs.push({ role: 'assistant', content: text });
+        }
+        return;
+      }
+      const fnResps = parts.filter((p) => p && p.functionResponse);
+      if (fnResps.length) {
+        fnResps.forEach((p) => {
+          const nm = p.functionResponse.name;
+          const id = p.functionResponse._id || callIdByName.get(nm) || (`call_${++tcSeq}_${nm}`);
+          msgs.push({ role: 'tool', tool_call_id: id, name: nm, content: JSON.stringify(p.functionResponse.response || {}).slice(0, 14000) });
+        });
+        return;
+      }
+      const imgs = parts.filter((p) => p && p.inlineData && p.inlineData.data && /^image\//i.test(p.inlineData.mimeType || ''));
+      const txt = parts.filter((p) => p && typeof p.text === 'string').map((p) => p.text).join('\n\n').trim();
+      if (imgs.length) {
+        const contentArr = [];
+        if (txt) contentArr.push({ type: 'text', text: txt });
+        imgs.slice(0, 4).forEach((im) => contentArr.push({ type: 'image_url', image_url: { url: `data:${im.inlineData.mimeType};base64,${im.inlineData.data}` } }));
+        msgs.push({ role: 'user', content: contentArr });
+      } else if (txt) {
+        msgs.push({ role: 'user', content: txt });
+      }
+    });
+    return msgs;
+  }
+
+  async function callNvidiaWithRotation(stageHint, sysText, contents, routedTools, hasImage) {
+    const nvPool = getActiveNvidiaKeyPool();
+    if (!nvPool.length) return null;
+    const liveIds = await refreshNvidiaCatalogIfNeeded();
+    const pickLive = (arr) => {
+      if (!liveIds || !liveIds.size) return arr;
+      const filtered = arr.filter((m) => liveIds.has(m));
+      return filtered.length ? filtered : arr;
+    };
+    const modelChain = hasImage
+      ? pickLive(NVIDIA_VISION_MODELS)
+      : (stageHint === 'pro' ? pickLive(NVIDIA_PRO_MODELS) : pickLive(NVIDIA_FAST_MODELS));
+    const messages = geminiContentsToOpenAIMessages(sysText, contents);
+    const tools = hasImage ? undefined : geminiToolsToOpenAI(routedTools);
+    const now = Date.now();
+    let rotated = 0, lastErr = null;
+
+    for (const mdl of modelChain) {
+      const n = nvPool.length;
+      const startIdx = nvRrCursor % n;
+      nvRrCursor = (nvRrCursor + 1) % Math.max(1, n * 1000);
+      const timeoutMs = /pro|550b|vl/i.test(mdl) ? 14000 : 11000;
+      for (let attempt = 0; attempt < n; attempt++) {
+        const entry = nvPool[(startIdx + attempt) % n];
+        if (nvInvalidKeys.has(entry.key)) continue;
+        const cd = nvCooldowns.get(entry.key);
+        if (cd && cd.until > now) continue;
+        const t0 = Date.now();
+        let res, j = {};
+        try {
+          const payload = { model: mdl, messages, temperature: 0.25, max_tokens: 2400 };
+          if (tools && tools.length) { payload.tools = tools; payload.tool_choice = 'auto'; }
+          res = await doFetch(NVIDIA_ENDPOINT, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${entry.key}` },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(timeoutMs)
+          });
+          j = await res.json().catch(() => ({}));
+        } catch (netErr) {
+          lastErr = netErr;
+          if (/abort|timeout/i.test(String(netErr && (netErr.name || netErr.message)))) break;
+          rotated++; continue;
+        }
+        if (res.ok) {
+          const msg = j && j.choices && j.choices[0] && j.choices[0].message;
+          if (!msg) { rotated++; continue; }
+          const latMs = Date.now() - t0;
+          recordApiHit(latMs);
+          entry.totalCalls = (entry.totalCalls || 0) + 1;
+          entry.lastStatus = 'ready';
+          nvCooldowns.delete(entry.key);
+          const rawTxt = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+          const outParts = [];
+          if (rawTxt) outParts.push({ text: rawTxt });
+          (msg.tool_calls || []).forEach((tc) => {
+            if (!tc || !tc.function || !tc.function.name) return;
+            let parsedArgs = {};
+            try { parsedArgs = JSON.parse(tc.function.arguments || '{}'); } catch (_) {}
+            outParts.push({ functionCall: { _id: tc.id, name: tc.function.name, args: parsedArgs } });
+          });
+          const tier = hasImage ? 'vision' : (/pro|550b/i.test(mdl) ? 'pro' : 'smart');
+          lastActiveTier = 'nvidia';
+          lastTierReason = '';
+          return {
+            gJson: { candidates: [{ content: { role: 'model', parts: outParts } }] },
+            modelUsed: mdl, keyLabel: entry.label || 'NVIDIA NIM', provider: 'nvidia',
+            rotated, latencyMs: latMs, tier, quotaDegraded: false, tierReason: ''
+          };
+        }
+        const errMsg = (j.error && j.error.message) || j.detail || `NVIDIA HTTP ${res.status}`;
+        lastErr = new Error(errMsg);
+        if (res.status === 429 || /rate|quota|limit/i.test(errMsg)) {
+          nvCooldowns.set(entry.key, { until: Date.now() + 45000 });
+          entry.errors429 = (entry.errors429 || 0) + 1;
+          entry.lastStatus = 'cooldown';
+          rotated++; continue;
+        }
+        if (res.status === 401 || res.status === 403) {
+          nvInvalidKeys.add(entry.key); entry.lastStatus = 'invalid'; rotated++; continue;
+        }
+        if (res.status === 404 || res.status === 400 || res.status >= 500) break; // Try next model in cascade
+      }
+    }
+    if (lastErr) collectorLogSilent(lastErr);
+    return null;
+  }
+  function collectorLogSilent() {}
 
   async function callOpenRouterCompat(sysText, userMsg, hist) {
     const sObj = (getSettings && getSettings()) || {};
@@ -8294,8 +8598,9 @@ function registerRoutes(app, deps) {
     res.json({
       success: true,
       ready: stats.totalKeys > 0,
-      mode: stats.totalKeys > 0 ? 'gemini' : 'local-fallback',
-      model: stats.activeTier === 'basic' ? BASIC_MODELS[0] : SMART_MODELS[0],
+      mode: stats.primaryEngine === 'nvidia' ? 'nvidia' : (stats.totalKeys > 0 ? 'gemini' : 'local-fallback'),
+      primaryEngine: stats.primaryEngine,
+      model: stats.primaryEngine === 'nvidia' ? NVIDIA_FAST_MODELS[0] : (stats.activeTier === 'basic' ? BASIC_MODELS[0] : SMART_MODELS[0]),
       activeTier: stats.activeTier,
       quotaDegraded: stats.quotaDegraded,
       tierReason: stats.tierReason,
@@ -8431,6 +8736,8 @@ function registerRoutes(app, deps) {
     const hasAtt = Array.isArray(attachments) && attachments.length > 0;
     const s = (getSettings && getSettings()) || {};
     const pool = getActiveKeyPool();
+    const nvPool = getActiveNvidiaKeyPool();
+    const hasAnyLlm = nvPool.length > 0 || pool.length > 0;
     const model = String(s.geminiModel || 'gemini-2.5-flash').trim();
     const autoFallback = s.geminiAutoFallback !== false;
     const fleet = await buildFleetDataset();
@@ -8441,12 +8748,12 @@ function registerRoutes(app, deps) {
     const wantsReplaceAll = /supprim|effac|retir|delete|remove|reset|reinitialis|ancien.*relat|old\s*relat|unlink|امسح|احذف|فسخ|قديم|العلاق|اعادة/i.test(String(message || ''));
     const wantsDriverTableSync = !!(preBatchInfo && /chauffeur|driver|dispo|affect|relation|camion|truck|remorq|شوفور|سائق|شاحن/i.test(String(message || '') + ' ' + JSON.stringify(preBatchInfo.headers || [])));
 
-    if (!pool.length && preBatchInfo && wantsDriverTableSync) {
+    if (!hasAnyLlm && preBatchInfo && wantsDriverTableSync) {
       const propRes = await actionsEngine.proposeBulkExcelApply(fleet, { batchId: preBatchInfo.batchId, mode: 'dispo', replaceAllRelations: wantsReplaceAll }, collector);
-      const reply = propRes.error ? `⚠️ ${propRes.error}` : `📊 **Analyse instantanée du tableau (${preBatchInfo.totalRows} lignes · 0 quota IA utilisé)**${wantsReplaceAll ? ' — avec suppression des anciennes relations camion↔chauffeur !' : ''}\nVérifiez la prévisualisation ci-dessous puis cliquez **« Confirmer et Appliquer »** (ou répondez **Oui**).`;
+      const reply = propRes.error ? `⚠️ ${propRes.error}` : `📊 **Analyse Exécutive Instantanée (${preBatchInfo.totalRows} lignes · 0 quota IA)**${wantsReplaceAll ? ' — anciennes relations prêtes à être retirées !' : ''}\nConsultez la carte d'audit ci-dessous puis cliquez **« Confirmer et Appliquer »** (ou répondez **Oui**).`;
       return { success: true, mode: 'deterministic-table', orchestratorMode: 'local_deterministic', reply, downloads: collector.downloads, images: [], uiCommands: collector.uiCommands, actions: collector.actions, steps: collector.steps, followUps: ['Oui, confirmer et appliquer', 'Voir la base chauffeurs'], memoryUpdates: [], pool: getPoolStats() };
     }
-    if (!pool.length) {
+    if (!hasAnyLlm) {
       const reply = await runLocalFallback(String(message), fleet, collector);
       const actions = [...collector.actions];
       if (collector.matchedTrucks.length) {
@@ -8596,32 +8903,47 @@ function registerRoutes(app, deps) {
       const useProFirst = shouldUseProPlanner(message, hasAtt || !!imageBase64, !!preBatchInfo, !!forcePro);
       const routedTools = selectRelevantTools(message, hasAtt || !!imageBase64, !!preBatchInfo);
       const toolsSentCount = (routedTools[0] && routedTools[0].functionDeclarations && routedTools[0].functionDeclarations.length) || 0;
+      const isImageGenReq = /^\/image\b|g[eé]n[eè]re.*image|cr[eé]e.*image|dessine|صنع صورة|ارسم|توليد صورة/i.test(String(message || ''));
+      const hasInlineImage = contents.some((c) => (c.parts || []).some((p) => p && p.inlineData && /^image\//i.test(p.inlineData.mimeType || '')));
       let finalReply = '';
-      let lastModelUsed = useProFirst ? PRO_MODELS[0] : FLASH_MODELS[0];
+      let lastProvider = nvPool.length && !isImageGenReq ? 'nvidia' : 'gemini';
+      let lastModelUsed = lastProvider === 'nvidia' ? (hasInlineImage ? NVIDIA_VISION_MODELS[0] : (useProFirst ? NVIDIA_PRO_MODELS[0] : NVIDIA_FAST_MODELS[0])) : (useProFirst ? PRO_MODELS[0] : FLASH_MODELS[0]);
       let lastKeyLabel = '';
       let lastTier = useProFirst ? 'pro' : 'smart';
-      let orchestratorMode = useProFirst ? 'pro_planner' : 'flash_executor';
+      let orchestratorMode = lastProvider === 'nvidia' ? (hasInlineImage ? 'nvidia_vision' : (useProFirst ? 'nvidia_pro' : 'nvidia_fast')) : (useProFirst ? 'pro_planner' : 'flash_executor');
       let lastDegraded = false;
       let lastReason = '';
       let totalRotated = 0;
 
       try {
         for (let round = 0; round < 5; round++) {
-          if (round > 0 && (Date.now() - reqStart) > 28000) break;
+          if (round > 0 && (Date.now() - reqStart) > 26000) break;
           const stageHint = (round === 0 && useProFirst) ? 'pro' : 'flash';
-          if (round > 0 && useProFirst) orchestratorMode = 'pro_to_flash';
-          const rot = await callGeminiWithRotation(model, autoFallback, {
-            systemInstruction: { parts: [{ text: fullSysInstruction }] },
-            contents,
-            tools: routedTools,
-            generationConfig: { temperature: 0.25, maxOutputTokens: 2800 }
-          }, stageHint);
+          let rot = null;
+          if (nvPool.length && !isImageGenReq) {
+            rot = await callNvidiaWithRotation(stageHint, fullSysInstruction, contents, routedTools, hasInlineImage && round === 0);
+            if (rot) {
+              lastProvider = 'nvidia';
+              orchestratorMode = hasInlineImage && round === 0 ? 'nvidia_vision' : (stageHint === 'pro' ? 'nvidia_pro' : (round > 0 && useProFirst ? 'nvidia_pro_to_fast' : 'nvidia_fast'));
+            }
+          }
+          if (!rot && pool.length) {
+            if (round > 0 && useProFirst) orchestratorMode = 'pro_to_flash';
+            rot = await callGeminiWithRotation(model, autoFallback, {
+              systemInstruction: { parts: [{ text: fullSysInstruction }] },
+              contents,
+              tools: routedTools,
+              generationConfig: { temperature: 0.25, maxOutputTokens: 2800 }
+            }, stageHint);
+            lastProvider = 'gemini';
+          }
+          if (!rot) throw new Error('Aucun moteur IA disponible temporairement.');
           const gJson = rot.gJson;
           lastModelUsed = rot.modelUsed;
           lastKeyLabel = rot.keyLabel;
           lastTier = rot.tier || lastTier;
-          lastDegraded = !!rot.quotaDegraded;
-          lastReason = rot.tierReason || '';
+          lastDegraded = lastProvider === 'nvidia' ? false : !!rot.quotaDegraded;
+          lastReason = lastProvider === 'nvidia' ? '' : (rot.tierReason || '');
           totalRotated += rot.rotated || 0;
 
           const cand = gJson.candidates && gJson.candidates[0];
@@ -8668,6 +8990,13 @@ function registerRoutes(app, deps) {
           if (autoProp && autoProp.error && !finalReply) finalReply = `⚠️ ${autoProp.error}`;
         } catch (_) {}
       }
+      const execAction = collector.actions.find((a) => a && a.type === 'executive_dispo_card');
+      if ((!finalReply || finalReply.length < 25) && execAction && execAction.kpis) {
+        const k = execAction.kpis;
+        finalReply = msgIsAr
+          ? `📊 **ملخص تنفيذي لجدول الجاهزية (${k.total} شاحنة)**\n- 🟢 **متاحة:** ${k.dispo} | 🔴 **في عطل (En panne):** ${k.panne} | 🛢️ **تحتاج فيدونج:** ${k.vidange} | 🟠 **بدون سائق:** ${k.sansChauffeur}\n- 👤 **السائقون غير المتاحين:** ${k.recup} تعويض (Récup) · ${k.conge} عطلة (Congé) · ${k.maladie} مرض · ${k.ana} غياب (ANA) · ${k.repos} راحة\n- 🚛 **مقطورات في عطل:** ${k.panneTrailers}\n\nراجع البطاقة التنفيذية أسفله ثم اضغط **« Confirmer et Appliquer »** لتحديث النظام بالكامل مع نسخة احتياطية 30 يوم.`
+          : `📊 **Synthèse Exécutive Dispo (${k.total} camions)**\n- 🟢 **Disponibles :** ${k.dispo} | 🔴 **En panne :** ${k.panne} | 🛢️ **Vidange signalée :** ${k.vidange} | 🟠 **Sans chauffeur :** ${k.sansChauffeur}\n- 👤 **Chauffeurs indisponibles :** ${k.recup} Récup · ${k.conge} Congé · ${k.maladie} Maladie · ${k.ana} ANA · ${k.repos} Repos\n- 🚛 **Remorques en panne :** ${k.panneTrailers}\n\nVérifiez la carte exécutive ci-dessous puis cliquez **« Confirmer et Appliquer »** (backup 30j automatique).`;
+      }
       if (!finalReply) {
         finalReply = collector.steps.length
           ? (`✅ Opérations effectuées : ${collector.steps.join(' · ')}.`)
@@ -8687,7 +9016,8 @@ function registerRoutes(app, deps) {
 
       return {
         success: true,
-        mode: 'gemini',
+        mode: lastProvider,
+        provider: lastProvider,
         model: lastModelUsed,
         tier: lastTier,
         orchestratorMode,

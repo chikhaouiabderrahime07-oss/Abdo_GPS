@@ -41,10 +41,17 @@
 
   function loadBrain() {
     const today = new Date().toISOString().slice(0, 10);
-    const def = { tone: 'fun', lang: 'auto', laughs: 0, dailyJokeCap: 20, jokesToday: 0, day: today, dismissCounts: {}, mutedCats: [], seenTs: {}, recentHashes: [] };
+    const def = {
+      tone: 'executive', lang: 'auto', laughs: 0, dailyJokeCap: 20, jokesToday: 0, day: today,
+      dismissCounts: {}, mutedCats: [], seenTs: {}, recentHashes: [],
+      humorAffinity: 0.15, chatSamples: 0, playfulChats: 0, formalChats: 0, tabHits: {}, truckFocus: {}
+    };
     try {
       const saved = Object.assign(def, JSON.parse(localStorage.getItem(STORE_KEY) || '{}'));
       if (saved.day !== today) { saved.day = today; saved.jokesToday = 0; }
+      if (!saved.tabHits || typeof saved.tabHits !== 'object') saved.tabHits = {};
+      if (!saved.truckFocus || typeof saved.truckFocus !== 'object') saved.truckFocus = {};
+      if (typeof saved.humorAffinity !== 'number') saved.humorAffinity = 0.15;
       return saved;
     } catch (_) { return def; }
   }
@@ -114,17 +121,42 @@
     }
   };
 
+  const PRO_BANK = {
+    ar: {
+      speeding: ['تنبيه سرعة: الشاحنة {t} تسير بـ {s} km/h قرب {p}. يُنصح بالتنبيه الهادئ للسائق.', 'متابعة سرعة: {t} سجّلت {s} km/h ({p}) — تحقق من حالة الطريق مع السائق.'],
+      site_douroub: ['وصول مؤكّد: الشاحنة {t} دخلت إلى {p}. جاهزة للاستلام أو التوجيه القادم.', 'تحديث ميداني: {t} وصلت إلى {p} — يمكن مراجعة وصل التسليم والجاهزية.'],
+      workshop_long: ['متابعة الورشة: الشاحنة {t} متوقفة في {p} منذ {hr} ساعات — يُنصح بالتحقق من موعد الخروج.', 'تحديث صيانة: {t} في {p} ({hr} ساعات) — مراجعة حالة الأشغال مطلوبة.'],
+      site_stuck: ['تنبيه توقّف: الشاحنة {t} ثابتة في {p} منذ {hr} ساعات — تحقق من التحميل أو السائق.', 'متابعة جاهزية: {t} متوقفة منذ {hr} ساعات في {p}.'],
+      refuel: ['تزويد وقود: تسجيل عملية تعبئة للشاحنة {t} قرب {p} — مراجعة الكمية متاحة في سجل الوقود.', 'متابعة مازوت: {t} في محطة قرب {p} — تم التحديث الآلي.'],
+      vidange: ['تذكير صيانة: الشاحنة {t} وصلت إلى موعد الفيدونج أو القاعدة الدورية.', 'أولوية صيانة: يُنصح ببرمجة الفيدونج للشاحنة {t} قريباً.'],
+      gps_dead: ['فحص تقني GPS: إشارة الشاحنة {t} متوقفة قرب {p} — يرجى فحص الجهاز أو الشريحة.'],
+      motivation: ['ملخص تشغيلي: الأسطول يعمل بانتظام تام. المساعد الذكي جاهز لأي تحليل أو تقرير.', 'متابعة الأسطول مستقرة اليوم — كل المؤشرات تحت المراقبة المباشرة.']
+    },
+    fr: {
+      speeding: ['Alerte vitesse : {t} roule à {s} km/h près de {p}. Un appel préventif au chauffeur est recommandé.'],
+      site_douroub: ['Arrivée confirmée : {t} vient d\'entrer sur {p}. Prêt pour contrôle BL / prochaine affectation.'],
+      workshop_long: ['Suivi atelier : {t} immobilisé à {p} depuis {hr}h — vérifier le délai de sortie.'],
+      site_stuck: ['Immobilisation détectée : {t} stationné à {p} depuis {hr}h — vérifier chargement / chauffeur.'],
+      refuel: ['Ravitaillement : {t} en plein carburant près de {p} — suivi enregistré.'],
+      vidange: ['Échéance maintenance : vidange / règle récurrente à planifier pour {t}.'],
+      gps_dead: ['Diagnostic GPS : signal figé sur {t} près de {p} — vérifier boîtier / SIM.'],
+      motivation: ['Point opérationnel : la flotte tourne de manière stable. Douroub AI prêt pour vos analyses.']
+    }
+  };
+
   function pickMsg(cat, vars) {
     const lang = detectLang() === 'fr' ? 'fr' : 'ar';
+    const usePlayful = brain.tone !== 'serious' && (brain.tone === 'fun' || (brain.humorAffinity || 0.15) >= 0.28 || (cat === 'ambiance' && Math.random() < (brain.humorAffinity || 0.15)));
     const b = BANK[lang] || BANK.ar;
+    const pb = PRO_BANK[lang] || PRO_BANK.ar;
     const rawName = getUserName();
     const n = localizeName(rawName, lang);
-    const list = b[cat] || b.motivation;
+    const list = (!usePlayful && pb[cat]) ? pb[cat] : (b[cat] || pb.motivation || b.motivation);
     const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
     let txt = '';
     for (let tries = 0; tries < 6; tries++) {
       const o = pick(b.open), body = pick(list), c = pick(b.close);
-      const raw = (brain.tone === 'serious') ? body : (o + '، ' + body + ' ' + c);
+      const raw = !usePlayful ? ((n && lang === 'ar') ? (n + ' — ' + body) : body) : (o + '، ' + body + ' ' + c);
       const filled = raw
         .replace(/\{n\}/g, n || (lang === 'ar' ? 'صاحبي' : ''))
         .replace(/\{t\}/g, (vars && vars.truck) || '')
@@ -270,8 +302,54 @@
     _timer = setTimeout(dismiss, DURATION);
   }
 
+  function isUserTyping() {
+    try {
+      const ae = document.activeElement;
+      return !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
+    } catch (_) { return false; }
+  }
+  function analyzeUserChat(text) {
+    const s = String(text || '').trim();
+    if (!s) return brain.humorAffinity;
+    brain.chatSamples = (brain.chatSamples || 0) + 1;
+    const isPlayful = /\b(lol|mdr|haha|hehe|xd|ptdr|lmfao)\b|[😂🤣😄😆😜😉]|هههه|نكت|مزح|ضحك/i.test(s);
+    const isFormal = /\b(rapport|audit|kpi|direction|facture|urgent|excel|pdf|dossier|chassis|immatriculation|maintenance|vidange|planning)\b|تقرير|إدارة|عاجل|ملف|صيانة/i.test(s);
+    if (isPlayful) {
+      brain.playfulChats = (brain.playfulChats || 0) + 1;
+      brain.humorAffinity = Math.min(0.55, Math.round(((brain.humorAffinity || 0.15) + 0.09) * 100) / 100);
+      brain.dailyJokeCap = Math.min(50, (brain.dailyJokeCap || 20) + 2);
+    } else if (isFormal) {
+      brain.formalChats = (brain.formalChats || 0) + 1;
+      brain.humorAffinity = Math.max(0.05, Math.round(((brain.humorAffinity || 0.15) - 0.03) * 100) / 100);
+    }
+    const trucks = s.match(/\bT\s*\d{2,4}\b/gi) || [];
+    trucks.forEach((tr) => { const k = tr.replace(/\s+/g, '').toUpperCase(); brain.truckFocus[k] = (brain.truckFocus[k] || 0) + 1; });
+    if (/vidang|maint|pneu|frein|panne|atelier|صيانة|فيدونج/i.test(s)) brain.tabHits.maintenance = (brain.tabHits.maintenance || 0) + 1;
+    if (/chauffeur|dispo|mission|remorq|transport|شوفور|سائق/i.test(s)) brain.tabHits.transport = (brain.tabHits.transport || 0) + 1;
+    if (/gasoil|fuel|plein|station|مازوت/i.test(s)) brain.tabHits.fuel = (brain.tabHits.fuel || 0) + 1;
+    saveBrain();
+    return brain.humorAffinity;
+  }
+  function trackTabVisit(tabId) {
+    if (!tabId) return;
+    brain.tabHits[tabId] = (brain.tabHits[tabId] || 0) + 1;
+    saveBrain();
+  }
+  function getBehaviorProfile() {
+    const topTabs = Object.entries(brain.tabHits || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => ({ tab: k, hits: v }));
+    const topTrucks = Object.entries(brain.truckFocus || {}).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => ({ truck: k, hits: v }));
+    const aff = Number(brain.humorAffinity || 0.15);
+    const styleLabel = aff <= 0.10 ? 'Corporate Strict' : (aff < 0.28 ? 'Exécutif Pro' : 'Dynamique & Expressif');
+    return { tone: brain.tone, humorAffinity: aff, styleLabel, chatSamples: brain.chatSamples || 0, playfulChats: brain.playfulChats || 0, formalChats: brain.formalChats || 0, topTabs, topTrucks, mutedCats: brain.mutedCats || [] };
+  }
+  function resetBehaviorProfile() {
+    brain.humorAffinity = 0.15; brain.tone = 'executive'; brain.chatSamples = 0; brain.playfulChats = 0; brain.formalChats = 0; brain.tabHits = {}; brain.truckFocus = {}; brain.mutedCats = []; brain.dismissCounts = {};
+    saveBrain();
+  }
+
   function recordLaugh() {
     brain.laughs = (brain.laughs || 0) + 1;
+    brain.humorAffinity = Math.min(0.55, Math.round(((brain.humorAffinity || 0.15) + 0.06) * 100) / 100);
     brain.dailyJokeCap = Math.min(50, 20 + Math.floor(brain.laughs * 1.5));
     saveBrain();
     return brain.dailyJokeCap;
@@ -279,6 +357,7 @@
   function recordDismiss(category) {
     const cat = String(category || 'ambiance');
     brain.dismissCounts[cat] = (brain.dismissCounts[cat] || 0) + 1;
+    brain.humorAffinity = Math.max(0.02, Math.round(((brain.humorAffinity || 0.15) - 0.05) * 100) / 100);
     brain.dailyJokeCap = Math.max(5, (brain.dailyJokeCap || 20) - 2);
     if (brain.dismissCounts[cat] >= 3 && brain.mutedCats.indexOf(cat) < 0) brain.mutedCats.push(cat);
     saveBrain();
@@ -295,6 +374,7 @@
     if (localStorage.getItem('fleet_notif_muted') === 'true') return false;
     if (cat !== 'ambiance' && isDuplicateEvent(cat, truck)) return false;
 
+    if (cat === 'ambiance' && isUserTyping()) return false;
     const useWitty = brain.tone !== 'serious' && ['speeding', 'site_douroub', 'workshop_long', 'site_stuck', 'refuel', 'vidange', 'gps_dead'].includes(cat);
     const finalBody = (source === 'ai' && d.body) ? d.body : (useWitty ? pickMsg(cat, { truck, speed: d.speed || '', place: d.place || d.location || '', hours: d.hours || 3 }) : (d.body || ''));
     const finalTitle = d.title || (cat === 'ambiance' ? '🤖 Douroub AI' : ('🔔 ' + (truck ? truck + ' · ' : '') + cat.toUpperCase()));
@@ -338,6 +418,10 @@
   }
   setTimeout(scheduleNextAmbiance, 45000);
 
+  document.addEventListener('click', function _tabTrack(ev) {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-tab]') : null;
+    if (btn && btn.getAttribute('data-tab')) trackTabVisit(btn.getAttribute('data-tab'));
+  });
   document.addEventListener('click', function _rp() { requestNotifPermission(); document.removeEventListener('click', _rp); }, { once: true });
 
   window.FleetNotifications = {
@@ -345,11 +429,12 @@
     requestPermission: requestNotifPermission,
     toggleMute: (m) => localStorage.setItem('fleet_notif_muted', m ? 'true' : 'false'),
     isMuted: () => localStorage.getItem('fleet_notif_muted') === 'true',
-    ingestAiAlert: (ev) => emitUnified(ev.kind || 'ai', { title: '🤖 Douroub AI' + (ev.truck ? ' · ' + ev.truck : ''), body: ev.text || ev.body || '', truck: ev.truck || '', place: ev.place || '', speed: ev.speed || '', hours: ev.hours || '', prompt: ev.prompt || '', severity: ev.urgent ? 'critical' : 'fun' }, 'ai'),
+    ingestAiAlert: (ev) => emitUnified(ev.kind || 'ai', { title: '🤖 Douroub AI' + (ev.truck ? ' · ' + ev.truck : ''), body: ev.text || ev.body || '', truck: ev.truck || '', place: ev.place || '', speed: ev.speed || '', hours: ev.hours || '', prompt: ev.prompt || '', severity: ev.urgent ? 'critical' : 'info' }, 'ai'),
     recordLaugh, recordDismiss, localizeName, pickMsg, pickTimeAmbianceCat,
-    setTone: (t) => { brain.tone = t === 'serious' ? 'serious' : 'fun'; saveBrain(); },
+    analyzeUserChat, trackTabVisit, getBehaviorProfile, resetBehaviorProfile,
+    setTone: (t) => { brain.tone = ['serious', 'executive', 'fun'].includes(t) ? t : 'executive'; saveBrain(); },
     unmuteCategory: (c) => { brain.mutedCats = brain.mutedCats.filter((x) => x !== c); delete brain.dismissCounts[c]; saveBrain(); },
-    getStats: () => Object.assign({}, brain, { combinationsCount: BANK.ar.open.length * BANK.ar.close.length * Object.values(BANK.ar).filter(Array.isArray).reduce((s, a) => s + a.length, 0) }),
+    getStats: () => Object.assign({}, brain, { behaviorProfile: getBehaviorProfile(), combinationsCount: BANK.ar.open.length * BANK.ar.close.length * Object.values(BANK.ar).filter(Array.isArray).reduce((s, a) => s + a.length, 0) }),
     clearSession: () => { brain.seenTs = {}; saveBrain(); _queue = []; _busy = false; document.getElementById('fleetActiveToast')?.remove(); }
   };
 
@@ -1316,8 +1401,19 @@
             '<button type="button" class="su-btn su-btn-pri" style="padding:8px 16px;font-size:12px" onclick="SuperuserGate.saveAppPassword()"><i class="fa-solid fa-floppy-disk"></i> Mettre à jour le Mot de Passe</button>' +
           '</div>' +
         '</div>' +
+        '<div class="su-sec-card" style="border-color:rgba(16,185,129,.45)">' +
+          '<h4><i class="fa-solid fa-microchip" style="color:#10b981"></i> Pool Illimité NVIDIA NIM (Moteur Principal · 40 RPM/clé)</h4>' +
+          '<div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">Moteur Next-Gen principal : <b>Qwen 4 · Kimi K3.1 Pro · Nemotron 550B · 120B VL Vision</b>. Collez autant de clés <code>nvapi-…</code> que voulu (1 par ligne, format optionnel <code>Compte 3: nvapi-…</code>).</div>' +
+          '<div id="suNvidiaStatus" style="font-size:11px;margin-top:6px;color:#94a3b8">Chargement…</div>' +
+          '<textarea id="suNvidiaBulk" class="su-input" rows="2" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:11.5px;resize:vertical" placeholder="Compte 3: nvapi-...\n(1 clé NVIDIA NIM par ligne — illimité)"></textarea>' +
+          '<div class="su-field-row" style="flex-wrap:wrap">' +
+            '<button type="button" class="su-btn su-btn-ok" style="padding:8px 13px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.saveNvidiaConfig()"><i class="fa-solid fa-plus"></i> Ajouter Clés NVIDIA</button>' +
+            '<button type="button" id="suTestNvidiaBtn" class="su-btn su-btn-ghost" style="padding:8px 12px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.testAiPool(\'nvidia\')"><i class="fa-solid fa-bolt" style="color:#10b981"></i> Tester NVIDIA</button>' +
+          '</div>' +
+          '<div id="suNvidiaKeyList" style="margin-top:9px;display:flex;flex-direction:column;gap:5px;max-height:150px;overflow-y:auto"></div>' +
+        '</div>' +
         '<div class="su-sec-card" style="border-color:rgba(168,85,247,.35)">' +
-          '<h4><i class="fa-solid fa-robot" style="color:#a855f7"></i> Pool Illimité Clés API Gemini (Auto-Rotation)</h4>' +
+          '<h4><i class="fa-solid fa-robot" style="color:#a855f7"></i> Backup &amp; Images (/image) — Pool Clés Gemini &amp; OpenRouter</h4>' +
           '<div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">Ajoutez autant de comptes Google Gemini gratuits/Pro que vous voulez (1 clé par ligne, format optionnel <code>Compte 1: AIzaSy…</code>). Rotation automatique + bascule anti-429.</div>' +
           '<div id="suAiStatus" style="font-size:11px;margin-top:6px;color:#94a3b8">Chargement…</div>' +
           '<textarea id="suGeminiBulk" class="su-input" rows="3" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:11.5px;resize:vertical" placeholder="Compte 4: AQ.Ab8...\nCompte 5: AIzaSy...\n(1 clé par ligne — supporte Vertex AQ. &amp; AI Studio AIza)"></textarea>' +
@@ -1363,6 +1459,25 @@
 
     try {
       var ai = await api('/api/superuser/ai-config');
+      var nvEl = $('suNvidiaStatus'), nvListEl = $('suNvidiaKeyList');
+      if (nvEl) {
+        nvEl.innerHTML = (ai.nvidiaEnabledKeys || 0) > 0
+          ? '<span style="color:#10b981;font-weight:800"><i class="fa-solid fa-circle-check"></i> NVIDIA Actif : ' + (ai.nvidiaEnabledKeys || 0) + ' / ' + (ai.nvidiaTotalKeys || 0) + ' clé(s)</span> · ~' + ((ai.nvidiaEnabledKeys || 0) * 40) + ' RPM'
+          : '<span style="color:#f59e0b;font-weight:700"><i class="fa-solid fa-circle-info"></i> Aucune clé NVIDIA active — ajoutez une clé nvapi-…</span>';
+      }
+      if (nvListEl) {
+        var nks = Array.isArray(ai.nvidiaKeys) ? ai.nvidiaKeys : [];
+        nvListEl.innerHTML = nks.map(function (k) {
+          var dot = k.lastStatus === 'invalid' ? '🔴' : (k.lastStatus === 'cooldown' ? '⏳' : (k.enabled ? '🟢' : '⏸'));
+          return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:8px;background:rgba(16,185,129,.06);border:1px solid rgba(16,185,129,.25);font-size:11px">' +
+            '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + dot + ' <b>' + k.label + '</b> <code style="color:#94a3b8">' + k.maskedKey + '</code>' +
+              (k.totalCalls ? ' <span style="color:#10b981">(' + k.totalCalls + ' req)</span>' : '') + '</div>' +
+            '<div style="display:flex;gap:4px;flex-shrink:0">' +
+              '<button type="button" class="su-btn su-btn-ghost" style="padding:3px 7px;font-size:10px" onclick="SuperuserGate.toggleNvidiaKey(\'' + k.id + '\')">' + (k.enabled ? 'Pause' : 'Activer') + '</button>' +
+              '<button type="button" class="su-btn su-btn-ghost" style="padding:3px 7px;font-size:10px;color:#f87171" onclick="SuperuserGate.deleteNvidiaKey(\'' + k.id + '\')"><i class="fa-solid fa-trash"></i></button>' +
+            '</div></div>';
+        }).join('');
+      }
       var ael = $('suAiStatus');
       var listEl = $('suAiKeyList');
       if (ael) {
@@ -1494,16 +1609,44 @@
     } catch (e) { toast('❌ ' + e.message, 'error'); }
   }
 
-  async function testAiPool() {
-    var btn = $('suTestPoolBtn');
+  async function saveNvidiaConfig() {
+    var bulk = $('suNvidiaBulk') ? $('suNvidiaBulk').value.trim() : '';
+    if (!bulk) { toast('Collez au moins une clé nvapi-… ci-dessus.', 'warning'); return; }
+    try {
+      var res = await api('/api/superuser/ai-config', 'POST', { nvidiaBulkKeys: bulk });
+      if ($('suNvidiaBulk')) $('suNvidiaBulk').value = '';
+      toast('⚡ Pool NVIDIA enregistré (' + (res.nvidiaEnabledKeys || 0) + ' clé(s) active(s)) !', 'success');
+      loadProtectedConfigs();
+      if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+  async function toggleNvidiaKey(id) {
+    try {
+      await api('/api/superuser/ai-config', 'POST', { nvidiaToggleId: id });
+      loadProtectedConfigs();
+      if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+  async function deleteNvidiaKey(id) {
+    if (!window.confirm('Supprimer cette clé NVIDIA du pool ?')) return;
+    try {
+      await api('/api/superuser/ai-config', 'POST', { nvidiaDeleteId: id });
+      toast('🗑️ Clé NVIDIA retirée du pool.', 'info');
+      loadProtectedConfigs();
+      if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();
+    } catch (e) { toast('❌ ' + e.message, 'error'); }
+  }
+
+  async function testAiPool(provider) {
+    var btn = provider === 'nvidia' ? $('suTestNvidiaBtn') : $('suTestPoolBtn');
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Test…'; }
     try {
-      var r = await api('/api/superuser/ai-test', 'POST', {});
+      var r = await api('/api/superuser/ai-test', 'POST', { provider: provider || 'all' });
       toast('⚡ Test Pool : ' + r.okCount + '/' + r.tested + ' clé(s) opérationnelle(s) !', r.okCount > 0 ? 'success' : 'warning');
       loadProtectedConfigs();
       if (window.FleetAIChat && window.FleetAIChat.refreshStatus) window.FleetAIChat.refreshStatus();
     } catch (e) { toast('❌ ' + e.message, 'error'); }
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-bolt" style="color:#f59e0b"></i> Tester Pool'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = provider === 'nvidia' ? '<i class="fa-solid fa-bolt" style="color:#10b981"></i> Tester NVIDIA' : '<i class="fa-solid fa-bolt" style="color:#f59e0b"></i> Tester Pool'; }
   }
 
   function toggleVis(inputId, btn) {
@@ -1570,6 +1713,9 @@
     lockNow: lockNow,
     saveAppPassword: saveAppPassword,
     saveAiConfig: saveAiConfig,
+    saveNvidiaConfig: saveNvidiaConfig,
+    toggleNvidiaKey: toggleNvidiaKey,
+    deleteNvidiaKey: deleteNvidiaKey,
     toggleAiKey: toggleAiKey,
     deleteAiKey: deleteAiKey,
     testAiPool: testAiPool,

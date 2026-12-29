@@ -3867,7 +3867,8 @@ backendAi.registerRoutes(app, {
   getTruckConfig, calculateVidangeStatus, resolveLocationName, calculateDistance,
   getLiveTrucksSnapshot, fetchGpsHistoryWindow, normalizeGpsHistoryMessages,
   parseGpsDateTimeFlexible, httpFetch: fetch,
-  getDefaultGeminiKeys: superuserAuth.getDefaultGeminiKeys
+  getDefaultGeminiKeys: superuserAuth.getDefaultGeminiKeys,
+  getDefaultNvidiaKeys: superuserAuth.getDefaultNvidiaKeys
 });
 
 // --- DEMANDE DE SERVICE (.docx generator — exact 1-page template) ---
@@ -4191,6 +4192,7 @@ app.get('/api/settings', checkAccess, (req, res) => {
   delete safeCopy.appAccessPassword;
   delete safeCopy.geminiApiKey;
   delete safeCopy.geminiApiKeys;
+  delete safeCopy.nvidiaApiKeys;
   delete safeCopy.openRouterApiKey;
   delete safeCopy.superuserSessions;
   if (safeCopy.emailAlerts) safeCopy.emailAlerts = emailAlerts.sanitizeForClient(safeCopy.emailAlerts);
@@ -4205,6 +4207,7 @@ app.post('/api/settings', checkAccess, superuserAuth.requireSuperuser, async (re
   const prevAppPassAt = SYSTEM_SETTINGS.appPasswordUpdatedAt;
   const prevGeminiKey = SYSTEM_SETTINGS.geminiApiKey;
   const prevGeminiKeys = SYSTEM_SETTINGS.geminiApiKeys;
+  const prevNvidiaKeys = SYSTEM_SETTINGS.nvidiaApiKeys;
   const prevOpenRouterKey = SYSTEM_SETTINGS.openRouterApiKey;
   const prevGeminiModel = SYSTEM_SETTINGS.geminiModel;
   const prevGeminiFallback = SYSTEM_SETTINGS.geminiAutoFallback;
@@ -4214,6 +4217,7 @@ app.post('/api/settings', checkAccess, superuserAuth.requireSuperuser, async (re
   delete bodyCopy.appAccessPassword;
   delete bodyCopy.geminiApiKey;
   delete bodyCopy.geminiApiKeys;
+  delete bodyCopy.nvidiaApiKeys;
   delete bodyCopy.openRouterApiKey;
   delete bodyCopy.superuserSessions;
   SYSTEM_SETTINGS = { ...SYSTEM_SETTINGS, ...bodyCopy };
@@ -4222,6 +4226,7 @@ app.post('/api/settings', checkAccess, superuserAuth.requireSuperuser, async (re
   if (prevAppPassAt) SYSTEM_SETTINGS.appPasswordUpdatedAt = prevAppPassAt;
   if (prevGeminiKey) SYSTEM_SETTINGS.geminiApiKey = prevGeminiKey;
   if (prevGeminiKeys) SYSTEM_SETTINGS.geminiApiKeys = prevGeminiKeys;
+  if (prevNvidiaKeys) SYSTEM_SETTINGS.nvidiaApiKeys = prevNvidiaKeys;
   if (prevOpenRouterKey) SYSTEM_SETTINGS.openRouterApiKey = prevOpenRouterKey;
   if (prevGeminiModel && !SYSTEM_SETTINGS.geminiModel) SYSTEM_SETTINGS.geminiModel = prevGeminiModel;
   if (prevGeminiFallback !== undefined && SYSTEM_SETTINGS.geminiAutoFallback === undefined) SYSTEM_SETTINGS.geminiAutoFallback = prevGeminiFallback;

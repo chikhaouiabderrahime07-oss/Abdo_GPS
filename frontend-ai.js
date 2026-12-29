@@ -676,22 +676,29 @@
     var rpm = pool.rpmLast60s || 0;
     var rpmCap = pool.rpmCapEst || (totalK * 15);
     var lat = pool.lastLatencyMs ? (pool.lastLatencyMs / 1000).toFixed(1) + 's' : '—';
+    var nvKeys = Array.isArray(pool.nvidiaKeysDetail) ? pool.nvidiaKeysDetail : [];
     var keys = Array.isArray(pool.keysDetail) ? pool.keysDetail : [];
-
-    var keysHtml = keys.length
-      ? keys.map(function (k) {
-          var badge = k.status === 'ready'
-            ? '<span style="color:#10b981;font-weight:800">🧠 Smart Prêt</span>'
-            : (k.status === 'basic_only'
-              ? '<span style="color:#f59e0b;font-weight:800">⚠️ Basique (' + (k.cooldownSec || 60) + 's)</span>'
-              : (k.status === 'cooldown'
-                ? '<span style="color:#ef4444;font-weight:800">⏳ Pause ' + (k.cooldownSec || 60) + 's</span>'
-                : '<span style="color:#ef4444;font-weight:800">🔴 Invalide</span>'));
+    var nvHtml = nvKeys.length
+      ? '<div style="font-size:10px;font-weight:800;color:#10b981;margin-top:6px">⚡ Moteur Principal — NVIDIA NIM (40 RPM / clé)</div>' +
+        nvKeys.map(function (k) {
+          var b = k.status === 'ready' ? '<span style="color:#10b981;font-weight:800">🟢 Prêt (Next-Gen)</span>'
+            : (k.status === 'cooldown' ? '<span style="color:#f59e0b;font-weight:800">⏳ Pause ' + (k.cooldownSec || 45) + 's</span>' : '<span style="color:#ef4444;font-weight:800">🔴 Invalide</span>');
+          return '<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-top:1px dashed var(--fai-brd2)">' +
+            '<span>⚡ ' + esc(k.label) + '</span>' +
+            '<span style="display:flex;gap:8px;align-items:center"><span style="color:var(--fai-muted)">' + (k.calls || 0) + ' appels</span>' + b + '</span></div>';
+        }).join('')
+      : '';
+    var keysHtml = nvHtml + (keys.length
+      ? '<div style="font-size:10px;font-weight:800;color:var(--fai-muted);margin-top:6px">🖼️ Backup &amp; Génération Images — Gemini</div>' +
+        keys.map(function (k) {
+          var badge = k.status === 'ready' ? '<span style="color:#10b981;font-weight:800">Prêt</span>'
+            : (k.status === 'basic_only' ? '<span style="color:#f59e0b;font-weight:800">Veille</span>'
+            : (k.status === 'cooldown' ? '<span style="color:#f59e0b;font-weight:800">Pause ' + (k.cooldownSec || 60) + 's</span>' : '<span style="color:#ef4444;font-weight:800">Invalide</span>'));
           return '<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-top:1px dashed var(--fai-brd2)">' +
             '<span>🔑 ' + esc(k.label) + '</span>' +
             '<span style="display:flex;gap:8px;align-items:center"><span style="color:var(--fai-muted)">' + (k.calls || 0) + ' appels</span>' + badge + '</span></div>';
         }).join('')
-      : '<div style="color:var(--fai-muted);padding:4px 0">Aucune clé Gemini active (Mode Local).</div>';
+      : (!nvKeys.length ? '<div style="color:var(--fai-muted);padding:4px 0">Aucune clé IA active (Mode Local).</div>' : ''));
 
     return '<div class="fai-popover">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;font-weight:800">' +
@@ -812,10 +819,13 @@
   function buildStatusText() {
     var pool = (S.status && S.status.pool) || {};
     var degraded = isQuotaDegraded();
-    var remStr = pool.remainingEst != null ? (' · ' + pool.remainingEst.toLocaleString('fr-FR') + ' rest.') : '';
     var latStr = pool.lastLatencyMs ? (' · ⚡' + (pool.lastLatencyMs / 1000).toFixed(1) + 's') : '';
-    var smartN = pool.smartHealthyKeys != null ? pool.smartHealthyKeys : (pool.healthyKeys || 0);
     if (!S.status.ready) return '🟡 Mode Local';
+    if (pool.primaryEngine === 'nvidia' && (pool.nvidiaHealthyKeys || 0) > 0) {
+      return '⚡ NVIDIA Next-Gen · ' + pool.nvidiaHealthyKeys + '/' + (pool.nvidiaTotalKeys || pool.nvidiaHealthyKeys) + ' clés · ' + (pool.rpmCapEst || 80) + ' RPM' + latStr;
+    }
+    var remStr = pool.remainingEst != null ? (' · ' + pool.remainingEst.toLocaleString('fr-FR') + ' rest.') : '';
+    var smartN = pool.smartHealthyKeys != null ? pool.smartHealthyKeys : (pool.healthyKeys || 0);
     return degraded ? ('⚠️ Mode Basique (Quota Smart épuisé)' + latStr) : ('🧠 Smart · 🔑 ' + smartN + '/' + (pool.totalKeys || 0) + remStr + latStr);
   }
 
@@ -953,6 +963,48 @@
         ? facts.map(function (f, i) { return '<div class="fai-mem-chip"><span dir="auto">• ' + esc(f) + '</span><button type="button" style="background:none;border:none;color:#ef4444;cursor:pointer" onclick="FleetAIChat.delMemoryFact(' + i + ')">×</button></div>'; }).join('')
         : '<div style="font-size:10px;color:var(--fai-muted);margin-top:2px">Aucune préférence enregistrée.</div>') +
     '</div>';
+  }
+
+  function renderExecutiveDispoCard(a, msgIdx, actIdx) {
+    var k = a.kpis || {};
+    var pill = function (lbl, val, col) {
+      return '<div style="padding:7px 9px;border-radius:10px;background:' + col + '16;border:1px solid ' + col + '40;text-align:center">' +
+        '<div style="font-size:15px;font-weight:900;color:' + col + '">' + (val || 0) + '</div>' +
+        '<div style="font-size:9.5px;font-weight:700;color:var(--fai-txt);opacity:.85">' + lbl + '</div></div>';
+    };
+    var det = function (title, items, fmt) {
+      if (!items || !items.length) return '';
+      return '<details style="margin-top:6px;border:1px solid var(--fai-brd2);border-radius:9px;padding:5px 9px;background:rgba(15,23,42,.04)">' +
+        '<summary style="cursor:pointer;font-weight:800;font-size:11px;color:var(--fai-h)">' + title + ' (' + items.length + ')</summary>' +
+        '<div style="margin-top:5px;max-height:130px;overflow-y:auto;font-size:10.5px;display:flex;flex-direction:column;gap:3px">' +
+          items.map(fmt).join('') +
+        '</div></details>';
+    };
+    var pList = det('🔴 Camions En Panne', a.panneTrucks, function (x) { return '<div><b>' + esc(x.truck) + '</b> — <span style="color:#ef4444">' + esc(x.comment) + '</span></div>'; });
+    var vList = det('🛢️ Vidanges Signalées', a.vidangeTrucks, function (x) { return '<div><b>' + esc(x.truck) + '</b> — <span style="color:#d97706">' + esc(x.comment) + '</span></div>'; });
+    var dList = det('👤 Chauffeurs Indisponibles', a.unavailDrivers, function (x) { return '<div><b>' + esc(x.driver) + '</b> (' + esc(x.truck) + ') · <span style="color:#7c3aed;font-weight:700">' + esc(x.status) + '</span>' + (x.note ? ' — ' + esc(x.note) : '') + '</div>'; });
+    var tList = det('🚛 Remorques En Panne', a.panneTrailers, function (x) { return '<div><b>' + esc(x.trailer) + '</b> (' + esc(x.truck) + ') — <span style="color:#dc2626">' + esc(x.comment) + '</span></div>'; });
+    return '<div class="fai-prop-card" style="border-color:rgba(16,185,129,.45);background:linear-gradient(135deg,rgba(15,23,42,.04),rgba(16,185,129,.06))">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px">' +
+        '<div style="font-weight:900;font-size:12.5px;color:var(--fai-h)">📊 ' + esc(a.title || 'Audit Exécutif Dispo') + '</div>' +
+        '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,.15);color:#059669;font-weight:800">' + esc(a.date || '') + ' · 0 Quota</span>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(74px,1fr));gap:6px">' +
+        pill('🟢 Dispo', k.dispo, '#10b981') +
+        pill('🔴 En Panne', k.panne, '#ef4444') +
+        pill('🛢️ Vidange', k.vidange, '#f59e0b') +
+        pill('🟠 Sans Chauf.', k.sansChauffeur, '#ea580c') +
+        pill('🟡 Récup', k.recup, '#eab308') +
+        pill('🟣 Congé/Mal.', (k.conge || 0) + (k.maladie || 0), '#7c3aed') +
+        pill('🚫 ANA/Repos', (k.ana || 0) + (k.repos || 0), '#64748b') +
+        pill('🚛 Rem. Panne', k.panneTrailers, '#dc2626') +
+      '</div>' + pList + vList + dList + tList +
+      '<div class="fai-prop-btns" style="margin-top:8px">' +
+        ((a.panneTrucks && a.panneTrucks.length) ? '<button type="button" class="fai-act-chip" style="border-color:#ef4444;color:#ef4444" onclick="FleetAIChat.isolateExecPanne(' + msgIdx + ',' + actIdx + ')">🗺️ Isoler En Panne (' + a.panneTrucks.length + ')</button>' : '') +
+        (((a.panneTrucks && a.panneTrucks.length) || (a.vidangeTrucks && a.vidangeTrucks.length)) ? '<button type="button" class="fai-act-chip" style="border-color:#f59e0b;color:#d97706" onclick="FleetAIChat.openExecMaintFollowup(' + msgIdx + ',' + actIdx + ')">🔧 Suivi Maint. &amp; Vidanges</button>' : '') +
+        (a.synthExcelUrl ? '<a class="fai-act-chip ok" style="text-decoration:none" href="' + baseUrl() + esc(a.synthExcelUrl) + '" download="Synthese_Dispo_Direction.xlsx">📥 Excel Direction</a>' : '') +
+        '<button type="button" class="fai-act-chip" style="border-color:#2563eb;color:#2563eb" onclick="FleetAIChat.exportMsgPdf(' + msgIdx + ')">📄 Rapport PDF</button>' +
+      '</div></div>';
   }
 
   function renderProposalCard(a, msgIdx, actIdx) {
@@ -1104,10 +1156,13 @@
             return '<button type="button" class="fai-act-chip ok" onclick="FleetAIChat.replayCmd(' + idx + ',' + ci + ')">' + esc(c.label || 'Carte') + '</button>';
           }).join('');
           var propCardsHtml = (m.actions || []).map(function (a, ai) {
-            return (a && a.type === 'ai_proposal') ? renderProposalCard(a, idx, ai) : '';
+            if (!a) return '';
+            if (a.type === 'executive_dispo_card') return renderExecutiveDispoCard(a, idx, ai);
+            if (a.type === 'ai_proposal') return renderProposalCard(a, idx, ai);
+            return '';
           }).join('');
           var actBtns = (m.actions || []).map(function (a, ai) {
-            if (!a || a.type === 'ai_proposal') return '';
+            if (!a || a.type === 'ai_proposal' || a.type === 'executive_dispo_card') return '';
             var cls = (a.type === 'declare_vidange' || a.type === 'log_refuel' || a.type === 'download_pdf') ? 'fai-act-chip ok' : 'fai-act-chip';
             return '<button type="button" class="' + cls + '" onclick="FleetAIChat.runAction(' + idx + ',' + ai + ')">' + esc(a.label) + '</button>';
           }).join('');
@@ -1149,25 +1204,34 @@
           var hasTable = !!extractMarkdownTable(m.text);
           var aiTagHtml = '<div class="fai-ai-tag"><span>🤖 Douroub AI' + (m.isWelcome ? ' · Beta' : '') + '</span>' +
             (m.ts ? '<span style="font-weight:600;opacity:.75;white-space:nowrap">' + esc(formatRelTime(m.ts)) + '</span>' : '') + '</div>';
-          var tierBadge = m.orchestratorMode === 'pro_to_flash' ? '<span class="fai-meta-pill" style="color:#7c3aed">🔀 Pro→Flash</span>'
+          var mdlName = String(m.modelUsed || '');
+          var nvShort = /kimi/i.test(mdlName) ? '🧠 Kimi K3.1 Pro'
+            : (/550b|ultra/i.test(mdlName) ? '🧠 Nemotron 550B'
+            : (/vl|120b/i.test(mdlName) ? '👁️ Nemotron 120B VL'
+            : (/qwen4/i.test(mdlName) ? '⚡ Qwen 4'
+            : (/glm/i.test(mdlName) ? '⚡ GLM-5.3 Flash'
+            : (/minimax/i.test(mdlName) ? '⚡ MiniMax M3.1' : '')))));
+          var tierBadge = nvShort ? '<span class="fai-meta-pill" style="color:#10b981;font-weight:800">' + nvShort + ' · NVIDIA</span>'
+            : (m.orchestratorMode === 'pro_to_flash' ? '<span class="fai-meta-pill" style="color:#7c3aed">🔀 Pro→Flash</span>'
             : (m.tier === 'pro' || m.orchestratorMode === 'pro_planner' ? '<span class="fai-meta-pill" style="color:#7c3aed">🧠 Pro</span>'
             : (m.tier === 'openrouter' ? '<span class="fai-meta-pill" style="color:#0284c7">🌐 OpenRouter</span>'
             : (m.orchestratorMode === 'local_deterministic' ? '<span class="fai-meta-pill" style="color:#059669">⚡ 0-Quota</span>'
             : (m.tier === 'basic' ? '<span class="fai-meta-pill" style="color:#f59e0b">⚠️ Basique</span>'
-            : (m.modelUsed ? '<span class="fai-meta-pill" style="color:#10b981">⚡ Flash</span>' : '')))));
+            : (m.modelUsed ? '<span class="fai-meta-pill" style="color:#10b981">⚡ Flash</span>' : ''))))));
           var toolsBar = '<div class="fai-mtools">' + tierBadge +
             (m.latencyMs ? '<span class="fai-meta-pill">⚡ ' + (m.latencyMs / 1000).toFixed(1) + 's</span>' : '') +
             (m.keyLabel ? '<span class="fai-meta-pill">🔑 ' + esc(m.keyLabel) + '</span>' : '') +
             '<button type="button" class="fai-mtbtn" title="Répondre / Suivi ciblé sur ce message" onclick="FleetAIChat.setReplyTo(' + idx + ')"><i class="fa-solid fa-reply"></i> Répondre</button>' +
             (isLast && idx > 0 && !m.isWelcome ? '<button type="button" class="fai-mtbtn" title="Régénérer la réponse" onclick="FleetAIChat.regenerateLast()"><i class="fa-solid fa-arrows-rotate"></i></button>' : '') +
             (hasTable ? '<button type="button" class="fai-mtbtn" title="Exporter le tableau en Excel (.xlsx)" onclick="FleetAIChat.exportTableExcel(' + idx + ')"><i class="fa-solid fa-file-excel" style="color:#10b981"></i> Excel</button>' : '') +
+            (!m.isWelcome ? '<button type="button" class="fai-mtbtn" title="Exporter en Rapport Direction PDF" onclick="FleetAIChat.exportMsgPdf(' + idx + ')"><i class="fa-solid fa-file-pdf" style="color:#ef4444"></i> PDF</button>' : '') +
             '<button type="button" class="fai-mtbtn" title="Partager sur WhatsApp" onclick="FleetAIChat.shareWhatsApp(' + idx + ')"><i class="fa-brands fa-whatsapp" style="color:#22c55e"></i></button>' +
             '<button type="button" class="fai-mtbtn" title="Copier" onclick="FleetAIChat.copyMsg(' + idx + ')"><i class="fa-regular fa-copy"></i></button>' +
             (!m.isWelcome ? '<button type="button" class="fai-mtbtn" style="color:#ef4444" title="Supprimer cette réponse" onclick="FleetAIChat.deleteMsg(' + idx + ')"><i class="fa-regular fa-trash-can"></i></button>' : '') +
           '</div>';
           return '<div class="fai-msg model' + rtlCls + '"' + dirAttr + '>' + aiTagHtml + stepsHtml + imgHtml + renderMarkdown(m.text) + genImgsHtml + dlHtml + rowHtml + followHtml + toolsBar + '</div>';
         }).join('') +
-        (S.loading ? '<div class="fai-msg model" style="display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--fai-ai-tag)"><span><i class="fa-solid fa-sparkles fa-spin"></i> Réflexion &amp; exécution en cours… <b id="faiElapsed">' + (S._elapsedSec || 0) + 's</b></span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div>' : '') +
+        (S.loading ? '<div class="fai-msg model" style="display:flex;flex-direction:column;gap:5px;color:var(--fai-ai-tag)"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span><i class="fa-solid fa-sparkles fa-spin"></i> <b>Pipeline IA Next-Gen</b> · <b id="faiElapsed">' + (S._elapsedSec || 0) + 's</b></span><button type="button" class="fai-mtbtn" style="color:#ef4444" onclick="FleetAIChat.cancelSend()">✕ Stop</button></div><div class="fai-steps"><span class="fai-step">📊 Contexte Flotte</span><span class="fai-step">⚡ NVIDIA NIM (Qwen4 / Kimi K3.1)</span><span class="fai-step">🔧 Outils &amp; Audit…</span></div></div>' : '') +
       '</div>' +
       '<div id="faiDropOv" class="fai-drop-ov" style="display:none"><i class="fa-solid fa-cloud-arrow-up" style="font-size:34px"></i><span>Déposez vos fichiers ici (Image, PDF, Excel, Word, CSV…)</span></div>' +
       '<div id="faiSlashMenu"></div>' +
@@ -1341,6 +1405,9 @@
       rememberTopicFromMessage(txt);
       if (window.FleetCompanion && typeof window.FleetCompanion.learnFromChatMessage === 'function') {
         window.FleetCompanion.learnFromChatMessage(txt);
+      }
+      if (window.FleetNotifications && typeof window.FleetNotifications.analyzeUserChat === 'function') {
+        window.FleetNotifications.analyzeUserChat(txt);
       }
     }
 
@@ -1782,6 +1849,54 @@
     runFollowUp: function (mi, fi) { var m = currentSession().messages[mi]; var f = m && m.followUps && m.followUps[fi]; if (f && f.q) send(f.q); },
     copyMsg: function (idx) { var m = currentSession().messages[idx]; if (m && m.text && navigator.clipboard) navigator.clipboard.writeText(m.text).then(function () { toast('📋 Copié !', 'info'); }); },
     exportTableExcel: exportTableExcel,
+    exportMsgPdf: function (idx) {
+      var m = currentSession().messages[idx];
+      if (!m) return;
+      var jsPDF = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+      if (!jsPDF) return toast('Module PDF (jsPDF) non chargé.', 'warning');
+      try {
+        var doc = new jsPDF({ unit: 'pt', format: 'a4' });
+        doc.setFillColor(15, 23, 42); doc.rect(0, 0, 595, 62, 'F');
+        doc.setTextColor(255, 255, 255); doc.setFontSize(15); doc.text('SPA Douroub El Djazair — Rapport Direction (Douroub AI)', 36, 30);
+        doc.setFontSize(9.5); doc.setTextColor(148, 163, 184); doc.text('Genere le ' + new Date().toLocaleString('fr-FR') + ' · Plateforme FleetOS (Dev: CHIKHAOUI Abderrahime)', 36, 48);
+        var y = 84;
+        var exec = (m.actions || []).find(function (a) { return a && a.type === 'executive_dispo_card'; });
+        if (exec && exec.kpis) {
+          var k = exec.kpis;
+          doc.setTextColor(15, 23, 42); doc.setFontSize(12); doc.text('Synthese Executive Dispo (' + k.total + ' camions)', 36, y); y += 18;
+          doc.setFontSize(10); doc.text('Disponibles: ' + k.dispo + ' | En panne: ' + k.panne + ' | Vidange: ' + k.vidange + ' | Sans Chauffeur: ' + k.sansChauffeur + ' | Remorques Panne: ' + k.panneTrailers, 36, y); y += 16;
+          doc.text('Chauffeurs indispo: Recup ' + k.recup + ' | Conge ' + k.conge + ' | Maladie ' + k.maladie + ' | ANA ' + k.ana + ' | Repos ' + k.repos, 36, y); y += 22;
+          if (doc.autoTable && exec.panneTrucks && exec.panneTrucks.length) {
+            doc.autoTable({ startY: y, head: [['Camion En Panne', 'Motif / Defaut']], body: exec.panneTrucks.map(function (x) { return [x.truck, x.comment]; }), styles: { fontSize: 9 }, headStyles: { fillColor: [220, 38, 38] } });
+            y = (doc.lastAutoTable && doc.lastAutoTable.finalY ? doc.lastAutoTable.finalY + 16 : y + 80);
+          }
+          if (doc.autoTable && exec.unavailDrivers && exec.unavailDrivers.length) {
+            doc.autoTable({ startY: y, head: [['Chauffeur', 'Camion', 'Statut', 'Note']], body: exec.unavailDrivers.map(function (x) { return [x.driver, x.truck, x.status, x.note || '']; }), styles: { fontSize: 9 }, headStyles: { fillColor: [30, 58, 138] } });
+            y = (doc.lastAutoTable && doc.lastAutoTable.finalY ? doc.lastAutoTable.finalY + 16 : y + 80);
+          }
+        } else {
+          doc.setTextColor(15, 23, 42); doc.setFontSize(10);
+          var plain = String(m.text || '').replace(/[*#`]/g, '').replace(/[^\x20-\x7E\xA0-\xFF\n]/g, ' ');
+          var lines = doc.splitTextToSize(plain, 520);
+          lines.slice(0, 65).forEach(function (ln) { if (y > 790) { doc.addPage(); y = 40; } doc.text(ln, 36, y); y += 14; });
+        }
+        doc.save('Rapport_Direction_Douroub_AI_' + new Date().toISOString().slice(0, 10) + '.pdf');
+        toast('📄 Rapport Direction PDF téléchargé !', 'success');
+      } catch (e) { toast('❌ Erreur PDF : ' + e.message, 'error'); }
+    },
+    isolateExecPanne: function (msgIdx, actIdx) {
+      var m = currentSession().messages[msgIdx], a = m && m.actions && m.actions[actIdx];
+      var names = (a && a.panneTrucks || []).map(function (x) { return x.truck; });
+      if (!names.length) return;
+      executeUiCommand({ type: 'select_trucks_on_map', payload: { trucks: names, isolate: true } });
+    },
+    openExecMaintFollowup: function (msgIdx, actIdx) {
+      var m = currentSession().messages[msgIdx], a = m && m.actions && m.actions[actIdx];
+      if (!a) return;
+      var pN = (a.panneTrucks || []).map(function (x) { return x.truck + ' (' + x.comment + ')'; }).join(', ');
+      var vN = (a.vidangeTrucks || []).map(function (x) { return x.truck; }).join(', ');
+      send('Crée un plan de suivi Maintenance & Vidanges prioritaire pour les camions signalés dans la Dispo : En panne [' + pN + '] et Vidanges [' + vN + '], et vérifie quels ordres de réparation ou vidanges manquent encore.');
+    },
     shareWhatsApp: shareWhatsApp,
     dismissPulse: function () { pulseDismissed = true; if ($('faiPulse')) $('faiPulse').style.display = 'none'; },
     openPulseAudit: function () { pulseDismissed = true; S.open = true; renderAll(); send('Fais un audit urgent de tous les camions en retard de vidange, en carburant critique ou hors-GPS, et génère un Excel prioritaire.'); },

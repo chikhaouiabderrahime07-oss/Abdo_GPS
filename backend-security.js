@@ -911,6 +911,10 @@ const DEFAULT_SEED_KEYS = [
   { id: 'def_vtx_2', label: 'Compte Défaut #2 (AI Studio)', key: _dk(['QVEuQWI4Uk42S2l4bTNTUURKNDB4ZGNpcXVt', 'VVhIa1JlUjRUQnFTc3FhR2ZONjVScnVOSHc=']) },
   { id: 'def_vtx_3', label: 'Compte Défaut #3 (AI Studio)', key: _dk(['QVEuQWI4Uk42SnB0VWJrUldRMVdzbXNobkFM', 'NTJzRWhJZnZtSGpDbnJ6aGR0aWduLUxNbmc=']) }
 ];
+const DEFAULT_NVIDIA_SEED_KEYS = [
+  { id: 'def_nv_1', label: 'NVIDIA Principal #1', key: _dk(['bnZhcGktbV9LQUt1aFJfaTBHeTJMemN3Q2FJZUYzeGNmWm1T', 'N3R2YnpCMTlJei1INEtjMEZZeWduMFAzZFFwRldXNTF4Mw==']) },
+  { id: 'def_nv_2', label: 'NVIDIA Principal #2', key: _dk(['bnZhcGkteGVUYlFhUGZNS1lsR29aT3ZVMktiUFduMzRZTzNK', 'XzVtQVlGWHdPU2x1MGpFbnJhbHU2bW1sZWVnUWFsZE81TA==']) }
+];
 
 function buildGeminiEndpoint(key, model) {
   const k = String(key || '').trim();
@@ -1187,6 +1191,20 @@ function create(deps) {
       return s.geminiApiKeys;
     }
 
+    function normalizeNvidiaKeyPool(s) {
+      if (!Array.isArray(s.nvidiaApiKeys)) s.nvidiaApiKeys = [];
+      if (!Array.isArray(s.deletedDefaultNvidiaIds)) s.deletedDefaultNvidiaIds = [];
+      let seeded = false;
+      getDefaultNvidiaKeys(s).forEach((def) => {
+        if (!s.nvidiaApiKeys.some((k) => k && (k.id === def.id || k.key === def.key))) {
+          s.nvidiaApiKeys.push(def);
+          seeded = true;
+        }
+      });
+      if (seeded && saveSettings) Promise.resolve(saveSettings()).catch(() => {});
+      return s.nvidiaApiKeys;
+    }
+
     function maskApiKey(k) {
       const str = String(k || '').trim();
       return str.length > 10 ? `${str.slice(0, 6)}••••••${str.slice(-4)}` : '••••••••';
@@ -1194,13 +1212,23 @@ function create(deps) {
 
     function serializeAiConfig(s) {
       const pool = normalizeKeyPool(s);
+      const nvPool = normalizeNvidiaKeyPool(s);
       const envKey = String(process.env.GEMINI_API_KEY || '').trim();
+      const envNv = String(process.env.NVIDIA_API_KEY || '').trim();
       const enabledCount = pool.filter((k) => k && k.enabled !== false && k.key).length + (envKey && !pool.some((k) => k.key === envKey) ? 1 : 0);
+      const nvEnabledCount = nvPool.filter((k) => k && k.enabled !== false && k.key).length + (envNv && !nvPool.some((k) => k.key === envNv) ? 1 : 0);
       return {
         success: true,
-        hasKey: enabledCount > 0,
+        hasKey: nvEnabledCount > 0 || enabledCount > 0,
         totalKeys: pool.length + (envKey && !pool.some((k) => k.key === envKey) ? 1 : 0),
         enabledKeys: enabledCount,
+        nvidiaTotalKeys: nvPool.length + (envNv && !nvPool.some((k) => k.key === envNv) ? 1 : 0),
+        nvidiaEnabledKeys: nvEnabledCount,
+        nvidiaKeys: nvPool.map((k) => ({
+          id: k.id, label: k.label || 'NVIDIA NIM', maskedKey: maskApiKey(k.key),
+          enabled: k.enabled !== false, addedAt: k.addedAt || null,
+          lastStatus: k.lastStatus || 'ready', totalCalls: k.totalCalls || 0, errors429: k.errors429 || 0
+        })),
         model: s.geminiModel || 'gemini-2.5-flash',
         autoFallback: s.geminiAutoFallback !== false,
         hasOpenRouterKey: !!String(s.openRouterApiKey || '').trim(),
@@ -1221,9 +1249,53 @@ function create(deps) {
 
     app.post('/api/superuser/ai-config', checkAccess, requireSuperuser, async (req, res) => {
       try {
-        const { apiKey, bulkKeys, model, autoFallback, toggleId, deleteId, clearAll, openRouterApiKey, openRouterModel } = req.body || {};
+        const {
+          apiKey, bulkKeys, model, autoFallback, toggleId, deleteId, clearAll, openRouterApiKey, openRouterModel,
+          nvidiaApiKey, nvidiaBulkKeys, nvidiaToggleId, nvidiaDeleteId, nvidiaClearAll
+        } = req.body || {};
         const s = getSettings();
         const pool = normalizeKeyPool(s);
+        const nvPool = normalizeNvidiaKeyPool(s);
+
+        if (nvidiaClearAll === true) {
+          s.nvidiaApiKeys = [];
+          s.deletedDefaultNvidiaIds = DEFAULT_NVIDIA_SEED_KEYS.map((d) => d.id);
+        }
+        if (nvidiaDeleteId) {
+          const delStr = String(nvidiaDeleteId);
+          if (DEFAULT_NVIDIA_SEED_KEYS.some((d) => d.id === delStr)) {
+            if (!Array.isArray(s.deletedDefaultNvidiaIds)) s.deletedDefaultNvidiaIds = [];
+            if (!s.deletedDefaultNvidiaIds.includes(delStr)) s.deletedDefaultNvidiaIds.push(delStr);
+          }
+          s.nvidiaApiKeys = nvPool.filter((k) => k.id !== delStr);
+        }
+        if (nvidiaToggleId) {
+          const item = nvPool.find((k) => k.id === String(nvidiaToggleId));
+          if (item) item.enabled = item.enabled === false;
+        }
+        const pushNvidiaLine = (line) => {
+          const clean = String(line || '').trim();
+          if (!clean) return false;
+          let label = '', keyVal = '';
+          const sep = clean.match(/^([^:=|]{2,36})\s*[:=|]\s*(nvapi-[0-9A-Za-z._\-]{20,})$/);
+          if (sep) { label = sep[1].trim(); keyVal = sep[2].trim(); }
+          else {
+            const m = clean.match(/(nvapi-[0-9A-Za-z._\-]{20,})/);
+            if (m) keyVal = m[1].trim();
+          }
+          if (!keyVal) return false;
+          if (!s.nvidiaApiKeys.some((k) => k.key === keyVal)) {
+            s.nvidiaApiKeys.push({
+              id: 'nv_' + sha256(keyVal).slice(0, 10),
+              label: label || `NVIDIA NIM #${s.nvidiaApiKeys.length + 1}`,
+              key: keyVal, enabled: true, addedAt: new Date().toISOString(),
+              lastStatus: 'ready', totalCalls: 0, errors429: 0
+            });
+          }
+          return true;
+        };
+        if (typeof nvidiaBulkKeys === 'string' && nvidiaBulkKeys.trim()) nvidiaBulkKeys.split(/\r?\n/).forEach(pushNvidiaLine);
+        if (typeof nvidiaApiKey === 'string' && nvidiaApiKey.trim()) pushNvidiaLine(nvidiaApiKey);
 
         if (clearAll === true) {
           s.geminiApiKeys = [];
@@ -1250,6 +1322,7 @@ function create(deps) {
         rawLines.forEach((line) => {
           const clean = String(line || '').trim();
           if (!clean) return;
+          if (/nvapi-[0-9A-Za-z._\-]{20,}/.test(clean)) { pushNvidiaLine(clean); return; }
           let label = '';
           let keyVal = clean;
           const sep = clean.match(/^([^:=|]{2,36})\s*[:=|]\s*((?:AIza|AQ\.)[0-9A-Za-z._\-]{18,})$/);
@@ -1287,34 +1360,67 @@ function create(deps) {
     app.post('/api/superuser/ai-test', checkAccess, requireSuperuser, async (req, res) => {
       try {
         const s = getSettings();
-        const pool = normalizeKeyPool(s).filter((k) => k && k.enabled !== false && k.key);
-        if (!pool.length) return res.status(400).json({ error: 'Aucune clé Gemini active dans le pool.' });
-        const model = String(s.geminiModel || 'gemini-2.5-flash');
+        const prov = String((req.body && req.body.provider) || 'all').toLowerCase();
         const results = [];
-        for (const item of pool) {
-          try {
-            const r = await fetch(buildGeminiEndpoint(item.key, model), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'OK' }] }], generationConfig: { maxOutputTokens: 4 } })
-            });
-            if (r.ok) { item.lastStatus = 'ready'; results.push({ id: item.id, label: item.label, ok: true, status: 200 }); }
-            else {
-              const j = await r.json().catch(() => ({}));
-              item.lastStatus = r.status === 429 ? 'cooldown' : 'invalid';
-              results.push({ id: item.id, label: item.label, ok: false, status: r.status, error: (j.error && j.error.message) || ('HTTP ' + r.status) });
+        if (prov === 'all' || prov === 'nvidia') {
+          const nvPool = normalizeNvidiaKeyPool(s).filter((k) => k && k.enabled !== false && k.key);
+          for (const item of nvPool) {
+            try {
+              const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${item.key}` },
+                body: JSON.stringify({ model: 'qwen/qwen4-35b-a3b', messages: [{ role: 'user', content: 'OK' }], max_tokens: 4 })
+              });
+              if (r.ok) { item.lastStatus = 'ready'; results.push({ id: item.id, provider: 'nvidia', label: item.label, ok: true, status: 200 }); }
+              else {
+                const j = await r.json().catch(() => ({}));
+                item.lastStatus = r.status === 429 ? 'cooldown' : 'invalid';
+                results.push({ id: item.id, provider: 'nvidia', label: item.label, ok: false, status: r.status, error: (j.error && j.error.message) || j.detail || ('HTTP ' + r.status) });
+              }
+            } catch (err) {
+              item.lastStatus = 'error';
+              results.push({ id: item.id, provider: 'nvidia', label: item.label, ok: false, error: err.message });
             }
-          } catch (err) {
-            item.lastStatus = 'error';
-            results.push({ id: item.id, label: item.label, ok: false, error: err.message });
           }
         }
+        if (prov === 'all' || prov === 'gemini') {
+          const pool = normalizeKeyPool(s).filter((k) => k && k.enabled !== false && k.key);
+          const model = String(s.geminiModel || 'gemini-2.5-flash');
+          for (const item of pool) {
+            try {
+              const r = await fetch(buildGeminiEndpoint(item.key, model), {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'OK' }] }], generationConfig: { maxOutputTokens: 4 } })
+              });
+              if (r.ok) { item.lastStatus = 'ready'; results.push({ id: item.id, provider: 'gemini', label: item.label, ok: true, status: 200 }); }
+              else {
+                const j = await r.json().catch(() => ({}));
+                item.lastStatus = r.status === 429 ? 'cooldown' : 'invalid';
+                results.push({ id: item.id, provider: 'gemini', label: item.label, ok: false, status: r.status, error: (j.error && j.error.message) || ('HTTP ' + r.status) });
+              }
+            } catch (err) {
+              item.lastStatus = 'error';
+              results.push({ id: item.id, provider: 'gemini', label: item.label, ok: false, error: err.message });
+            }
+          }
+        }
+        if (!results.length) return res.status(400).json({ error: 'Aucune clé IA active dans le pool.' });
         if (saveSettings) await saveSettings().catch(() => {});
         res.json({ success: true, tested: results.length, okCount: results.filter((x) => x.ok).length, results });
       } catch (e) {
         res.status(500).json({ error: e.message });
       }
     });
+  }
+
+  function getDefaultNvidiaKeys(s) {
+    const settings = s || (getSettings && getSettings()) || {};
+    const deleted = new Set(Array.isArray(settings.deletedDefaultNvidiaIds) ? settings.deletedDefaultNvidiaIds : []);
+    return DEFAULT_NVIDIA_SEED_KEYS.filter((d) => !deleted.has(d.id)).map((d) => ({
+      id: d.id, label: d.label, key: d.key, enabled: true, isDefault: true,
+      addedAt: settings.geminiUpdatedAt || new Date().toISOString(),
+      lastStatus: 'ready', totalCalls: 0, errors429: 0
+    }));
   }
 
   function getDefaultGeminiKeys(s) {
@@ -1332,6 +1438,7 @@ function create(deps) {
     requireSuperuser,
     verifyToken,
     getClientSecurityMeta,
+    getDefaultNvidiaKeys,
     getDefaultGeminiKeys,
     buildGeminiEndpoint,
     registerRoutes
