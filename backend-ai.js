@@ -1126,7 +1126,8 @@ function createActionsEngine(deps) {
         summaryLines.push(`  Ligne ${ri + 1}: ${JSON.stringify(r)}`);
       });
     });
-    return { batchId, totalRows, sheetCount: tables.length, geminiPromptText: summaryLines.join('\n') };
+    const allHeaders = tables.flatMap((t) => Array.isArray(t.headers) ? t.headers : []);
+    return { batchId, totalRows, sheetCount: tables.length, headers: allHeaders, geminiPromptText: summaryLines.join('\n') };
   }
 
   function ingestRawTextTable(rawMessage) {
@@ -4546,8 +4547,8 @@ function createCompanion(deps) {
                 id: evId, kind: 'speeding', urgent: true, priority: 95,
                 truck: t.name, place: t.placeLabel, speed: t.speed, limit: spdLimit,
                 text: isAr
-                  ? `🔥 أممم ${firstName || 'صاحبي'}! الكاميو **${t.name}** راه طاير في الطريق بـ **${t.speed} كم/سا** قرب **${t.placeLabel}** — في التأني السلامة شبيه هذا؟ عيطلو ينقص شوية!`
-                  : `🔥 Ouh là ${firstName || ''} ! **${t.name}** file à **${t.speed} km/h** près de **${t.placeLabel}** — un petit rappel calme sur la route ?`,
+                  ? `🏎️😂 هذا طاير يسوق في فيراري ولا كاميو يا ${firstName || 'صاحبي'}؟! **${t.name}** راه داير **${t.speed} كم/سا** قرب **${t.placeLabel}** — عيطلو ينقص شوية، في التأني السلامة!`
+                  : `🏎️😂 Il se croit en Ferrari ou en camion ${firstName || ''} ?! **${t.name}** file à **${t.speed} km/h** près de **${t.placeLabel}** — un petit appel calme pour lever le pied !`,
                 prompt: isAr ? `وريني موقع ${t.name} وتفاصيل السرعة ضك` : `Montre ${t.name} sur la carte et vérifie son historique de vitesse.`
               });
             }
@@ -4563,10 +4564,10 @@ function createCompanion(deps) {
                 truck: t.name, place: t.siteName,
                 text: isAr
                   ? (isPark
-                    ? `📦 وووواو ${firstName || 'صاحبي'}! الكاميو **${t.name}** راه لحق لـ **${t.siteName}** — أرواح شوف بالك جاب بون دو ليفريزون جديد سخون 😄`
+                    ? `🚛 ${firstName || 'صاحبي'}، الكاميو **${t.name}** دخل للبارك (**${t.siteName}**) على السلامة — شوف مع الشوفور الوراق والبرنامج الجاي ✨`
                     : `🏭 ${firstName || 'صاحبي'}، الكاميو **${t.name}** دخل لـ **${t.siteName}** ضك.`)
                   : (isPark
-                    ? `📦 Wooow ${firstName || ''} ! **${t.name}** vient d'arriver à **${t.siteName}** — va voir, il a peut-être un nouveau Bon de Livraison tout chaud 😄`
+                    ? `🚛 **${t.name}** est bien rentré au site **${t.siteName}** — prêt pour contrôle documents / prochaine mission ✨`
                     : `🏭 **${t.name}** vient d'entrer à **${t.siteName}**.`),
                 prompt: isAr ? `اعطيني حالة ${t.name} ضك` : `Donne-moi l'état complet de ${t.name} maintenant.`
               });
@@ -7975,10 +7976,10 @@ function registerRoutes(app, deps) {
     return s || clean;
   }
 
-  // ── SUPER-ORCHESTRATOR: Gemini 3/4 Multi-Account × Multi-Model Matrix Rotation (~1,100+ RPD / free key) ──
-  const PRO_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash', 'gemini-4-helium', 'gemini-3.8-flash'];
-  const FLASH_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash'];
-  const SMART_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-4-helium', 'gemini-3.8-flash'];
+  // ── SUPER-ORCHESTRATOR: Gemini 4 (Helium/Hydrogen) + Gemini 3.x HIGH Reasoning Matrix Rotation ──
+  const PRO_MODELS = ['gemini-4-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash'];
+  const FLASH_MODELS = ['gemini-3-flash-preview', 'gemini-4-helium', 'gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  const SMART_MODELS = ['gemini-4-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
   const BASIC_MODELS = ['gemma-4-31b-it', 'gemma-4-26b-a4b-it'];
   let rrCursor = 0;
   const modelKeyCooldowns = new Map(); // `${key}::${model}` -> { until, strikes, reason }
@@ -8188,10 +8189,15 @@ function registerRoutes(app, deps) {
   function buildGeminiRequestBody(mdl, bodyObj) {
     const out = Object.assign({}, bodyObj);
     const gc = Object.assign({}, (bodyObj && bodyObj.generationConfig) || {});
-    if (/^gemini-4|^gemini-3\.(8|7|6)/i.test(mdl)) {
-      gc.thinkingConfig = { thinkingLevel: 'low' };
-    } else if (/^gemini-3/i.test(mdl)) {
-      gc.thinkingConfig = { thinkingLevel: 'minimal' };
+    if (/^gemini-4/i.test(mdl)) {
+      gc.thinkingConfig = { thinkingLevel: 'xhigh' };
+      gc.maxOutputTokens = Math.max(Number(gc.maxOutputTokens || 0), 4096);
+    } else if (/^gemini-3\.(8|7|6|5)|^gemini-3-flash/i.test(mdl)) {
+      gc.thinkingConfig = { thinkingLevel: 'high' };
+      gc.maxOutputTokens = Math.max(Number(gc.maxOutputTokens || 0), 4096);
+    } else if (/^gemini-3\.1/i.test(mdl)) {
+      gc.thinkingConfig = { thinkingLevel: 'medium' };
+      gc.maxOutputTokens = Math.max(Number(gc.maxOutputTokens || 0), 3200);
     } else {
       delete gc.thinkingConfig;
     }
@@ -8203,22 +8209,21 @@ function registerRoutes(app, deps) {
     const pool = getActiveKeyPool();
     if (!pool.length) throw new Error('Aucune clé Gemini configurée.');
 
-    // Multi-Account × Multi-Model Matrix Rotation:
-    // Exhaust ALL accounts on each smart Gemini 3/4 model before stepping down to the next model (1,100+ RPD per free key)
+    // Multi-Account × Multi-Model Matrix Rotation (Max Intelligence First: Gemini 4 Helium/Hydrogen HIGH -> Gemini 3.8/3/3.5 HIGH -> 3.5/3.1 Lite):
     const pref = String(preferredModel || '').trim();
     const isRetiredPref = /^(gemini-2\.5-(pro|flash)|gemini-2\.0-flash|gemini-4-argon)$/i.test(pref);
     const uniq = (arr) => Array.from(new Set(arr.filter(Boolean)));
-    const proModels = uniq([!isRetiredPref && pref && /pro|4-|3\.(8|5)-flash/i.test(pref) ? pref : null, ...PRO_MODELS]);
+    const proModels = uniq([!isRetiredPref && pref && /pro|4-|3\.(8|5|0)|3-flash/i.test(pref) ? pref : null, ...PRO_MODELS]);
     const flashModels = uniq([!isRetiredPref && pref && !/gemma/i.test(pref) ? pref : null, ...FLASH_MODELS]);
 
     const tierPlan = stageHint === 'pro'
       ? [
-          { tier: 'pro', models: proModels, timeoutMs: 16000 },
-          { tier: 'smart', models: flashModels, timeoutMs: 13000 },
+          { tier: 'pro', models: proModels, timeoutMs: 21000 },
+          { tier: 'smart', models: flashModels, timeoutMs: 15000 },
           { tier: 'basic', models: BASIC_MODELS, timeoutMs: 11000 }
         ]
       : [
-          { tier: 'smart', models: flashModels, timeoutMs: 13000 },
+          { tier: 'smart', models: flashModels, timeoutMs: 18000 },
           { tier: 'basic', models: BASIC_MODELS, timeoutMs: 11000 }
         ];
     if (autoFallback === false && pref && !isRetiredPref) {
@@ -8255,10 +8260,11 @@ function registerRoutes(app, deps) {
           const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(entry.key)}`;
           const t0 = Date.now();
           let gRes, gJson = {};
+          const reqTimeout = /^gemini-4/i.test(mdl) ? 11000 : stage.timeoutMs;
           try {
             gRes = await doFetch(endpoint, {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(reqPayload), signal: AbortSignal.timeout(stage.timeoutMs)
+              body: JSON.stringify(reqPayload), signal: AbortSignal.timeout(reqTimeout)
             });
             gJson = await gRes.json().catch(() => ({}));
           } catch (netErr) {
@@ -8547,9 +8553,9 @@ function registerRoutes(app, deps) {
       };
     }
 
-    // 2. Explicit Chat Confirmation for Bulk Pending Proposals (works even without Gemini key!)
+    // 2. Explicit Chat Confirmation for Pending Proposals (NEVER writes without 2-step modal!)
     const trimmedMsg = String(message || '').trim();
-    const confirmRegex = /^(oui|yes|confirm|confirmer|ok|valider|applique|appliquer|d['\s]?accord|موافق|نعم|أكد|تأكيد|وافق)\b/i;
+    const confirmRegex = /^(?:oui|yes|confirm\w*|ok|valider?|appliqu\w*|d['\s]?accord|موافق|نعم|أكد|تأكيد|وافق|كونفيرم[\u0600-\u06FF]*|طبق[\u0600-\u06FF]*|ابليكي|أوكي|اوكي|خلاص\s*(?:كونفيرم[\u0600-\u06FF]*|طبق[\u0600-\u06FF]*|وافق))(?:\s|$|[!.؟،,:])/i;
     const cancelNegationRegex = /\b(annul\w*|cancel\w*|stop|non|no|pas|ne\s+modifi\w*|never|don'?t|do\s+not|rien)\b|لا/i;
     const isConfirmedReply = confirmRegex.test(trimmedMsg) && !cancelNegationRegex.test(trimmedMsg);
     const explicitConfirmId = String(confirmedProposalId || '').trim();
@@ -8572,13 +8578,26 @@ function registerRoutes(app, deps) {
           };
         }
       }
-      // Casual chat "oui" NEVER injects into MongoDB directly — opens the Big Double-Confirmation Modal instead!
+      // Casual chat "oui / confirmer" NEVER injects into MongoDB directly — opens the Big Avant→Après Double-Confirmation Modal!
+      const msgIsArGuard = language === 'ar' || /[\u0600-\u06FF]/.test(trimmedMsg);
       return {
         success: true, mode: 'action-guard',
-        reply: '🛡️ **Sécurité MongoDB :** Pour éviter toute erreur, aucune écriture n\'est exécutée par simple message texte. Vérifiez le détail complet dans la **fenêtre de contrôle** qui vient de s\'ouvrir et validez les 2 étapes.',
+        reply: msgIsArGuard
+          ? '🛡️ **حماية قاعدة البيانات MongoDB :** لا يمكن تأكيد أي تعديل برسالة نصية فقط. تم فتح **نافذة المقارنة (القديم ← الجديد)** على الشاشة — راجع كل التعديلات واضغط تأكيد المرحلتين.'
+          : '🛡️ **Sécurité MongoDB :** Aucune écriture n\'est exécutée par simple message texte. Vérifiez **Ancien (Avant) → Nouveau (Après)** dans la fenêtre qui vient de s\'ouvrir et validez les 2 étapes.',
         downloads: [], images: [],
-        uiCommands: [{ type: 'open_db_guard_modal', autoRun: true, label: '🛡️ Ouvrir Fenêtre de Contrôle MongoDB', payload: { proposalId: candidatePropId } }],
+        uiCommands: [{ type: 'open_db_guard_modal', autoRun: true, label: '🛡️ Ouvrir Fenêtre Avant → Après', payload: { proposalId: candidatePropId } }],
         actions: [], steps: ['🛡️ Double confirmation requise'], followUps: [], memoryUpdates: [], pool: getPoolStats()
+      };
+    }
+    if (isConfirmedReply && !candidatePropId && !attachments?.length) {
+      const msgIsArNone = language === 'ar' || /[\u0600-\u06FF]/.test(trimmedMsg);
+      return {
+        success: true, mode: 'action-guard',
+        reply: msgIsArNone
+          ? '⚠️ **لم يتم تعديل أي شيء في قاعدة البيانات :** لا توجد حالياً أي عملية تعديل معلّقة (انتهت صلاحيتها أو تم تطبيقها سابقاً). أعد إرسال الطلب أو الملف لفتح نافذة المقارنة **القديم ← الجديد** قبل الحفظ.'
+          : '⚠️ **Aucune modification appliquée dans MongoDB :** aucune proposition en attente n\'a été trouvée (expirée ou déjà traitée). Relancez la demande ou ré-uploadez le fichier pour ouvrir la fenêtre **Avant → Après**.',
+        downloads: [], images: [], uiCommands: [], actions: [], steps: ['🛡️ Aucune proposition en attente'], followUps: [], memoryUpdates: [], pool: getPoolStats()
       };
     }
 
@@ -8597,13 +8616,23 @@ function registerRoutes(app, deps) {
     let preBatchInfo = null;
     if (hasAtt) preBatchInfo = await actionsEngine.ingestSpreadsheetsFromAttachments(attachments);
     if (!preBatchInfo) preBatchInfo = actionsEngine.ingestRawTextTable(message);
+    const batchHeadersTxt = Array.isArray(preBatchInfo && preBatchInfo.headers) ? preBatchInfo.headers.join(' ') : '';
     const wantsReplaceAll = /supprim|effac|retir|delete|remove|reset|reinitialis|ancien.*relat|old\s*relat|unlink|امسح|احذف|فسخ|قديم|العلاق|اعادة/i.test(String(message || ''));
-    const wantsDriverTableSync = !!(preBatchInfo && /chauffeur|driver|dispo|affect|relation|camion|truck|remorq|شوفور|سائق|شاحن/i.test(String(message || '') + ' ' + JSON.stringify(preBatchInfo.headers || [])));
+    const isReadOnlyBatchQ = /^\s*(?:combien|quel(?:s|le|les)?|liste|affiche|montre|قداه|شحال|كم|وريني)(?:\s|$)/i.test(String(message || '')) && !/(maj|mise\s*[àa]\s*jour|update|modif|appliqu|remplac|reconstru|sync|ميزاجور|تحديث|بدل|عدل|سجل|طبق)/i.test(String(message || ''));
+    const wantsDriverTableSync = !!(preBatchInfo && !isReadOnlyBatchQ && /chauffeur|driver|dispo|affect|relation|camion|truck|remorq|immat|etat|chassi|شوفور|شوافر|سائق|سواق|شاحن|كوامن|كاميو|رومورك|مقطور|ميزاجور|تحديث|طابلو|جدول|جاهزي/i.test(String(message || '') + ' ' + batchHeadersTxt));
+
+    // Deterministic Pre-Engine: Guarantee 100% accurate 80-truck Excel/Table Dispo analysis + Avant→Après proposal BEFORE LLM
+    let prePreparedProposal = null;
+    if (preBatchInfo && wantsDriverTableSync) {
+      try {
+        const propRes = await actionsEngine.proposeBulkExcelApply(fleet, { batchId: preBatchInfo.batchId, mode: 'dispo', replaceAllRelations: wantsReplaceAll }, collector);
+        if (propRes && !propRes.error) prePreparedProposal = propRes;
+      } catch (_) {}
+    }
 
     if (!hasAnyLlm && preBatchInfo && wantsDriverTableSync) {
-      const propRes = await actionsEngine.proposeBulkExcelApply(fleet, { batchId: preBatchInfo.batchId, mode: 'dispo', replaceAllRelations: wantsReplaceAll }, collector);
-      const reply = propRes.error ? `⚠️ ${propRes.error}` : `📊 **Analyse Exécutive Instantanée (${preBatchInfo.totalRows} lignes · 0 quota IA)**${wantsReplaceAll ? ' — anciennes relations prêtes à être retirées !' : ''}\nConsultez la carte d'audit ci-dessous puis cliquez **« Confirmer et Appliquer »** (ou répondez **Oui**).`;
-      return { success: true, mode: 'deterministic-table', orchestratorMode: 'local_deterministic', reply, downloads: collector.downloads, images: [], uiCommands: collector.uiCommands, actions: collector.actions, steps: collector.steps, followUps: ['Oui, confirmer et appliquer', 'Voir la base chauffeurs'], memoryUpdates: [], pool: getPoolStats() };
+      const reply = !prePreparedProposal ? '⚠️ Impossible de préparer la proposition pour ce tableau.' : `📊 **Analyse Exécutive Instantanée (${preBatchInfo.totalRows} lignes · 0 quota IA)**${wantsReplaceAll ? ' — anciennes relations prêtes à être retirées !' : ''}\nVérifiez **Ancien (Avant) → Nouveau (Après)** dans la fenêtre de contrôle qui vient de s'ouvrir puis validez les 2 étapes.`;
+      return { success: true, mode: 'deterministic-table', orchestratorMode: 'local_deterministic', reply, downloads: collector.downloads, images: [], uiCommands: collector.uiCommands, actions: collector.actions, steps: collector.steps, followUps: ['Voir la base chauffeurs', 'Exporter le bilan en PDF'], memoryUpdates: [], pool: getPoolStats() };
     }
     if (!hasAnyLlm) {
       const reply = await runLocalFallback(String(message), fleet, collector);
@@ -8691,7 +8720,7 @@ function registerRoutes(app, deps) {
         `   - Si un camion a \`gpsHealth="stale"\` (2h-24h), signale le retard du signal. Si \`immobileAlert=true\` (>3j immobile hors base/atelier), signale proactivement l'anomalie.\n` +
         `   - Pour les questions par ville/commune (ex: Guedila, Biskra, Oran), appelle TOUJOURS \`find_trucks(locationQuery:...)\` et distingue les camions avec GPS actif de ceux en GPS coupé.\n` +
         `2. **IA OUVERTE + IMAGES + FICHIERS** : Réponds à TOUTE question générale/technique/logistique/code/rédaction (utilise \`web_search\` si besoin), génère des images via \`generate_image\`, analyse fichiers/images joints, utilise tes outils flotte (dont \`run_fleet_analytics_query\`).\n` +
-        `2b. **EXÉCUTION AUTONOME SUR TOUTE L'APPLICATION (SINGLE AUTO vs BULK CONFIRMATION)** : Tu PEUX modifier les données opérationnelles normales (chauffeurs, camions, remorques, Clients + Clients Finaux + corrélations + Zones GPS via \`propose_manage_clients_and_zones\` ou Excel \`mode:"clients"\`, reconstruction complète Dispo via Excel \`mode:"dispo"\`, papiers, vidanges, maintenance, ordres de réparation, bons atelier, gasoil manuel, missions multi-étapes avec vidange/arrêt/multi-clients via \`manage_fleet_missions(action:"start"|"add_leg"|"complete")\`, Excel/ZIP/OCR) avec Safety Backup 30j + Historique permanent \`FleetAssignmentHistory\` ("moved from <A> to <B>") ! Les modifications **unitaires** (\`applied: true\`) sont appliquées immédiatement avec bouton **Annuler (1-Clic Undo)**. Les modifications **en masse** (\`isBulk: true\`, \`previewReady: true\`, ex: papiers pour toute la flotte, Excel/ZIP/OCR, \`propose_bulk_fleet_update\`, multi-clients) retournent une carte de prévisualisation SANS modifier la base : ne dis JAMAIS qu'elles sont déjà appliquées, invite l'utilisateur à cliquer **"Confirmer et Appliquer"** ou à répondre **"Oui / Confirmer"** dans le chat.\n` +
+        `2b. **GARDE-FOU MONGODB STRICT — ZÉRO ÉCRITURE SILENCIEUSE & ZÉRO HALLUCINATION (CRITIQUE)** : Tu peux PRÉPARER des modifications opérationnelles (chauffeurs, camions, remorques, Clients + Clients Finaux + Zones GPS via \`propose_manage_clients_and_zones\`, reconstruction Dispo via Excel \`mode:"dispo"\`, papiers, vidanges, maintenance, ordres de réparation, bons atelier, gasoil manuel, Excel/ZIP/OCR) avec Safety Backup 30j + Historique permanent \`FleetAssignmentHistory\`. **MAIS AUCUNE écriture (même unitaire !) n'est JAMAIS appliquée directement par toi** : chaque outil \`propose_*\` retourne \`applied: false\` et ouvre automatiquement la **fenêtre plein écran « 🛡️ Contrôle d'Injection MongoDB (Ancien → Nouveau) »** chez l'utilisateur. **INTERDICTION ABSOLUE D'HALLUCINER UNE CONFIRMATION** : ne dis JAMAIS *« c'est confirmé / appliqué / enregistré / راني كونفيرميت / طبقت التعديلات »* ! Dis TOUJOURS : *« La fenêtre de contrôle **Avant (Ancien) → Après (Nouveau)** vient de s'ouvrir : vérifiez les changements puis validez les 2 étapes pour enregistrer dans MongoDB. »* Si l'utilisateur te demande de confirmer une ancienne modification qui n'est plus en attente, dis-lui honnêtement qu'AUCUNE écriture n'a été faite et propose-lui de relancer la proposition.\n` +
         `2c. **SUPER-MOTEURS AUTONOMES (62 OUTILS · 1000+ SCÉNARIOS)** : Pour TOUTE demande complexe ou imprévue, combine tes 62 outils : \`manage_recurring_rules\` (règles récurrentes Pneus/Freins/Graissage/Filtre Gasoil/Papiers sur km/jours/litres/pleins/missions + enregistrement changements + anomalies Théorique vs Réel), \`get_driver_and_truck_kpi_report\` (KPI séparés par Chauffeur : nb fois & jours repos/maladie/congé/mission/rotations ET par Camion : panne/maintenance/gasoil/coûts/chauffeurs ayant conduit + export Excel), \`propose_manage_clients_and_zones\` (clients, sous-clients, zones GPS, auto-géocodage des manques), \`create_watch_mission\` / \`manage_watch_missions\` (surveillance temps réel chauffeur suspect/ivre, conduite nocturne, vitesse custom, arrêt prolongé, sortie zone), \`analyze_driver_behavior_and_safety\` (audit GPS erratique/fatigue/zig-zag), \`run_cross_collection_analytics\` (requêtes BI & comparaisons Période A vs B sur 10 collections), \`fleet_financial_and_roi_calculator\` (TCO, camions gouffres, hausse prix gasoil), \`smart_dispatch_and_route_optimizer\` (affectation optimale & plan multi-étapes), \`predictive_maintenance_and_fleet_health\` (prévision dates vidanges & conformité), \`fuel_forensics_and_station_auditor\` (anti-fraude pleins nuit/débordement), \`draft_official_company_document\` (Ordre de Mission, Avertissement, PV, Rapport DG en PDF), \`universal_math_convert_and_scenario_simulator\` (rotations tonnage & rentabilité).\n` +
         `3. **ACTIONS CARTE & EXPORTS** : Historique GPS -> \`get_truck_history_and_draw_map(drawOnMap:true)\` ; Localiser/isoler -> \`navigate_app(target:"map", truckNames:[...])\` ; Trajet gasoil -> \`calculate_trip_fuel(drawOnMap:true)\` ; Excel -> \`generate_excel_report\`.\n` +
         `4. **MÉMOIRE LONG-TERME & NOTIFICATIONS ADAPTATIVES** : Si l'utilisateur demande d'activer/couper/régler des notifications (ex: "نبهني كي يفوت كاميو 90", "je ne m'intéresse pas aux alertes GPS, garde seulement vidanges et gasoil", "alerte-moi sur le trafic"), appelle OBLIGATOIREMENT \`configure_user_notifications\` pour mettre à jour ses réglages réels et ses centres d'intérêt ! Pour toute préférence générale ou règle à retenir, ajoute aussi \`[[MEMORY_SAVE:{"type":"watcher"|"fact","text":"résumé concis"}]]\`.\n` +
@@ -8703,7 +8732,10 @@ function registerRoutes(app, deps) {
         ? 'LANGUE OBLIGATOIRE : Réponds en Arabe / Darija algérienne claire.'
         : (language === 'en' ? 'MANDATORY LANGUAGE: Always reply in concise English.'
         : (language === 'fr' ? 'LANGUE OBLIGATOIRE : Réponds toujours en Français clair.' : ''));
-      const fullSysInstruction = [langDirective, extraSystemDirective, sysInstruction].filter(Boolean).join('\n');
+      const prePropDirective = prePreparedProposal
+        ? `PROPOSITION EXCEL DÉJÀ PRÉPARÉE PAR LE SERVEUR (proposalId="${prePreparedProposal.proposalId || ''}", ${prePreparedProposal.operationsCount || 0} opérations Avant→Après prêtes, carte exécutive + fenêtre de contrôle plein écran en cours d'ouverture). NE rappelle PAS propose_bulk_excel_apply ni generate_excel_report ! Présente clairement les chiffres exacts du tableau en ${msgIsAr ? 'Darija algérienne' : 'Français'} et dis à l'utilisateur que la fenêtre **Ancien (Avant) → Nouveau (Après)** vient de s'ouvrir pour valider les 2 étapes avant l'écriture dans MongoDB (ne dis JAMAIS que c'est déjà appliqué).`
+        : '';
+      const fullSysInstruction = [langDirective, extraSystemDirective, prePropDirective, sysInstruction].filter(Boolean).join('\n');
 
       // Strictly sanitize conversation turns: drop welcome/error bubbles, start on 'user', and merge consecutive same-role entries
       const contents = [];
@@ -8845,6 +8877,24 @@ function registerRoutes(app, deps) {
 
       const parsedDir = extractDirectivesFromReply(finalReply);
       finalReply = (parsedDir.cleanText || finalReply).replace(/\u05D5/g, 'و').replace(/[\u0590-\u05FF]/g, '');
+      // Server-side anti-hallucination & mandatory Avant->Après modal auto-popup guarantee:
+      const pendingProps = collector.actions.filter((a) => a && a.type === 'ai_proposal' && a.proposalId && !a.applied);
+      if (pendingProps.length) {
+        const latestPropId = pendingProps[pendingProps.length - 1].proposalId;
+        if (!collector.uiCommands.some((u) => u && u.type === 'open_db_guard_modal' && u.payload && u.payload.proposalId === latestPropId)) {
+          collector.uiCommands.push({
+            type: 'open_db_guard_modal',
+            autoRun: true,
+            label: '🛡️ Ouvrir Fenêtre Avant → Après',
+            payload: { proposalId: latestPropId }
+          });
+        }
+      } else if (/(كونفيرميت|طبقت\s+(?:كامل\s+)?التعديلات|تم\s+تطبيق\s+التعديلات|j'ai\s+(?:confirm[ée]|appliqu[ée])\s+(?:la\s+mise|les\s+modifications)|modifications?\s+(?:ont\s+été\s+|sont\s+)appliqu[ée]es?)/i.test(finalReply)) {
+        const guardBanner = msgIsAr
+          ? '⚠️ **تنبيه أمان MongoDB :** لم يتم حقن أي تعديل في قاعدة البيانات خلال هذه الرسالة (التعديل يتم فقط بعد التحقق من نافذة **القديم ← الجديد** وتأكيد المرحلتين).\n\n'
+          : '⚠️ **Sécurité MongoDB :** Aucune modification n\'a été enregistrée en base lors de ce message (seule la fenêtre de contrôle **Avant → Après** peut modifier MongoDB).\n\n';
+        finalReply = guardBanner + finalReply;
+      }
       const finalFollowUps = parsedDir.followUps.length
         ? parsedDir.followUps
         : buildSmartFollowUps(message, collector, fleet, language);

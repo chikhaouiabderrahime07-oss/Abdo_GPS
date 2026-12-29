@@ -79,7 +79,7 @@
   const BANK = {
     ar: {
       open: ['آاا {n}', 'صاحبي {n}', 'يا خويا {n}', 'واااش {n}', 'أرواح {n}', 'بس بس {n}', 'سلام {n}', 'أممم {n}', 'سمع {n}', 'شوف {n}', 'يا {n}', 'قولي {n}'],
-      close: ['يعطيك الصحة 💪', 'ربي يعاونك ✨', 'الله يبارك 👏', 'خليها على الله 😄', 'ما تنساش تشرب قهوة ☕', 'فريق دروب دايما في القمة 🔥', 'نخدمو ونضحكو شوية 😂', 'تهلى في روحك 🌟', 'راك منوّر الشاشة اليوم 😎', 'بلا ما تتقلق كلش يتريقل 👍'],
+      close: ['يعطيك الصحة 💪', 'ربي يعاونك ✨', 'الله يبارك 👏', 'ديما للأمام 🚀', 'ما تنساش تشرب قهوة ☕', 'فريق دروب دايما في القمة 🔥', 'نخدمو ونضحكو شوية 😂', 'تهلى في روحك 🌟', 'راك منوّر الشاشة اليوم 😎', 'الله يحفظ السواقين والطرقات 🛣️'],
       lunch: ['لحقت 12:00 وقت الغدا 🍽️ واش درتو غدا اليوم ولا واش راك ناوي تاكل؟', 'الكرش راهي تصوّني يا صاحبي! واش كاين غدا اليوم؟ شخشوخة ولا محاجب ولا ساندويتش؟', 'وقت الفطور لحق — حبس شوية الكلافيي وروح تاكل، الخدمة ما تهربش!', 'راهي طناش ونص! بلا ما تنسى روحك مع الكاميوات، واش تغديت اليوم؟'],
       end_shift: ['لحقت الربعة 🕓! كملت نهارك بالصحة، تهلى وطريق السلامة للدار 🚗', 'الربعة تاع العشية دقت! ربي يحفظك وطريق السلامة صاحبي، غدوة نهار جديد!', 'خلاص النهار! يعطيك ألف صحة على التعب اليوم، طريق السلامة وتهلى!'],
       late_work: ['مزالك فاتح السيت للـ {h}h؟! مين ذاك راك بايت هنا خدام اليوم 😂', 'واش هذا النشاط للـ {h}h؟! ريّح شوية صاحبي، الكاميوات راهم في أمان مع GPS!', 'راك تخدم ساعات إضافية وحدك للـ {h}h! تستاهل بريم اليوم والله 😄'],
@@ -89,14 +89,39 @@
       morning: ['صباح الخير والربح ☀️! القهوة واجدة ولا مزال؟ الأسطول راه ناض قبلك!', 'صباح النشاط! نهار شباب إن شاء الله وكل الكاميوات يوصلو على خير 🚛', 'القهوة الكحلة واجدة؟ يلاه نبداو نهار جديد بطاقة إيجابية ☕💪'],
       thursday: ['اليوم الخميس 🎉! الويكاند راه يلوح من بعيد، كمّل هاد النهار خفيف ظريف!', 'أحلى نهار في السيمانة: الخميس! باقي شوية وتدي الراحة تاعك 😄'],
       sunday: ['الأحد وبدات سيمانة جديدة ☕! الله يعينك على هاد الأسبوع وأنا معاك خطوة بخطوة!', 'بداية أسبوع موفقة إن شاء الله! راني هنا نعاونك في كل كبيرة وصغيرة 💪'],
-      speeding: ['الكاميو {t} راه طاير في الطريق بـ {s} km/h! في التأني السلامة شبيه هذا؟ عيطلو ينقص شوية!', '{t} راه يجري بـ {s} km/h قرب {p} — قوللو يهدي السرعة خليه يوصل بالسلامة!', 'تنبيه سرعة: {t} راه في {s} km/h — الطريق ما ترحمش، مكالمة خفيفة مع الشوفور تنقص الضغط!'],
-      site_douroub: ['وووواو 🎉 {t} راه لحق للسيت دروب ({p}) — أرواح شوف بالك جاب بون دو ليفريزون جديد سخون xD', 'أهلا بالضيف! {t} دخل للسيت ({p}) ضك — شوف معاه إذا جاب الوراق ولا واجد للرحلة الجاية!', '{t} وصل بالسلامة للسيت ({p}) — يعطيه الصحة الشوفور!'],
+      speeding: [
+        '🏎️😂 هذا طاير يسوق في فيراري ولا كاميو؟! {t} راه داير {s} km/h قرب {p} — عيطلو ينقص شوية، في التأني السلامة!',
+        '🏁 Formula 1 في طريق {p}؟! الكاميو {t} راه طاير بـ {s} km/h — قوللو يهدي الرجل على لاكسيلراتور خليه يوصل بالسلامة!',
+        '🚀 واااش {t} راه مبرونشي التوربو في {p} بـ {s} km/h 😂! مكالمة خفيفة مع الشوفور ينقص شوية سرعة!',
+        '{t} راه يحسب روحو في سباق فيراري بـ {s} km/h قرب {p} 🏎️ — الطريق ما ترحمش، قوللو غير بالعقل!'
+      ],
+      site_douroub: [
+        '🚛 {t} دخل للبارك ({p}) على السلامة! شوف مع الشوفور الوراق والبرنامج الجاي 👍',
+        'أهلا بالضيف! {t} راه حط الرحال في {p} — يعطيه الصحة الشوفور، شوف معاه إذا واجد للرحلة الجاية ✨',
+        '🎉 {t} وصل لـ {p} بالسلامة — الكاميو راه في الدار، تفقد برك الحالة والوثائق!'
+      ],
       workshop_long: ['السيد {t} راه في {hr} سوايع في الورشة ({p}) يدير في فيدونج/صيانة 😳 واش هذا؟ شوف ليبيريه الكاميو!', '{t} طوّل شوية في {p} ({hr} سوايع) — شوف مع الميكانيسيان وقتاش يخرج للطريق!', 'كاميو {t} راه مريح في الورشة عندو {hr} سوايع — اتصل بيهم بالك خلاصو ونساو يخرجوه 😄'],
       site_stuck: ['واش كاين؟ {t} راه حابس في السيت ({p}) طول ما خرجش ({hr} سوايع) ⏳ ريقلوه يتحرك ولا كاين مشكل شوفور؟', '{t} مزالو واقف في {p} عندو {hr} سوايع — شوف إذا يستنى في الشارجومون ولا البون!', 'تنبيه وقوف: {t} طوّل حابس في السيت — لازملو دفعة خفيفة باش يتحرك 😄'],
       refuel: ['{t} راه يعمر مازوت في محطة في {p} — تقدر تشوف برك إذا الفاكتورة واللتر راهم مريقلين؟', 'بلان جديد لـ {t} في {p} ⛽ — محطة جديدة هايلة، شوف برك التسجيل تاع اللتر!', '{t} دار بلان في {p} — يعطيه الصحة وطريق السلامة للرحلة الجاية!'],
       vidange: ['كاين مشكل/موعد في فيدونج {t} 🛢️ — راه لحق وقتو، نبرمجوه قبل ما يتعطل!', 'فكرني برك: {t} راه قريب ولا فات موعد الفيدونج/القاعدة الدورية — ديرلو طلة!'],
       gps_dead: ['{t} راه مجمّد في {p} 📡 — بالك البواتي تاع GPS طفات ولا الكارت سيم تحتاج فحص!', 'إشارة GPS تاع {t} حابسة عندها مدة — شوف مع الشوفور ولا التقني برك!'],
-      motivation: ['الأسطول اليوم راه يمشي كي الساعة السويسرية ⏱️ — خدمة نقية بزاف!', 'شوية طاقة إيجابية وسط النهار: راكم تخدمو خدمة كبيرة الله يبارك عليكم 🌟', 'كلش تحت السيطرة! إذا احتجت تقرير ولا حساب مازوت راني غير بكليك هنا 🤖']
+      motivation: ['الأسطول اليوم راه يمشي كي الساعة السويسرية ⏱️ — خدمة نقية بزاف!', 'شوية طاقة إيجابية وسط النهار: راكم تخدمو خدمة كبيرة الله يبارك عليكم 🌟', 'كلش تحت السيطرة! إذا احتجت تقرير ولا حساب مازوت راني غير بكليك هنا 🤖'],
+      sahara_hint: [
+        '🏜️ نصيحة صحراوية (RN3 بسكرة–تقرت–حاسي مسعود): بعد أي عاصفة رملية أو ريح شيروكو، نفخ فيلتر الهوا والرادياتور ضروري باش الموتور ما يسخنش وما يطلعش المازوت!',
+        '🔥 حرارة الصحراء (45°C+): ضغط البنوات يطلع وحدو في الزفت السخون تاع الواد وورقلة — فحص الضغط الصباح بارد ينقذ من التفرقيع ويحمي الشوفور والرومورك!',
+        '💨 نصيحة التوربو في الجنوب: بعد طلعة القنطرة ولا مسافة طويلة شارجي، خلي الموتور يدور 2 دقايق رالونتي قبل ما تطفيه باش التوربو يبرد وما يتحرقش!',
+        '💧 المازوت في الطرق الصحراوية: تفريغ فاصل الماء (séparateur d\'eau) كل أسبوع يحمي الانجيكتورات غاليين الثمن من الرطوبة والترسبات!',
+        '🔋 سخانة الصيف والصحراء تقتل الباتريات ضعف الوقت العادي — فحص الكوسات ومستوى الماء مع السيركوي تاع الالترناتور يمنع البانات في نص الطريق!',
+        '🌙 طريق الليل نحو غرداية، أدرار وحاسي مسعود: انتباه من زحف الرمل والجمال على حافة الطريق — تنظيف الفارات والـ GPS شغال دايما هو الأمان!'
+      ],
+      truck_trailer_tip: [
+        '🚛 معلومة شاحنات ومقطورات دروب: تشحيم السيلات (sellette) كل 15 يوم يحمي الكينغ-بين (kingpin) وينقص الاحتكاك والاهتزازات في الرحلات الطويلة!',
+        '🔧 الرومورك والفرامل الهوائية: فحص تسرّب الهواء في تيوّات الربط (mains d\'air / EBS) بين التراكتور والرومورك قبل الإقلاع يضاعف الأمان فـ الطرق السريعة!',
+        '⛽ اقتصاد المازوت: شاحنة واقفة بالموتور شغال (ralenti) تحرق بين 2.5 و 3.5 لتر في الساعة! تقليل الوقوف بالموتور يوفّر آلاف اللترات سنوياً للأسطول!',
+        '🛞 موازنة محاور المقطورة (essieux remorque) وتدوير البنوات يقدر ينقّص استهلاك المازوت حتى 8% ويطوّل عمر البنوات بـ +20,000 كم!',
+        '⛰️ استعمال الفرملة بالمحرك (ralentisseur / frein moteur) في هبطات القنطرة والجلفة يطوّل عمر بلاكيت الفران 3 مرات ويمنع سخونة الديسكات!',
+        '⚖️ توزيع الحمولة بالتساوي فوق محاور الرومورك يحمي السوسبونسيون، ينقص الضغط على الإطارات الخلفية، ويخلي الكاميو ثابت في الفيراجات!'
+      ]
     },
     fr: {
       open: ['Eh {n} !', 'Coucou {n}', 'Dis donc {n}', 'Psst {n} 👀', 'Hé l\'ami {n}', 'Salut {n}'],
@@ -110,14 +135,34 @@
       morning: ['Bonjour ☀️ ! Café prêt ? La flotte Douroub est déjà réveillée !'],
       thursday: ['C\'est jeudi 🎉 ! Le week-end approche, dernière ligne droite !'],
       sunday: ['Bon dimanche ☕ ! Nouvelle semaine au top, je suis là pour t\'aider !'],
-      speeding: ['Ouh là 😤 {t} file à {s} km/h près de {p} ! Doucement sur la route, un petit appel calme ?'],
-      site_douroub: ['Wooow 🎉 {t} vient d\'arriver au Site Douroub ({p}) — va voir, peut-être un nouveau Bon de Livraison tout chaud xD'],
+      speeding: [
+        '🏎️😂 Il se croit en Ferrari ou en camion ?! {t} file à {s} km/h près de {p} — un petit appel calme pour lever le pied !',
+        '🏁 Mode Formule 1 détecté près de {p} ! {t} roule à {s} km/h — on lui rappelle doucement la sécurité !'
+      ],
+      site_douroub: [
+        '🚛 {t} est bien rentré au site ({p}) — prêt pour le contrôle documents ou la prochaine mission ✨',
+        '🎉 Arrivée confirmée : {t} vient d\'entrer à {p}, bravo au chauffeur !'
+      ],
       workshop_long: ['Dis donc 🔧 {t} est depuis {hr}h à l\'atelier ({p}) pour la vidange — on le libère bientôt ? 😅'],
       site_stuck: ['Eh ⏳ {t} est bloqué au site ({p}) depuis {hr}h — tout est OK niveau chauffeur ou chargement ?'],
       refuel: ['⛽ {t} fait le plein à {p} — tu jettes un œil que tout est bien enregistré ?'],
       vidange: ['🛢️ Attention : vidange / règle récurrente à vérifier pour {t} !'],
       gps_dead: ['📡 {t} a un signal GPS figé près de {p} — boîtier ou carte SIM à vérifier !'],
-      motivation: ['Bravo 👏 La flotte tourne comme une horloge aujourd\'hui !']
+      motivation: ['Bravo 👏 La flotte tourne comme une horloge aujourd\'hui !'],
+      sahara_hint: [
+        '🏜️ Conseil Sahara (RN3 Biskra–Touggourt–Hassi Messaoud) : après vent de sable / sirocco, souffler filtre à air + radiateur évite surchauffe et surconsommation.',
+        '🔥 Asphalte 45°C+ au Sud : vérifier la pression pneus à froid le matin prévient les éclatements sur les axes El Oued / Ouargla / Adrar.',
+        '💨 Protection Turbo : laisser tourner le moteur 2 min au ralenti après une longue montée chargée (El Kantara / Laghouat) prolonge la vie du turbo.',
+        '💧 Purge du séparateur d\'eau carburant chaque semaine : indispensable sur les longs trajets Sud pour protéger les injecteurs.',
+        '🔋 Chaleur extrême = usure batterie ×2 : un contrôle rapide cosses + alternateur évite les pannes sèches en plein désert.'
+      ],
+      truck_trailer_tip: [
+        '🚛 Astuce Tracteur & Remorque : graisser la sellette (fifth-wheel) tous les 15 jours réduit l\'usure kingpin et sécurise l\'attelage.',
+        '🔧 Attelage air / EBS : contrôler l\'étanchéité des flexibles d\'air entre tracteur et semi-remorque avant chaque départ longue distance.',
+        '⛽ Éco-conduite Flotte : un poids lourd au ralenti consomme 2.5 à 3.5 L/h — couper le moteur aux arrêts >5 min économise des milliers de litres/an.',
+        '🛞 Parallélisme des essieux remorque + permutation pneus : jusqu\'à -8% de gasoil et +20 000 km de durée de vie pneu.',
+        '⛰️ Utiliser le ralentisseur moteur dans les descentes (El Kantara / Djelfa) triple la durée de vie des plaquettes de frein.'
+      ]
     }
   };
 
@@ -130,7 +175,15 @@
       refuel: ['تزويد وقود: تسجيل عملية تعبئة للشاحنة {t} قرب {p} — مراجعة الكمية متاحة في سجل الوقود.', 'متابعة مازوت: {t} في محطة قرب {p} — تم التحديث الآلي.'],
       vidange: ['تذكير صيانة: الشاحنة {t} وصلت إلى موعد الفيدونج أو القاعدة الدورية.', 'أولوية صيانة: يُنصح ببرمجة الفيدونج للشاحنة {t} قريباً.'],
       gps_dead: ['فحص تقني GPS: إشارة الشاحنة {t} متوقفة قرب {p} — يرجى فحص الجهاز أو الشريحة.'],
-      motivation: ['ملخص تشغيلي: الأسطول يعمل بانتظام تام. المساعد الذكي جاهز لأي تحليل أو تقرير.', 'متابعة الأسطول مستقرة اليوم — كل المؤشرات تحت المراقبة المباشرة.']
+      motivation: ['ملخص تشغيلي: الأسطول يعمل بانتظام تام. المساعد الذكي جاهز لأي تحليل أو تقرير.', 'متابعة الأسطول مستقرة اليوم — كل المؤشرات تحت المراقبة المباشرة.'],
+      sahara_hint: [
+        '🏜️ توصية تشغيلية للصحراء (بسكرة–حاسي مسعود–أدرار): تنظيف فلتر الهواء والرادياتور بعد الرياح الرملية وفحص ضغط الإطارات صباحاً يقللان الأعطال بنسبة كبيرة.',
+        '🔧 صيانة وقائية للجنوب: تفريغ فاصل الماء في نظام الوقود أسبوعياً وترك التوربو يبرد دقيقتين بعد الأحمال الثقيلة يحميان المحرك.'
+      ],
+      truck_trailer_tip: [
+        '🚛 توصية تقنية (شاحنات ومقطورات): تشحيم السيلات كل 15 يوماً وفحص موازنة محاور المقطورة يخفضان استهلاك الوقود حتى 8%.',
+        '⛽ ترشيد الوقود: تقليل زمن الدوران المتوقف (Ralenti ~3 لتر/ساعة) واستعمال الفرملة بالمحرك في المنحدرات يطيلان عمر المكابح ويوفران التكاليف.'
+      ]
     },
     fr: {
       speeding: ['Alerte vitesse : {t} roule à {s} km/h près de {p}. Un appel préventif au chauffeur est recommandé.'],
@@ -140,7 +193,15 @@
       refuel: ['Ravitaillement : {t} en plein carburant près de {p} — suivi enregistré.'],
       vidange: ['Échéance maintenance : vidange / règle récurrente à planifier pour {t}.'],
       gps_dead: ['Diagnostic GPS : signal figé sur {t} près de {p} — vérifier boîtier / SIM.'],
-      motivation: ['Point opérationnel : la flotte tourne de manière stable. Douroub AI prêt pour vos analyses.']
+      motivation: ['Point opérationnel : la flotte tourne de manière stable. Douroub AI prêt pour vos analyses.'],
+      sahara_hint: [
+        '🏜️ Recommandation Sahara (RN3 / Grand Sud) : soufflage filtre à air après vent de sable + contrôle pression pneus à froid réduisent fortement les pannes.',
+        '🔧 Préventif Sud : purge hebdomadaire du séparateur d\'eau carburant et 2 min de refroidissement turbo après forte charge.'
+      ],
+      truck_trailer_tip: [
+        '🚛 Recommandation Tracteurs & Remorques : graissage sellette tous les 15j + contrôle flexibles air/EBS + parallélisme essieux (-8% gasoil).',
+        '⛽ Efficacité Flotte : limiter le ralenti moteur (~3 L/h) et privilégier le ralentisseur moteur en descente.'
+      ]
     }
   };
 
@@ -391,6 +452,9 @@
   function pickTimeAmbianceCat(now) {
     const dt = now || new Date();
     const h = dt.getHours(), d = dt.getDay();
+    const r = Math.random();
+    if (r < 0.24) return 'sahara_hint';
+    if (r < 0.46) return 'truck_trailer_tip';
     if (d === 6 && h >= 6 && h <= 11) return 'sat_morning';
     if (d === 5 && h >= 8 && h <= 16) return 'friday';
     if (h >= 12 && h < 14) return 'lunch';
@@ -400,6 +464,64 @@
     if (h >= 7 && h < 10) return d === 0 ? 'sunday' : (d === 4 ? 'thursday' : 'morning');
     return 'motivation';
   }
+
+  function currentIsoWeekKey(dt) {
+    const d = dt ? new Date(dt) : new Date();
+    const jan1 = new Date(d.getFullYear(), 0, 1);
+    const wk = Math.ceil((((d - jan1) / 86400000) + jan1.getDay() + 1) / 7);
+    return d.getFullYear() + '-W' + wk;
+  }
+
+  async function triggerWeeklyFeedback(force) {
+    try {
+      const wkKey = currentIsoWeekKey();
+      if (!force && brain.lastWeeklyKey === wkKey) return false;
+      const lang = detectLang() === 'fr' ? 'fr' : 'ar';
+      let total = 0, moving = 0, overdue = 0, gpsCut = 0, critFuel = 0;
+      try {
+        const ac = localStorage.getItem('fleet_access_code') || localStorage.getItem('fleetAccessCode') || '';
+        const res = await fetch('/api/ai/pulse', { headers: ac ? { 'x-access-code': ac } : {} });
+        if (res && res.ok) {
+          const p = await res.json();
+          total = Number(p.total || 0); moving = Number(p.moving || 0);
+          overdue = Number(p.vidangeOverdueCount || (Array.isArray(p.overdue) ? p.overdue.length : 0) || 0);
+          gpsCut = Number(p.gpsCutCount || (Array.isArray(p.gpsCut) ? p.gpsCut.length : 0) || 0);
+          critFuel = Number(p.criticalFuelCount || 0);
+        }
+      } catch (_) {}
+      if (!total && window.app && Array.isArray(window.app.trucks)) {
+        total = window.app.trucks.length;
+        moving = window.app.trucks.filter((t) => Number(t.speed || 0) > 2).length;
+      }
+      const gpsOkPct = total > 0 ? Math.max(0, Math.round(((total - gpsCut) / total) * 100)) : 100;
+      const vidOkPct = total > 0 ? Math.max(0, Math.round(((total - overdue) / total) * 100)) : 100;
+      const n = localizeName(getUserName(), lang);
+      const title = lang === 'fr' ? '📊 Bilan Hebdo — Douroub FleetOS' : '📊 التقييم الأسبوعي لأسطول دروب';
+      const body = lang === 'fr'
+        ? (total > 0
+            ? 'Bravo ' + (n || 'l\'équipe') + ' ! Flotte : ' + total + ' camions (' + moving + ' en route) · GPS actif ' + gpsOkPct + '% · Vidanges conformes ' + vidOkPct + '%' + (overdue ? ' (' + overdue + ' à planifier)' : '') + (critFuel ? ' · ' + critFuel + ' carburant bas' : '') + '. Cliquez pour le rapport complet IA !'
+            : 'Nouvelle semaine au top ' + (n || '') + ' ! Cliquez pour générer le rapport hebdomadaire complet (KPIs chauffeurs, vidanges, gasoil).')
+        : (total > 0
+            ? 'يعطيك الصحة ' + (n || 'الفريق') + ' 💪 ملخص الأسبوع: ' + total + ' شاحنة (' + moving + ' في الطريق) · GPS سليم ' + gpsOkPct + '% · التزام الفيدونج ' + vidOkPct + '%' + (overdue ? ' (' + overdue + ' قريب/متأخر)' : '') + (critFuel ? ' · ' + critFuel + ' مازوت منخفض' : '') + '. اضغط للتقرير الأسبوعي الكامل!'
+            : 'أسبوع موفق ' + (n || '') + ' 🌟 اضغط هنا باش نوجدلك التقرير الأسبوعي الكامل للأسطول (فيدونج، مازوت، سواقين)!');
+      const prompt = lang === 'fr'
+        ? 'Donne-moi le bilan hebdomadaire complet de notre flotte Douroub (disponibilité, vidanges, gasoil, GPS et points d\'amélioration)'
+        : 'اعطيني التقرير والتقييم الأسبوعي الكامل لأسطول دروب (الجاهزية، الفيدونج، استهلاك المازوت، حالة GPS وأهم التوصيات)';
+      brain.lastWeeklyKey = wkKey;
+      saveBrain();
+      return emitUnified('weekly_feedback', { title, body, prompt, severity: 'info' }, 'ai');
+    } catch (_) { return false; }
+  }
+
+  function pushSaharaTip() {
+    const lang = detectLang() === 'fr' ? 'fr' : 'ar';
+    const cat = Math.random() < 0.5 ? 'sahara_hint' : 'truck_trailer_tip';
+    const title = cat === 'sahara_hint'
+      ? (lang === 'fr' ? '🏜️ Conseil Sahara & Grand Sud' : '🏜️ نصيحة صحراوية — دروب')
+      : (lang === 'fr' ? '🚛 Info Tracteurs & Remorques' : '🚛 معلومة شاحنات ومقطورات');
+    return emitUnified('ambiance', { title, body: pickMsg(cat, {}), severity: 'fun' }, 'ambiance');
+  }
+
   function scheduleNextAmbiance() {
     if (brain.mutedCats.indexOf('ambiance') >= 0 || brain.tone === 'serious') return;
     const cap = Math.max(5, Math.min(50, brain.dailyJokeCap || 20));
@@ -411,12 +533,19 @@
         brain.jokesToday++;
         saveBrain();
         const cat = pickTimeAmbianceCat(new Date());
-        emitUnified('ambiance', { title: '🤖 Douroub AI', body: pickMsg(cat, {}), severity: 'fun' }, 'ambiance');
+        const lang = detectLang() === 'fr' ? 'fr' : 'ar';
+        const title = cat === 'sahara_hint'
+          ? (lang === 'fr' ? '🏜️ Conseil Sahara & Grand Sud' : '🏜️ نصيحة صحراوية — دروب')
+          : (cat === 'truck_trailer_tip'
+            ? (lang === 'fr' ? '🚛 Info Tracteurs & Remorques' : '🚛 معلومة شاحنات ومقطورات')
+            : '🤖 Douroub AI');
+        emitUnified('ambiance', { title, body: pickMsg(cat, {}), severity: 'fun' }, 'ambiance');
       }
       scheduleNextAmbiance();
     }, jitterMs);
   }
   setTimeout(scheduleNextAmbiance, 45000);
+  setTimeout(() => { if (!document.hidden) triggerWeeklyFeedback(false); }, 90000);
 
   document.addEventListener('click', function _tabTrack(ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('[data-tab]') : null;
@@ -431,6 +560,7 @@
     isMuted: () => localStorage.getItem('fleet_notif_muted') === 'true',
     ingestAiAlert: (ev) => emitUnified(ev.kind || 'ai', { title: '🤖 Douroub AI' + (ev.truck ? ' · ' + ev.truck : ''), body: ev.text || ev.body || '', truck: ev.truck || '', place: ev.place || '', speed: ev.speed || '', hours: ev.hours || '', prompt: ev.prompt || '', severity: ev.urgent ? 'critical' : 'info' }, 'ai'),
     recordLaugh, recordDismiss, localizeName, pickMsg, pickTimeAmbianceCat,
+    triggerWeeklyFeedback, pushSaharaTip,
     analyzeUserChat, trackTabVisit, getBehaviorProfile, resetBehaviorProfile,
     setTone: (t) => { brain.tone = ['serious', 'executive', 'fun'].includes(t) ? t : 'executive'; saveBrain(); },
     unmuteCategory: (c) => { brain.mutedCats = brain.mutedCats.filter((x) => x !== c); delete brain.dismissCounts[c]; saveBrain(); },
@@ -1408,10 +1538,12 @@
           '<textarea id="suGeminiBulk" class="su-input" rows="3" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:11.5px;resize:vertical" placeholder="Compte 4: AQ.Ab8...\nCompte 5: AIzaSy...\n(1 clé par ligne — supporte AI Studio AIza &amp; AQ.)"></textarea>' +
           '<div class="su-field-row" style="flex-wrap:wrap">' +
             '<select id="suGeminiModel" class="su-input" style="min-width:210px">' +
-              '<option value="gemini-3-flash-preview">🔀 Auto-Rotation Gemini 3/4 (3 Flash + 3.5/3.1 Lite + 4 Helium — Recommandé)</option>' +
-              '<option value="gemini-3.5-flash">🧠 Gemini 3.5 Flash (Raisonnement Avancé)</option>' +
-              '<option value="gemini-4-helium">🚀 Gemini 4 Helium (Haute Intelligence)</option>' +
-              '<option value="gemini-3.5-flash-lite">⚡ Gemini 3.5 Flash-Lite (500 req/j par clé)</option>' +
+              '<option value="gemini-4-helium">🚀 Auto-Max Intelligence (Gemini 4 Helium/Hydrogen + 3.8/3 Flash HIGH — Recommandé)</option>' +
+              '<option value="gemini-4-hydrogen">🧠 Gemini 4 Hydrogen (Raisonnement Extra-High)</option>' +
+              '<option value="gemini-3.8-flash">🧠 Gemini 3.8 Flash (Raisonnement High)</option>' +
+              '<option value="gemini-3-flash-preview">⚡ Gemini 3 Flash HIGH (2.4s · Top Darija &amp; Outils)</option>' +
+              '<option value="gemini-3.5-flash">🧠 Gemini 3.5 Flash HIGH (Analyse Profonde)</option>' +
+              '<option value="gemini-3.5-flash-lite">⚡ Gemini 3.5 Flash-Lite HIGH (500 req/j par clé)</option>' +
               '<option value="gemini-3.1-flash-lite">💨 Gemini 3.1 Flash-Lite (0.6s · 500 req/j par clé)</option>' +
             '</select>' +
             '<button type="button" class="su-btn su-btn-ok" style="padding:9px 13px;font-size:11.5px;white-space:nowrap" onclick="SuperuserGate.saveAiConfig()"><i class="fa-solid fa-plus"></i> Ajouter / Sauver</button>' +

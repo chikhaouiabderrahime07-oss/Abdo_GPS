@@ -1345,13 +1345,18 @@
       var list = !low ? allRows : allRows.filter(function (r) { return (String(r.truck || '') + ' ' + String(r.field || '') + ' ' + String(r.before || '') + ' ' + String(r.after || '')).toLowerCase().indexOf(low) >= 0; });
       if (!list.length) return '<tr><td colspan="4" style="padding:18px;text-align:center;color:#94a3b8">Aucune ligne correspondante.</td></tr>';
       return list.map(function (r) {
-        return '<tr style="border-top:1px solid rgba(148,163,184,.18)"><td style="padding:8px 10px;font-weight:800;white-space:nowrap">' + esc(r.truck) + '</td><td style="padding:8px 10px;color:#38bdf8;font-weight:700">' + esc(r.field) + '</td><td style="padding:8px 10px;color:#94a3b8">' + esc(r.before) + '</td><td style="padding:8px 10px;color:#10b981;font-weight:800">' + esc(r.after) + '</td></tr>';
+        return '<tr style="border-top:1px solid rgba(148,163,184,.18)">' +
+          '<td style="padding:8px 10px;font-weight:800;white-space:nowrap">' + esc(r.truck) + '</td>' +
+          '<td style="padding:8px 10px;color:#38bdf8;font-weight:700">' + esc(r.field) + '</td>' +
+          '<td style="padding:8px 10px"><span style="display:inline-block;padding:2px 8px;border-radius:6px;background:rgba(239,68,68,.12);color:#f87171;font-weight:700;text-decoration:line-through;text-decoration-color:rgba(248,113,113,.45)">' + esc(r.before || '—') + '</span></td>' +
+          '<td style="padding:8px 10px"><span style="display:inline-block;padding:2px 8px;border-radius:6px;background:rgba(16,185,129,.15);color:#10b981;font-weight:800">' + esc(r.after || '—') + '</span></td>' +
+        '</tr>';
       }).join('');
     };
     ov.innerHTML = '<div style="background:var(--bg-surface,#0f172a);color:var(--text-primary,#f8fafc);width:96vw;max-width:1180px;max-height:92vh;border-radius:18px;display:flex;flex-direction:column;overflow:hidden;border:2px solid #dc2626;box-shadow:0 28px 80px rgba(0,0,0,.55)">' +
       '<div style="padding:15px 20px;background:linear-gradient(135deg,#7f1d1d,#1e3a8a);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:12px">' +
-        '<div><div style="font-size:16px;font-weight:900">🛡️ Contrôle d\'Injection MongoDB — Vérification Obligatoire</div>' +
-        '<div style="font-size:12px;opacity:.9;margin-top:2px">' + esc(a.title || 'Modification Base de Données') + ' · Collections : <b>' + esc(cols) + '</b> · <b>' + (a.operationsCount || allRows.length) + ' opération(s)</b></div></div>' +
+        '<div><div style="font-size:16px;font-weight:900">🛡️ Contrôle d\'Injection MongoDB — Ancien (Avant) → Nouveau (Après)</div>' +
+        '<div style="font-size:12px;opacity:.92;margin-top:2px">' + esc(a.title || 'Modification Base de Données') + ' · Collections : <b>' + esc(cols) + '</b> · <b>' + (a.operationsCount || allRows.length) + ' opération(s)</b> · <span>راجع القديم مقابل الجديد قبل التأكيد</span></div></div>' +
         '<button type="button" id="faiDbGuardCloseX" style="border:none;background:rgba(255,255,255,.18);color:#fff;padding:7px 12px;border-radius:9px;cursor:pointer;font-weight:800">✕ Fermer</button>' +
       '</div>' +
       '<div style="padding:11px 20px;background:var(--bg-elevated);border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">' +
@@ -1629,8 +1634,27 @@
           } catch (_) {}
         }
       }
-      if (S.autoExec && replyMsg.uiCommands.length) {
-        replyMsg.uiCommands.forEach(function (cmd) { if (cmd && cmd.autoRun) executeUiCommand(cmd); });
+      // ALWAYS auto-popup MongoDB Avant→Après Security Guard Modal for ANY pending write (regardless of S.autoExec!)
+      var guardOpenedPid = '';
+      if (Array.isArray(replyMsg.uiCommands) && replyMsg.uiCommands.length) {
+        replyMsg.uiCommands.forEach(function (cmd) {
+          if (!cmd || !cmd.autoRun) return;
+          if (cmd.type === 'open_db_guard_modal') {
+            guardOpenedPid = (cmd.payload && cmd.payload.proposalId) || '';
+            executeUiCommand(cmd);
+          } else if (S.autoExec) {
+            executeUiCommand(cmd);
+          }
+        });
+      }
+      if (!guardOpenedPid && Array.isArray(replyMsg.actions)) {
+        for (var pi = replyMsg.actions.length - 1; pi >= 0; pi--) {
+          var pa = replyMsg.actions[pi];
+          if (pa && pa.type === 'ai_proposal' && pa.proposalId && !pa.applied) {
+            (function (pid) { setTimeout(function () { openDbGuardModal(pid); }, 150); })(pa.proposalId);
+            break;
+          }
+        }
       }
     }
   }

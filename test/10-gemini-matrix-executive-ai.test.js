@@ -51,7 +51,7 @@ test('Gemini 3/4 Multi-Account × Multi-Model Matrix rotates per-(key, model) on
     const body = JSON.parse(opts.body || '{}');
     calls.push({ mdl, key, thinkingConfig: body.generationConfig && body.generationConfig.thinkingConfig });
 
-    // Simulate ALL 3 accounts hitting 429 on gemini-3-flash-preview -> must rotate across all 3 accounts, then succeed on gemini-3.1-flash-lite with Account #1 still READY!
+    // Simulate ALL 3 accounts hitting 429 on gemini-3-flash-preview -> must rotate across all 3 accounts, then succeed on gemini-4-helium with Account #1 still READY!
     if (mdl === 'gemini-3-flash-preview') {
       return { ok: false, status: 429, json: async () => ({ error: { message: 'Resource has been exhausted (429)' } }) };
     }
@@ -76,14 +76,14 @@ test('Gemini 3/4 Multi-Account × Multi-Model Matrix rotates per-(key, model) on
     checkAccess: (_req, _res, next) => next(),
     requireSuperuser: (_req, _res, next) => next(),
     auditSafety: { getReqUsername: () => 'Abderrahime' },
-    Truck: { find: () => ({ lean: async () => [{ deviceId: '1', truckName: 'T001', lat: 34.85, lng: 5.72, speed: 0 }] }) },
+    Truck: { find: () => ({ lean: async () => [{ deviceId: '1', truckName: 'T001', lat: 34.85, lng: 5.72, speed: 0 }, { deviceId: '2', truckName: 'T002', lat: 34.86, lng: 5.73, speed: 0 }] }) },
     Refuel: { find: emptyFind }, Maintenance: { find: emptyFind }, ZoneEvent: { find: emptyFind },
     SpeedViolation: { find: emptyFind }, Driver: { find: emptyFind }, Trailer: { find: emptyFind },
     RepairOrder: { find: emptyFind }, Decouchage: { find: emptyFind }, Settings: { findOne: () => ({ lean: async () => ({}) }) },
     VehicleReference: { find: emptyFind }, TransportReportEntry: { find: emptyFind }, FleetAssignmentHistory: { find: emptyFind },
     getSettings: () => settings, getTruckConfig: () => ({}), calculateVidangeStatus: () => ({}),
     resolveLocationName: async () => 'Biskra', calculateDistance: () => 0,
-    getLiveTrucksSnapshot: async () => [{ deviceId: '1', name: 'T001', lat: 34.85, lng: 5.72, speed: 0 }],
+    getLiveTrucksSnapshot: async () => [{ deviceId: '1', name: 'T001', lat: 34.85, lng: 5.72, speed: 0 }, { deviceId: '2', name: 'T002', lat: 34.86, lng: 5.73, speed: 0 }],
     fetchGpsHistoryWindow: async () => [], normalizeGpsHistoryMessages: () => [], parseGpsDateTimeFlexible: () => Date.now(),
     httpFetch: mockFetch,
     getDefaultGeminiKeys: su.getDefaultGeminiKeys
@@ -97,7 +97,7 @@ test('Gemini 3/4 Multi-Account × Multi-Model Matrix rotates per-(key, model) on
   assert.equal(statusJson.pool.totalKeys, 3);
   assert.equal(statusJson.pool.dailyCapEst, 3300);
 
-  // 2. /api/ai/chat tries all 3 accounts on gemini-3-flash-preview (429), then succeeds on gemini-3.1-flash-lite with thinkingLevel=minimal, strips thought parts, and keeps quotaDegraded=false
+  // 2. /api/ai/chat tries all 3 accounts on gemini-3-flash-preview (429), then succeeds on gemini-4-helium with thinkingLevel=high, strips thought parts, and keeps quotaDegraded=false
   let chatJson = null;
   await routes['POST /api/ai/chat'](
     { body: { message: 'وين راه T001؟' }, headers: {} },
@@ -105,11 +105,47 @@ test('Gemini 3/4 Multi-Account × Multi-Model Matrix rotates per-(key, model) on
   );
   assert.equal(chatJson.success, true);
   assert.equal(chatJson.provider, 'gemini');
-  assert.equal(chatJson.model, 'gemini-3.1-flash-lite');
+  assert.equal(chatJson.model, 'gemini-4-helium');
   assert.equal(chatJson.quotaDegraded, false);
   assert.equal(chatJson.reply, 'T001 راهو متاح في بسكرة.');
   assert.equal(calls.filter((c) => c.mdl === 'gemini-3-flash-preview').length, 3, 'Must try all 3 accounts on gemini-3-flash-preview before stepping to next model');
-  assert.deepEqual(calls[3].thinkingConfig, { thinkingLevel: 'minimal' });
+  assert.deepEqual(calls.find((c) => c.mdl === 'gemini-3-flash-preview').thinkingConfig, { thinkingLevel: 'high' });
+  assert.deepEqual(calls.find((c) => c.mdl === 'gemini-4-helium').thinkingConfig, { thinkingLevel: 'xhigh' });
+
+  // 3. Anti-hallucination guard: typing "كونفيرمي" when no pending proposal exists NEVER calls LLM and clearly says nothing was written to MongoDB
+  let guardJson = null;
+  const callsBeforeGuard = calls.length;
+  await routes['POST /api/ai/chat'](
+    { body: { message: 'كونفيرمي' }, headers: {} },
+    { json: (j) => { guardJson = j; }, status: () => ({ json: (j) => { guardJson = j; } }) }
+  );
+  assert.equal(guardJson.mode, 'action-guard');
+  assert.equal(calls.length, callsBeforeGuard, 'Must NOT pass orphan confirmation to LLM');
+
+  // 4. Darija Excel Dispo upload GUARANTEES deterministic ai_proposal + executive_dispo_card + auto-popup open_db_guard_modal BEFORE LLM!
+  const ExcelJS = require('exceljs');
+  const wb2 = new ExcelJS.Workbook();
+  const ws2 = wb2.addWorksheet('Feuil1');
+  ws2.addRow([new Date('2026-12-29')]); ws2.mergeCells('A1:K1');
+  ws2.addRow(['Camion', 'Immatriculation', 'état', 'Commentaire', 'Remorque', 'Immatriculation', 'état', 'Commentaire', 'Chauffeur', 'état', 'Commentaire']);
+  ws2.addRow(['T001', '000065-525-07', 'Disponible', 'Vidange', 'R001', 'SA046891', 'Disponible', '', 'Mekhlil Youcef', 'Indisponible', 'Récupe']);
+  ws2.addRow(['T002', '000073-525-07', 'En panne', 'Batterie', 'R002', 'SA046892', 'Disponible', '', 'Ali Benali', 'Disponible', '']);
+  const buf2 = Buffer.from(await wb2.xlsx.writeBuffer());
+  let excelJson = null;
+  await routes['POST /api/ai/chat'](
+    {
+      body: {
+        message: 'تقدر دير ميزاجور للشوافرة مع الكوامن والروموركات كيما الطابلو؟',
+        attachments: [{ name: 'Disponibilite.xlsx', dataBase64: buf2.toString('base64') }]
+      },
+      headers: {}
+    },
+    { json: (j) => { excelJson = j; }, status: () => ({ json: (j) => { excelJson = j; } }) }
+  );
+  assert.equal(excelJson.success, true);
+  assert.ok(excelJson.actions.some((a) => a && a.type === 'ai_proposal' && !a.applied), 'Excel upload MUST ALWAYS create unapplied ai_proposal');
+  assert.ok(excelJson.actions.some((a) => a && a.type === 'executive_dispo_card'), 'Excel upload MUST ALWAYS create executive_dispo_card');
+  assert.ok(excelJson.uiCommands.some((u) => u && u.type === 'open_db_guard_modal' && u.autoRun), 'Excel upload MUST ALWAYS auto-open Avant->Après modal');
 });
 
 test('Executive Dispo Card + Behavioral Notification Adapter adapt tone from user chat & respect quiet-when-busy', async () => {
@@ -171,4 +207,11 @@ test('Executive Dispo Card + Behavioral Notification Adapter adapt tone from use
   assert.equal(FN.getBehaviorProfile().styleLabel, 'Dynamique & Expressif');
   ctx.document.activeElement = { tagName: 'INPUT' };
   assert.equal(ctx.window.pushNotification('ambiance', { body: 'test' }), false);
+
+  // Verify zero "خليها على الله" + Sahara hints + Truck/Trailer tips + Weekly Feedback exist
+  assert.equal(src.includes('خليها على الله'), false, 'Should remove repetitive خليها على الله closer');
+  assert.ok(FN.pickMsg('sahara_hint', {}).length > 20);
+  assert.ok(FN.pickMsg('truck_trailer_tip', {}).length > 20);
+  assert.equal(typeof FN.triggerWeeklyFeedback, 'function');
+  assert.equal(typeof FN.pushSaharaTip, 'function');
 });
