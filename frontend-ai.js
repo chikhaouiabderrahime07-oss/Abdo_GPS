@@ -1866,7 +1866,17 @@
     setHistorySearch: function (q) { S.historySearch = String(q || ''); var list = $('faiHistList'); if (list) list.innerHTML = renderHistoryListHtml(); },
     toggleReplySound: function () { S.replySound = !S.replySound; localStorage.setItem(SOUND_KEY, S.replySound ? '1' : '0'); renderAll(); if (S.replySound) playReplySound(); toast(S.replySound ? '🔔 Son de réponse activé' : '🔕 Son de réponse désactivé', 'info'); },
     cancelSend: function () { if (S._abortCtrl) { try { S._abortCtrl.abort(); } catch (_) {} S._abortCtrl = null; } if (S._elapsedTimer) { clearInterval(S._elapsedTimer); S._elapsedTimer = null; } S.loading = false; renderAll(); },
-    setLanguage: function (lg) { S.language = lg || 'auto'; localStorage.setItem(LANG_KEY, S.language); renderAll(); },
+    setLanguage: function (lg, skipNotifSync) {
+      S.language = lg || 'auto';
+      localStorage.setItem(LANG_KEY, S.language);
+      if (S.language === 'fr' || S.language === 'ar' || S.language === 'en') {
+        localStorage.setItem('fleet_preferred_lang', S.language);
+        if (!skipNotifSync && window.FleetNotifications && typeof window.FleetNotifications.setLanguage === 'function') {
+          try { window.FleetNotifications.setLanguage(S.language, true); } catch (_) {}
+        }
+      }
+      renderAll();
+    },
     toggleFavs: function () { S.favsOpen = !S.favsOpen; renderAll(); },
     runFav: function (i) { if (S.favs[i]) { S.favsOpen = false; send(S.favs[i].q); } },
     delFav: function (i) { S.favs.splice(i, 1); saveFavs(); renderAll(); },
@@ -2296,7 +2306,7 @@
           userMemory: readUserMemory(),
           notifPrefs: prefs,
           interestProfile: getInterestProfile(),
-          language: localStorage.getItem('douroub_ai_lang') || 'auto',
+          language: localStorage.getItem('fleet_preferred_lang') || localStorage.getItem('douroub_ai_lang') || 'fr',
           seenIds: C.seenIds.slice(-40)
         })
       });

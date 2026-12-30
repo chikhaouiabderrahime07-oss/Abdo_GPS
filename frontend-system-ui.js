@@ -59,6 +59,10 @@
   function saveBrain() { try { localStorage.setItem(STORE_KEY, JSON.stringify(brain)); } catch (_) {} }
 
   function detectLang() {
+    try {
+      const explicit = localStorage.getItem('fleet_preferred_lang') || '';
+      if (explicit === 'ar' || explicit === 'fr' || explicit === 'en') return explicit;
+    } catch (_) {}
     if (brain.lang && brain.lang !== 'auto') return brain.lang;
     try {
       const aiPref = localStorage.getItem('douroub_ai_lang') || localStorage.getItem('ai_preferred_lang') || '';
@@ -66,7 +70,7 @@
       const mem = JSON.parse(localStorage.getItem('douroub_ai_user_memory_v1') || '{}');
       if (mem.preferredLang && mem.preferredLang !== 'auto') return mem.preferredLang;
     } catch (_) {}
-    return 'ar';
+    return 'fr';
   }
   function getUserName() {
     try {
@@ -163,6 +167,37 @@
         '🛞 Parallélisme des essieux remorque + permutation pneus : jusqu\'à -8% de gasoil et +20 000 km de durée de vie pneu.',
         '⛰️ Utiliser le ralentisseur moteur dans les descentes (El Kantara / Djelfa) triple la durée de vie des plaquettes de frein.'
       ]
+    },
+    en: {
+      open: ['Hey {n}!', 'Hi {n}', 'Heads up {n}', 'Quick note {n} 👀', 'Hello {n}'],
+      close: ['Keep up the great work 💪', 'Smooth runs for Douroub Fleet ✨', 'Stay sharp 😄', 'Watching the fleet for you 🤖', 'Coffee break soon? ☕'],
+      lunch: ['It\'s lunchtime 🍽️! Step away from the screen for 20 min — the trucks are in good hands!'],
+      end_shift: ['Past 4:00 PM 🕓! Great job today — have a safe drive home 🚗✨'],
+      late_work: ['Still online at {h}:00?! The GPS is watching the fleet, get some rest!'],
+      cold_night: ['It\'s {h}:00 at night 🌙! Working the late shift — stay warm and strong 💪'],
+      sat_morning: ['Psst 👀 Working early on a Saturday morning?! Respect for the dedication 😂👏'],
+      friday: ['Happy Friday 🕌✨! Wishing you a peaceful and restful day!'],
+      morning: ['Good morning ☀️! Coffee ready? The Douroub fleet is already rolling!'],
+      thursday: ['It\'s Thursday 🎉! Weekend is right around the corner — finish strong!'],
+      sunday: ['Happy Sunday ☕! Fresh week ahead — Douroub AI is here to back you up!'],
+      speeding: ['🏎️😂 Driving a Ferrari or a heavy truck?! {t} is doing {s} km/h near {p} — a calm call to slow down!'],
+      site_douroub: ['🚛 {t} arrived safely at {p} — ready for document check or next dispatch ✨'],
+      workshop_long: ['🔧 {t} has been in the workshop ({p}) for {hr}h — worth checking release time!'],
+      site_stuck: ['⏳ {t} has been parked at {p} for {hr}h — check loading status or driver availability.'],
+      refuel: ['⛽ {t} just refueled near {p} — check the fuel log for recorded liters.'],
+      vidange: ['🛢️ Oil change / recurring maintenance reminder due for {t}!'],
+      gps_dead: ['📡 {t} GPS signal has been frozen near {p} — check tracker unit or SIM card.'],
+      motivation: ['👏 The fleet is running like clockwork today — clean operations!'],
+      sahara_hint: [
+        '🏜️ Sahara Tip (RN3 Biskra–Touggourt–Hassi Messaoud): blow out air filters & radiators after sandstorms to prevent overheating and excess fuel burn.',
+        '🔥 45°C+ Southern Asphalt: check cold tire pressure in the morning to avoid blowouts on El Oued / Ouargla / Adrar runs.',
+        '💨 Turbo Care: idle the engine for 2 minutes after heavy climbs (El Kantara / Laghouat) before shutting down.'
+      ],
+      truck_trailer_tip: [
+        '🚛 Tractor & Trailer Tip: grease the fifth-wheel plate every 15 days to protect the kingpin on long-haul routes.',
+        '⛽ Fuel Savings: idling a heavy truck burns 2.5–3.5 L/h — cutting engine on >5 min stops saves thousands of liters/year.',
+        '🛞 Trailer axle alignment + tire rotation can cut diesel consumption by up to 8% and extend tire life by +20,000 km.'
+      ]
     }
   };
 
@@ -202,14 +237,27 @@
         '🚛 Recommandation Tracteurs & Remorques : graissage sellette tous les 15j + contrôle flexibles air/EBS + parallélisme essieux (-8% gasoil).',
         '⛽ Efficacité Flotte : limiter le ralenti moteur (~3 L/h) et privilégier le ralentisseur moteur en descente.'
       ]
+    },
+    en: {
+      speeding: ['Speed alert: {t} is traveling at {s} km/h near {p}. A calm preventive call to the driver is advised.'],
+      site_douroub: ['Confirmed arrival: {t} entered {p}. Ready for BL check / next dispatch.'],
+      workshop_long: ['Workshop follow-up: {t} has been at {p} for {hr}h — verify release ETA.'],
+      site_stuck: ['Immobilization alert: {t} parked at {p} for {hr}h — verify loading or driver status.'],
+      refuel: ['Fuel update: {t} refueled near {p} — logged in fuel history.'],
+      vidange: ['Maintenance due: oil change or recurring rule scheduled for {t}.'],
+      gps_dead: ['GPS diagnostic: frozen signal on {t} near {p} — inspect GPS box / SIM.'],
+      motivation: ['Operations update: fleet running smoothly. Douroub AI is ready for your reports.'],
+      sahara_hint: ['🏜️ Sahara Operations Tip: blow out air filters after sandstorms and inspect cold tire pressure before southern runs.'],
+      truck_trailer_tip: ['🚛 Fleet Maintenance Tip: grease fifth-wheel every 15 days and align trailer axles to save up to 8% diesel.']
     }
   };
 
   function pickMsg(cat, vars) {
-    const lang = detectLang() === 'fr' ? 'fr' : 'ar';
+    const dLang = detectLang();
+    const lang = (dLang === 'fr' || dLang === 'en') ? dLang : 'ar';
     const usePlayful = brain.tone !== 'serious' && (brain.tone === 'fun' || (brain.humorAffinity || 0.15) >= 0.28 || (cat === 'ambiance' && Math.random() < (brain.humorAffinity || 0.15)));
-    const b = BANK[lang] || BANK.ar;
-    const pb = PRO_BANK[lang] || PRO_BANK.ar;
+    const b = BANK[lang] || BANK.fr;
+    const pb = PRO_BANK[lang] || PRO_BANK.fr;
     const rawName = getUserName();
     const n = localizeName(rawName, lang);
     const list = (!usePlayful && pb[cat]) ? pb[cat] : (b[cat] || pb.motivation || b.motivation);
@@ -217,7 +265,8 @@
     let txt = '';
     for (let tries = 0; tries < 6; tries++) {
       const o = pick(b.open), body = pick(list), c = pick(b.close);
-      const raw = !usePlayful ? ((n && lang === 'ar') ? (n + ' — ' + body) : body) : (o + '، ' + body + ' ' + c);
+      const sep = lang === 'ar' ? '، ' : ' — ';
+      const raw = !usePlayful ? ((n && lang === 'ar') ? (n + ' — ' + body) : body) : (o + sep + body + ' ' + c);
       const filled = raw
         .replace(/\{n\}/g, n || (lang === 'ar' ? 'صاحبي' : ''))
         .replace(/\{t\}/g, (vars && vars.truck) || '')
@@ -476,7 +525,6 @@
     try {
       const wkKey = currentIsoWeekKey();
       if (!force && brain.lastWeeklyKey === wkKey) return false;
-      const lang = detectLang() === 'fr' ? 'fr' : 'ar';
       let total = 0, moving = 0, overdue = 0, gpsCut = 0, critFuel = 0;
       try {
         const ac = localStorage.getItem('fleet_access_code') || localStorage.getItem('fleetAccessCode') || '';
@@ -493,20 +541,28 @@
         total = window.app.trucks.length;
         moving = window.app.trucks.filter((t) => Number(t.speed || 0) > 2).length;
       }
+      const dLang = detectLang();
+      const lang = (dLang === 'fr' || dLang === 'en') ? dLang : 'ar';
       const gpsOkPct = total > 0 ? Math.max(0, Math.round(((total - gpsCut) / total) * 100)) : 100;
       const vidOkPct = total > 0 ? Math.max(0, Math.round(((total - overdue) / total) * 100)) : 100;
       const n = localizeName(getUserName(), lang);
-      const title = lang === 'fr' ? '📊 Bilan Hebdo — Douroub FleetOS' : '📊 التقييم الأسبوعي لأسطول دروب';
+      const title = lang === 'fr' ? '📊 Bilan Hebdo — Douroub FleetOS' : (lang === 'en' ? '📊 Weekly Fleet Feedback — Douroub' : '📊 التقييم الأسبوعي لأسطول دروب');
       const body = lang === 'fr'
         ? (total > 0
             ? 'Bravo ' + (n || 'l\'équipe') + ' ! Flotte : ' + total + ' camions (' + moving + ' en route) · GPS actif ' + gpsOkPct + '% · Vidanges conformes ' + vidOkPct + '%' + (overdue ? ' (' + overdue + ' à planifier)' : '') + (critFuel ? ' · ' + critFuel + ' carburant bas' : '') + '. Cliquez pour le rapport complet IA !'
             : 'Nouvelle semaine au top ' + (n || '') + ' ! Cliquez pour générer le rapport hebdomadaire complet (KPIs chauffeurs, vidanges, gasoil).')
-        : (total > 0
-            ? 'يعطيك الصحة ' + (n || 'الفريق') + ' 💪 ملخص الأسبوع: ' + total + ' شاحنة (' + moving + ' في الطريق) · GPS سليم ' + gpsOkPct + '% · التزام الفيدونج ' + vidOkPct + '%' + (overdue ? ' (' + overdue + ' قريب/متأخر)' : '') + (critFuel ? ' · ' + critFuel + ' مازوت منخفض' : '') + '. اضغط للتقرير الأسبوعي الكامل!'
-            : 'أسبوع موفق ' + (n || '') + ' 🌟 اضغط هنا باش نوجدلك التقرير الأسبوعي الكامل للأسطول (فيدونج، مازوت، سواقين)!');
+        : (lang === 'en'
+            ? (total > 0
+                ? 'Great work ' + (n || 'team') + '! Fleet: ' + total + ' trucks (' + moving + ' moving) · GPS online ' + gpsOkPct + '% · Oil compliance ' + vidOkPct + '%' + (overdue ? ' (' + overdue + ' due)' : '') + (critFuel ? ' · ' + critFuel + ' low fuel' : '') + '. Click for the full AI weekly report!'
+                : 'Strong new week ' + (n || '') + '! Click to generate your full weekly fleet report (drivers, oil changes, fuel).')
+            : (total > 0
+                ? 'يعطيك الصحة ' + (n || 'الفريق') + ' 💪 ملخص الأسبوع: ' + total + ' شاحنة (' + moving + ' في الطريق) · GPS سليم ' + gpsOkPct + '% · التزام الفيدونج ' + vidOkPct + '%' + (overdue ? ' (' + overdue + ' قريب/متأخر)' : '') + (critFuel ? ' · ' + critFuel + ' مازوت منخفض' : '') + '. اضغط للتقرير الأسبوعي الكامل!'
+                : 'أسبوع موفق ' + (n || '') + ' 🌟 اضغط هنا باش نوجدلك التقرير الأسبوعي الكامل للأسطول (فيدونج، مازوت، سواقين)!'));
       const prompt = lang === 'fr'
         ? 'Donne-moi le bilan hebdomadaire complet de notre flotte Douroub (disponibilité, vidanges, gasoil, GPS et points d\'amélioration)'
-        : 'اعطيني التقرير والتقييم الأسبوعي الكامل لأسطول دروب (الجاهزية، الفيدونج، استهلاك المازوت، حالة GPS وأهم التوصيات)';
+        : (lang === 'en'
+            ? 'Give me the full weekly report and feedback for our Douroub fleet (availability, oil changes, fuel, GPS health, and key recommendations)'
+            : 'اعطيني التقرير والتقييم الأسبوعي الكامل لأسطول دروب (الجاهزية، الفيدونج، استهلاك المازوت، حالة GPS وأهم التوصيات)');
       brain.lastWeeklyKey = wkKey;
       saveBrain();
       return emitUnified('weekly_feedback', { title, body, prompt, severity: 'info' }, 'ai');
@@ -514,12 +570,38 @@
   }
 
   function pushSaharaTip() {
-    const lang = detectLang() === 'fr' ? 'fr' : 'ar';
+    const dLang = detectLang();
+    const lang = (dLang === 'fr' || dLang === 'en') ? dLang : 'ar';
     const cat = Math.random() < 0.5 ? 'sahara_hint' : 'truck_trailer_tip';
     const title = cat === 'sahara_hint'
-      ? (lang === 'fr' ? '🏜️ Conseil Sahara & Grand Sud' : '🏜️ نصيحة صحراوية — دروب')
-      : (lang === 'fr' ? '🚛 Info Tracteurs & Remorques' : '🚛 معلومة شاحنات ومقطورات');
+      ? (lang === 'fr' ? '🏜️ Conseil Sahara & Grand Sud' : (lang === 'en' ? '🏜️ Sahara & South Operations Tip' : '🏜️ نصيحة صحراوية — دروب'))
+      : (lang === 'fr' ? '🚛 Info Tracteurs & Remorques' : (lang === 'en' ? '🚛 Tractor & Trailer Tip' : '🚛 معلومة شاحنات ومقطورات'));
     return emitUnified('ambiance', { title, body: pickMsg(cat, {}), severity: 'fun' }, 'ambiance');
+  }
+
+  function setLanguage(lg, skipAiSync) {
+    const clean = (lg === 'fr' || lg === 'ar' || lg === 'en') ? lg : 'fr';
+    brain.lang = clean;
+    saveBrain();
+    try {
+      localStorage.setItem('fleet_preferred_lang', clean);
+      localStorage.setItem('douroub_ai_lang', clean);
+      const memRaw = localStorage.getItem('douroub_ai_user_memory_v1');
+      const mem = memRaw ? JSON.parse(memRaw) : {};
+      mem.preferredLang = clean;
+      localStorage.setItem('douroub_ai_user_memory_v1', JSON.stringify(mem));
+    } catch (_) {}
+    if (!skipAiSync && window.FleetAIChat && typeof window.FleetAIChat.setLanguage === 'function') {
+      try { window.FleetAIChat.setLanguage(clean, true); } catch (_) {}
+    }
+    return clean;
+  }
+
+  function isOnboardOpen() {
+    try {
+      const m = document.getElementById('notifOnboardModal');
+      return !!(m && m.style.display && m.style.display !== 'none');
+    } catch (_) { return false; }
   }
 
   function scheduleNextAmbiance() {
@@ -529,15 +611,16 @@
     const jitterMs = Math.round(avgGapMs * (0.55 + Math.random() * 0.9));
     setTimeout(() => {
       brain = loadBrain();
-      if (brain.jokesToday < cap && brain.mutedCats.indexOf('ambiance') < 0 && brain.tone !== 'serious' && !document.hidden) {
+      if (brain.jokesToday < cap && brain.mutedCats.indexOf('ambiance') < 0 && brain.tone !== 'serious' && !document.hidden && !isOnboardOpen()) {
         brain.jokesToday++;
         saveBrain();
         const cat = pickTimeAmbianceCat(new Date());
-        const lang = detectLang() === 'fr' ? 'fr' : 'ar';
+        const dLang = detectLang();
+        const lang = (dLang === 'fr' || dLang === 'en') ? dLang : 'ar';
         const title = cat === 'sahara_hint'
-          ? (lang === 'fr' ? '🏜️ Conseil Sahara & Grand Sud' : '🏜️ نصيحة صحراوية — دروب')
+          ? (lang === 'fr' ? '🏜️ Conseil Sahara & Grand Sud' : (lang === 'en' ? '🏜️ Sahara & South Operations Tip' : '🏜️ نصيحة صحراوية — دروب'))
           : (cat === 'truck_trailer_tip'
-            ? (lang === 'fr' ? '🚛 Info Tracteurs & Remorques' : '🚛 معلومة شاحنات ومقطورات')
+            ? (lang === 'fr' ? '🚛 Info Tracteurs & Remorques' : (lang === 'en' ? '🚛 Tractor & Trailer Tip' : '🚛 معلومة شاحنات ومقطورات'))
             : '🤖 Douroub AI');
         emitUnified('ambiance', { title, body: pickMsg(cat, {}), severity: 'fun' }, 'ambiance');
       }
@@ -545,7 +628,7 @@
     }, jitterMs);
   }
   setTimeout(scheduleNextAmbiance, 45000);
-  setTimeout(() => { if (!document.hidden) triggerWeeklyFeedback(false); }, 90000);
+  setTimeout(() => { if (!document.hidden && !isOnboardOpen()) triggerWeeklyFeedback(false); }, 90000);
 
   document.addEventListener('click', function _tabTrack(ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('[data-tab]') : null;
@@ -560,7 +643,7 @@
     isMuted: () => localStorage.getItem('fleet_notif_muted') === 'true',
     ingestAiAlert: (ev) => emitUnified(ev.kind || 'ai', { title: '🤖 Douroub AI' + (ev.truck ? ' · ' + ev.truck : ''), body: ev.text || ev.body || '', truck: ev.truck || '', place: ev.place || '', speed: ev.speed || '', hours: ev.hours || '', prompt: ev.prompt || '', severity: ev.urgent ? 'critical' : 'info' }, 'ai'),
     recordLaugh, recordDismiss, localizeName, pickMsg, pickTimeAmbianceCat,
-    triggerWeeklyFeedback, pushSaharaTip,
+    triggerWeeklyFeedback, pushSaharaTip, setLanguage, getLanguage: detectLang,
     analyzeUserChat, trackTabVisit, getBehaviorProfile, resetBehaviorProfile,
     setTone: (t) => { brain.tone = ['serious', 'executive', 'fun'].includes(t) ? t : 'executive'; saveBrain(); },
     unmuteCategory: (c) => { brain.mutedCats = brain.mutedCats.filter((x) => x !== c); delete brain.dismissCounts[c]; saveBrain(); },
@@ -2192,12 +2275,20 @@
 (function () {
   'use strict';
 
-  var ONBOARD_KEY = 'fleet_notif_onboarded_v2';
+  var ONBOARD_KEY = 'fleet_notif_onboarded_v3';
   var PREFS_KEY = 'fleet_notif_prefs';
   var SOUND_KEY = 'fleet_notif_sound';
+  var LANG_KEY = 'fleet_preferred_lang';
   var EMAIL_KEY = 'fleet_user_email';
   var LABEL_KEY = 'fleet_user_label';
   var EMAIL_RX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  var LANG_OPTIONS = [
+    { id: 'fr', flag: '🇫🇷', title: 'Français', sub: 'Alertes & IA en Français clair (sans Darija)', sample: '🚛 T001 est bien rentré au site — prêt pour contrôle documents ✨' },
+    { id: 'ar', flag: '🇩🇿', title: 'العربية / الدارجة', sub: 'إشعارات ومساعد ذكي بالدارجة الجزائرية', sample: '🚛 T001 دخل للبارك على السلامة — شوف مع الشوفور الوراق ✨' },
+    { id: 'en', flag: '🇬🇧', title: 'English', sub: 'Alerts, Sahara tips & AI in English', sample: '🚛 T001 arrived safely at site — ready for next dispatch ✨' }
+  ];
+  var selectedLang = localStorage.getItem(LANG_KEY) || localStorage.getItem('douroub_ai_lang') || 'fr';
+  if (selectedLang !== 'fr' && selectedLang !== 'ar' && selectedLang !== 'en') selectedLang = 'fr';
 
   var GROUPS = [
     {
@@ -2268,6 +2359,13 @@
       '@media(max-width:560px){.nob-channels,.nob-grid{grid-template-columns:1fr!important}}',
       '.nob-ch{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--nob-card);border:1px solid var(--nob-bd);font-size:11.5px}',
       '.nob-ch-ic{width:34px;height:34px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0}',
+      '.nob-lang-card{background:var(--nob-card);border:1.5px solid rgba(124,58,237,.35);border-radius:15px;padding:13px 15px;box-shadow:0 4px 14px rgba(124,58,237,.08)}',
+      '.nob-lang-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:9px}',
+      '@media(max-width:560px){.nob-lang-grid{grid-template-columns:1fr}}',
+      '.nob-lopt{display:flex;flex-direction:column;gap:3px;padding:10px 11px;border-radius:12px;border:1.5px solid var(--nob-bd);background:var(--nob-surf);cursor:pointer;transition:.16s;text-align:left}',
+      '.nob-lopt:hover{border-color:#7c3aed;background:var(--nob-hov)}',
+      '.nob-lopt.on{border-color:#7c3aed;background:linear-gradient(135deg,rgba(124,58,237,.12),rgba(2,132,199,.1));box-shadow:0 0 0 2px rgba(124,58,237,.18)}',
+      '.nob-lang-prev{margin-top:9px;padding:7px 10px;border-radius:9px;background:var(--nob-surf);border:1px dashed var(--nob-bd);font-size:11.5px;color:var(--nob-tx);display:flex;align-items:center;gap:7px}',
       '.nob-mail-card{background:var(--nob-card);border:1.5px solid rgba(2,132,199,.38);border-radius:15px;padding:14px 16px;box-shadow:0 4px 14px rgba(2,132,199,.07)}',
       '.nob-mail-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:9px;margin-top:9px}',
       '@media(max-width:560px){.nob-mail-grid{grid-template-columns:1fr}}',
@@ -2338,17 +2436,36 @@
       return '<div><div class="nob-grp-t" style="color:' + g.color + '">' + g.title + '</div><div class="nob-grid">' + cards + '</div></div>';
     }).join('');
 
+    var savedLang = localStorage.getItem(LANG_KEY) || localStorage.getItem('douroub_ai_lang') || selectedLang || 'fr';
+    if (savedLang === 'fr' || savedLang === 'ar' || savedLang === 'en') selectedLang = savedLang;
+    var activeLangObj = LANG_OPTIONS.find(function (l) { return l.id === selectedLang; }) || LANG_OPTIONS[0];
+    var langCardsHtml = LANG_OPTIONS.map(function (l) {
+      var isOn = l.id === selectedLang;
+      return '<button type="button" class="nob-lopt' + (isOn ? ' on' : '') + '" data-nob-lang="' + l.id + '" onclick="NotifOnboard.selectLang(\'' + l.id + '\')">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><span style="font-size:14px;font-weight:900;color:var(--nob-tx)">' + l.flag + ' ' + esc(l.title) + '</span>' + (isOn ? '<span style="color:#7c3aed;font-weight:900">✓</span>' : '') + '</div>' +
+        '<div style="font-size:10.5px;color:var(--nob-mu);line-height:1.35"' + (l.id === 'ar' ? ' dir="rtl"' : '') + '>' + esc(l.sub) + '</div>' +
+      '</button>';
+    }).join('');
+
     modal.innerHTML =
       '<div class="nob-box">' +
         '<div class="nob-head">' +
           '<div style="display:flex;gap:13px;align-items:flex-start">' +
-            '<span style="width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,.16);display:inline-flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0">🔔</span>' +
-            '<div><h2>Bienvenue — Configurez vos Alertes Flotte</h2>' +
-            '<p>Choisissez simplement les alertes utiles pour votre poste. Modifiable à tout moment via l\'icône cloche en haut.</p></div>' +
+            '<span style="width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,.16);display:inline-flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0">🌍</span>' +
+            '<div><h2>Bienvenue — Langue &amp; Alertes Flotte</h2>' +
+            '<p>Choisissez votre langue préférée (Notifications + Assistant IA) et vos alertes. Modifiable à tout moment via la cloche 🔔.</p></div>' +
           '</div>' +
           '<button type="button" class="nob-x" title="Fermer" onclick="skipOnboardPrefs()">✕</button>' +
         '</div>' +
         '<div class="nob-body">' +
+          '<div class="nob-lang-card">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+              '<b style="font-size:13px;color:var(--nob-tx)">🌍 Choisissez votre langue / اختر لغتك / Language</b>' +
+              '<span style="font-size:10.5px;font-weight:800;color:#7c3aed;background:rgba(124,58,237,.12);padding:2px 8px;border-radius:999px">Notifications + IA</span>' +
+            '</div>' +
+            '<div class="nob-lang-grid">' + langCardsHtml + '</div>' +
+            '<div id="nobLangPreview" class="nob-lang-prev"' + (activeLangObj.id === 'ar' ? ' dir="rtl"' : '') + '><span>👁️</span><span>' + esc(activeLangObj.sample) + '</span></div>' +
+          '</div>' +
           '<div class="nob-channels">' +
             '<div class="nob-ch"><span class="nob-ch-ic" style="background:rgba(14,165,233,.14);color:#0284c7"><i class="fa-solid fa-bell"></i></span><div><b style="display:block">Alertes à l\'écran</b><span style="color:var(--nob-mu)">Popups rapides pendant que l\'application est ouverte.</span></div></div>' +
             '<div class="nob-ch"><span class="nob-ch-ic" style="background:rgba(16,185,129,.14);color:#059669"><i class="fa-solid fa-envelope"></i></span><div><b style="display:block">Alertes par Email (24h/24)</b><span style="color:var(--nob-mu)">Reçues même si l\'application est fermée (badges bleus).</span></div></div>' +
@@ -2402,6 +2519,34 @@
       '</div>';
 
     modal.style.display = 'flex';
+  }
+
+  function selectLang(lg) {
+    if (lg !== 'fr' && lg !== 'ar' && lg !== 'en') return;
+    selectedLang = lg;
+    if (window.FleetNotifications && typeof window.FleetNotifications.setLanguage === 'function') {
+      window.FleetNotifications.setLanguage(lg);
+    } else {
+      localStorage.setItem(LANG_KEY, lg);
+      localStorage.setItem('douroub_ai_lang', lg);
+    }
+    document.querySelectorAll('#notifOnboardModal [data-nob-lang]').forEach(function (btn) {
+      var id = btn.getAttribute('data-nob-lang');
+      var isOn = id === lg;
+      btn.classList.toggle('on', isOn);
+      var lObj = LANG_OPTIONS.find(function (x) { return x.id === id; });
+      if (lObj) {
+        btn.innerHTML =
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><span style="font-size:14px;font-weight:900;color:var(--nob-tx)">' + lObj.flag + ' ' + esc(lObj.title) + '</span>' + (isOn ? '<span style="color:#7c3aed;font-weight:900">✓</span>' : '') + '</div>' +
+          '<div style="font-size:10.5px;color:var(--nob-mu);line-height:1.35"' + (lObj.id === 'ar' ? ' dir="rtl"' : '') + '>' + esc(lObj.sub) + '</div>';
+      }
+    });
+    var prev = $('nobLangPreview');
+    var active = LANG_OPTIONS.find(function (x) { return x.id === lg; });
+    if (prev && active) {
+      prev.setAttribute('dir', active.id === 'ar' ? 'rtl' : 'ltr');
+      prev.innerHTML = '<span>👁️</span><span>' + esc(active.sample) + '</span>';
+    }
   }
 
   function onToggle(cb) {
@@ -2472,6 +2617,12 @@
     });
 
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    if (window.FleetNotifications && typeof window.FleetNotifications.setLanguage === 'function') {
+      window.FleetNotifications.setLanguage(selectedLang);
+    } else {
+      localStorage.setItem(LANG_KEY, selectedLang);
+      localStorage.setItem('douroub_ai_lang', selectedLang);
+    }
     if ($('nobSound')) localStorage.setItem(SOUND_KEY, $('nobSound').value);
     var dontShow = !($('dontShowNotifOnboardAgain')) || $('dontShowNotifOnboardAgain').checked;
     if (dontShow) localStorage.setItem(ONBOARD_KEY, 'true');
@@ -2504,13 +2655,18 @@
   }
 
   function skip() {
+    if (window.FleetNotifications && typeof window.FleetNotifications.setLanguage === 'function') {
+      window.FleetNotifications.setLanguage(selectedLang);
+    } else {
+      localStorage.setItem(LANG_KEY, selectedLang);
+    }
     var dontShow = $('dontShowNotifOnboardAgain') && $('dontShowNotifOnboardAgain').checked;
     if (dontShow) localStorage.setItem(ONBOARD_KEY, 'true');
     var modal = $('notifOnboardModal');
     if (modal) modal.style.display = 'none';
   }
 
-  window.NotifOnboard = { render: render, onToggle: onToggle, applyPreset: applyPreset, setSound: setSound, testSound: testSound, askBrowserPerm: askBrowserPerm, save: save, skip: skip };
+  window.NotifOnboard = { render: render, selectLang: selectLang, onToggle: onToggle, applyPreset: applyPreset, setSound: setSound, testSound: testSound, askBrowserPerm: askBrowserPerm, save: save, skip: skip };
   window.showNotifOnboard = render;
   window.saveOnboardPrefs = save;
   window.skipOnboardPrefs = skip;

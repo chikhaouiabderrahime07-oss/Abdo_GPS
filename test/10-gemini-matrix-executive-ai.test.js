@@ -208,10 +208,19 @@ test('Executive Dispo Card + Behavioral Notification Adapter adapt tone from use
   ctx.document.activeElement = { tagName: 'INPUT' };
   assert.equal(ctx.window.pushNotification('ambiance', { body: 'test' }), false);
 
-  // Verify zero "خليها على الله" + Sahara hints + Truck/Trailer tips + Weekly Feedback exist
+  // Verify zero "خليها على الله" + Sahara hints + Truck/Trailer tips + Weekly Feedback + FR/AR/EN Language Picker
   assert.equal(src.includes('خليها على الله'), false, 'Should remove repetitive خليها على الله closer');
   assert.ok(FN.pickMsg('sahara_hint', {}).length > 20);
   assert.ok(FN.pickMsg('truck_trailer_tip', {}).length > 20);
   assert.equal(typeof FN.triggerWeeklyFeedback, 'function');
   assert.equal(typeof FN.pushSaharaTip, 'function');
+  FN.setLanguage('fr');
+  assert.equal(FN.getLanguage(), 'fr');
+  assert.equal(/[\u0600-\u06FF]/.test(FN.pickMsg('speeding', { truck: 'T001', speed: 95, place: 'Biskra' })), false, 'French mode must NEVER output Darija/Arabic');
+  FN.setLanguage('en');
+  assert.equal(FN.getLanguage(), 'en');
+  assert.equal(/[\u0600-\u06FF]/.test(FN.pickMsg('sahara_hint', {})), false, 'English mode must output English');
+  FN.setLanguage('ar');
+  assert.equal(FN.getLanguage(), 'ar');
+  assert.ok(/[\u0600-\u06FF]/.test(FN.pickMsg('sahara_hint', {})), 'Arabic mode must output Arabic/Darija');
 });
