@@ -43,14 +43,21 @@
     const today = new Date().toISOString().slice(0, 10);
     const def = {
       tone: 'executive', lang: 'auto', laughs: 0, dailyJokeCap: 20, jokesToday: 0, day: today,
-      dismissCounts: {}, mutedCats: [], seenTs: {}, recentHashes: [],
+      dismissCounts: {}, mutedCats: [], likedCats: [], catScores: {}, langSignals: { ar: 0, fr: 0, en: 0 },
+      seenTs: {}, recentHashes: [], activeHours: {}, tabDwellMs: {},
       humorAffinity: 0.15, chatSamples: 0, playfulChats: 0, formalChats: 0, tabHits: {}, truckFocus: {}
     };
     try {
       const saved = Object.assign(def, JSON.parse(localStorage.getItem(STORE_KEY) || '{}'));
       if (saved.day !== today) { saved.day = today; saved.jokesToday = 0; }
       if (!saved.tabHits || typeof saved.tabHits !== 'object') saved.tabHits = {};
+      if (!saved.tabDwellMs || typeof saved.tabDwellMs !== 'object') saved.tabDwellMs = {};
       if (!saved.truckFocus || typeof saved.truckFocus !== 'object') saved.truckFocus = {};
+      if (!saved.catScores || typeof saved.catScores !== 'object') saved.catScores = {};
+      if (!saved.langSignals || typeof saved.langSignals !== 'object') saved.langSignals = { ar: 0, fr: 0, en: 0 };
+      if (!saved.activeHours || typeof saved.activeHours !== 'object') saved.activeHours = {};
+      if (!Array.isArray(saved.likedCats)) saved.likedCats = [];
+      if (!Array.isArray(saved.mutedCats)) saved.mutedCats = [];
       if (typeof saved.humorAffinity !== 'number') saved.humorAffinity = 0.15;
       return saved;
     } catch (_) { return def; }
@@ -362,8 +369,13 @@
     const anchor = _anchor();
     document.getElementById('fleetActiveToast')?.remove();
     const { title, body, severity, category, truck, prompt } = item;
-    const isAr = /[\u0600-\u06FF]/.test(String(body || title || ''));
+    const curLang = detectLang();
+    const isAr = curLang === 'ar' || /[\u0600-\u06FF]/.test(String(body || title || ''));
     const col = severity === 'critical' ? '#ef4444' : (severity === 'warning' ? '#f59e0b' : (severity === 'fun' ? '#8b5cf6' : '#2563eb'));
+    const likeLbl = curLang === 'ar' ? '👍 عجبني هذا' : (curLang === 'en' ? '👍 I like this' : '👍 J\'aime ça');
+    const dislikeLbl = curLang === 'ar' ? '👎 ما تزيدش توريني كيما هذا' : (curLang === 'en' ? '👎 Don\'t show like this' : '👎 Ne plus voir ça');
+    const askLbl = curLang === 'ar' ? '🤖 اسأل IA' : (curLang === 'en' ? '🤖 Ask AI' : '🤖 IA');
+    const langFlag = curLang === 'ar' ? '🇩🇿 AR' : (curLang === 'en' ? '🇬🇧 EN' : '🇫🇷 FR');
     const el = document.createElement('div');
     el.id = 'fleetActiveToast';
     el.dir = isAr ? 'rtl' : 'ltr';
@@ -372,15 +384,18 @@
       '<div style="display:flex;align-items:flex-start;gap:10px;">' +
         '<div style="flex:1;min-width:0;">' +
           '<div style="font-weight:800;font-size:12.5px;color:' + col + ';display:flex;align-items:center;gap:6px;justify-content:space-between;">' +
-            '<span>' + title + '</span>' +
-            '<button id="ftClose" style="background:none;border:none;color:var(--text-muted,#64748b);cursor:pointer;font-size:16px;line-height:1;">×</button>' +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + title + '</span>' +
+            '<span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0">' +
+              '<button id="ftLang" title="Changer la langue / تبديل اللغة" style="padding:1px 6px;border-radius:999px;border:1px solid rgba(100,116,139,.35);background:rgba(100,116,139,.1);color:var(--text-primary,#0f172a);font-size:10px;font-weight:800;cursor:pointer;">' + langFlag + '</button>' +
+              '<button id="ftClose" style="background:none;border:none;color:var(--text-muted,#64748b);cursor:pointer;font-size:16px;line-height:1;">×</button>' +
+            '</span>' +
           '</div>' +
           (body ? '<div style="font-size:12.5px;color:var(--text-primary,#0f172a);margin-top:4px;line-height:1.48;font-weight:600;">' + body + '</div>' : '') +
           '<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;">' +
-            '<button id="ftHaha" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(139,92,246,.35);background:rgba(139,92,246,.1);color:#7c3aed;font-size:11px;font-weight:800;cursor:pointer;">😂 Haha</button>' +
+            '<button id="ftLike" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(16,185,129,.4);background:rgba(16,185,129,.12);color:#059669;font-size:11px;font-weight:800;cursor:pointer;">' + likeLbl + '</button>' +
+            '<button id="ftDislike" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(239,68,68,.35);background:rgba(239,68,68,.08);color:#dc2626;font-size:11px;font-weight:700;cursor:pointer;">' + dislikeLbl + '</button>' +
             (truck ? '<button id="ftMap" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(37,99,235,.35);background:rgba(37,99,235,.1);color:#1d4ed8;font-size:11px;font-weight:800;cursor:pointer;">🗺️ ' + truck + '</button>' : '') +
-            '<button id="ftAsk" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.1);color:#059669;font-size:11px;font-weight:800;cursor:pointer;">🤖 IA</button>' +
-            '<button id="ftLess" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(100,116,139,.3);background:transparent;color:var(--text-muted,#64748b);font-size:11px;font-weight:700;cursor:pointer;">👎 Moins</button>' +
+            '<button id="ftAsk" style="padding:3px 9px;border-radius:999px;border:1px solid rgba(124,58,237,.35);background:rgba(124,58,237,.1);color:#7c3aed;font-size:11px;font-weight:800;cursor:pointer;">' + askLbl + '</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -396,10 +411,18 @@
     el.addEventListener('mouseenter', () => clearTimeout(_timer));
     el.addEventListener('mouseleave', () => { _timer = setTimeout(dismiss, 3200); });
     document.getElementById('ftClose').onclick = dismiss;
-    document.getElementById('ftHaha').onclick = () => { recordLaugh(); playNotifSound('fun'); dismiss(); };
-    document.getElementById('ftLess').onclick = () => { recordDismiss(category); dismiss(); };
+    document.getElementById('ftLang').onclick = () => {
+      const nextLang = curLang === 'ar' ? 'fr' : (curLang === 'fr' ? 'en' : 'ar');
+      setLanguage(nextLang);
+      dismiss();
+      const conf = nextLang === 'ar' ? '🇩🇿 تم تحويل الإشعارات والمساعد للعربية / الدارجة!' : (nextLang === 'en' ? '🇬🇧 Notifications & AI switched to English!' : '🇫🇷 Notifications & IA passées en Français !');
+      setTimeout(() => emitUnified('info', { title: '🌍 Douroub FleetOS', body: conf, severity: 'info' }, 'lang_switch'), 260);
+    };
+    document.getElementById('ftLike').onclick = () => { recordLike(category); playNotifSound('fun'); dismiss(); };
+    document.getElementById('ftDislike').onclick = () => { recordDislike(category); dismiss(); };
     if (truck && document.getElementById('ftMap')) {
       document.getElementById('ftMap').onclick = () => {
+        trackTruckInspect(truck);
         if (window.ui && ui.switchTab) ui.switchTab('mapSection');
         setTimeout(() => { if (window.MapPlus && MapPlus.isolateByNames) MapPlus.isolateByNames([truck]); }, 350);
         dismiss();
@@ -418,10 +441,37 @@
       return !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
     } catch (_) { return false; }
   }
+  let _activeTabId = 'dashboard', _activeTabSince = Date.now();
+  function trackTruckInspect(truckName) {
+    const k = String(truckName || '').replace(/\s+/g, '').toUpperCase();
+    if (!k) return;
+    brain.truckFocus[k] = (brain.truckFocus[k] || 0) + 1;
+    saveBrain();
+  }
   function analyzeUserChat(text) {
     const s = String(text || '').trim();
     if (!s) return brain.humorAffinity;
     brain.chatSamples = (brain.chatSamples || 0) + 1;
+    const hr = String(new Date().getHours());
+    brain.activeHours[hr] = (brain.activeHours[hr] || 0) + 1;
+
+    // 1. Live Language Behavior Detection & Auto-Alignment
+    const hasAr = /[\u0600-\u06FF]/.test(s);
+    const isEn = !hasAr && /\b(where|what|how|show|list|trucks?|fuel|oil|please|force|arabic|french|english|report|alert|notif)\b/i.test(s) && !/\b(où|combien|camion|gasoil|vidange|merci|donne|bonjour)\b/i.test(s);
+    const detectedChatLang = hasAr ? 'ar' : (isEn ? 'en' : 'fr');
+    brain.langSignals[detectedChatLang] = (brain.langSignals[detectedChatLang] || 0) + 1;
+    // Direct explicit chat instruction to switch language (instant zero-latency sync!)
+    if (/(?:force|met[sz]?|change|switch|بدل|خلي|فرض|رجع).{0,25}(?:arab|darija|عربي|دارج)/i.test(s)) {
+      setLanguage('ar');
+    } else if (/(?:force|met[sz]?|change|switch|بدل|خلي).{0,25}(?:fran[cç]|فرنسي)/i.test(s)) {
+      setLanguage('fr');
+    } else if (/(?:force|met[sz]?|change|switch|بدل|خلي).{0,25}(?:engl|انجليز|إنجليز)/i.test(s)) {
+      setLanguage('en');
+    } else if (!localStorage.getItem('fleet_preferred_lang')) {
+      brain.lang = detectedChatLang;
+    }
+
+    // 2. Tone & Style Adaptation
     const isPlayful = /\b(lol|mdr|haha|hehe|xd|ptdr|lmfao)\b|[😂🤣😄😆😜😉]|هههه|نكت|مزح|ضحك/i.test(s);
     const isFormal = /\b(rapport|audit|kpi|direction|facture|urgent|excel|pdf|dossier|chassis|immatriculation|maintenance|vidange|planning)\b|تقرير|إدارة|عاجل|ملف|صيانة/i.test(s);
     if (isPlayful) {
@@ -432,38 +482,73 @@
       brain.formalChats = (brain.formalChats || 0) + 1;
       brain.humorAffinity = Math.max(0.05, Math.round(((brain.humorAffinity || 0.15) - 0.03) * 100) / 100);
     }
+
+    // 3. Truck & Domain Focus Tracking
     const trucks = s.match(/\bT\s*\d{2,4}\b/gi) || [];
     trucks.forEach((tr) => { const k = tr.replace(/\s+/g, '').toUpperCase(); brain.truckFocus[k] = (brain.truckFocus[k] || 0) + 1; });
     if (/vidang|maint|pneu|frein|panne|atelier|صيانة|فيدونج/i.test(s)) brain.tabHits.maintenance = (brain.tabHits.maintenance || 0) + 1;
-    if (/chauffeur|dispo|mission|remorq|transport|شوفور|سائق/i.test(s)) brain.tabHits.transport = (brain.tabHits.transport || 0) + 1;
+    if (/chauffeur|dispo|mission|remorq|transport|شوفور|شوافر|سائق/i.test(s)) brain.tabHits.transport = (brain.tabHits.transport || 0) + 1;
     if (/gasoil|fuel|plein|station|مازوت/i.test(s)) brain.tabHits.fuel = (brain.tabHits.fuel || 0) + 1;
+    if (/sahara|biskra|touggourt|ouargla|hassi|el oued|adrar|صحرا|بسكرة|ورقلة|حاسي/i.test(s)) brain.tabHits.sahara = (brain.tabHits.sahara || 0) + 1;
     saveBrain();
     return brain.humorAffinity;
   }
   function trackTabVisit(tabId) {
     if (!tabId) return;
+    const now = Date.now();
+    if (_activeTabId && now > _activeTabSince) {
+      const delta = Math.min(30 * 60000, now - _activeTabSince);
+      brain.tabDwellMs[_activeTabId] = (brain.tabDwellMs[_activeTabId] || 0) + delta;
+    }
+    _activeTabId = tabId;
+    _activeTabSince = now;
     brain.tabHits[tabId] = (brain.tabHits[tabId] || 0) + 1;
     saveBrain();
   }
   function getBehaviorProfile() {
-    const topTabs = Object.entries(brain.tabHits || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => ({ tab: k, hits: v }));
+    const topTabs = Object.entries(brain.tabHits || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => ({ tab: k, hits: v, dwellSec: Math.round((brain.tabDwellMs[k] || 0) / 1000) }));
     const topTrucks = Object.entries(brain.truckFocus || {}).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => ({ truck: k, hits: v }));
     const aff = Number(brain.humorAffinity || 0.15);
     const styleLabel = aff <= 0.10 ? 'Corporate Strict' : (aff < 0.28 ? 'Exécutif Pro' : 'Dynamique & Expressif');
-    return { tone: brain.tone, humorAffinity: aff, styleLabel, chatSamples: brain.chatSamples || 0, playfulChats: brain.playfulChats || 0, formalChats: brain.formalChats || 0, topTabs, topTrucks, mutedCats: brain.mutedCats || [] };
+    return {
+      language: detectLang(),
+      langSignals: brain.langSignals || { ar: 0, fr: 0, en: 0 },
+      tone: brain.tone, humorAffinity: aff, styleLabel,
+      chatSamples: brain.chatSamples || 0, playfulChats: brain.playfulChats || 0, formalChats: brain.formalChats || 0,
+      likedCats: brain.likedCats || [], mutedCats: brain.mutedCats || [],
+      catScores: brain.catScores || {}, topTabs, topTrucks
+    };
   }
   function resetBehaviorProfile() {
-    brain.humorAffinity = 0.15; brain.tone = 'executive'; brain.chatSamples = 0; brain.playfulChats = 0; brain.formalChats = 0; brain.tabHits = {}; brain.truckFocus = {}; brain.mutedCats = []; brain.dismissCounts = {};
+    brain.humorAffinity = 0.15; brain.tone = 'executive'; brain.chatSamples = 0; brain.playfulChats = 0; brain.formalChats = 0;
+    brain.tabHits = {}; brain.tabDwellMs = {}; brain.truckFocus = {}; brain.mutedCats = []; brain.likedCats = [];
+    brain.catScores = {}; brain.dismissCounts = {}; brain.activeHours = {};
     saveBrain();
   }
 
-  function recordLaugh() {
+  function recordLike(category) {
+    const cat = String(category || 'ambiance');
     brain.laughs = (brain.laughs || 0) + 1;
-    brain.humorAffinity = Math.min(0.55, Math.round(((brain.humorAffinity || 0.15) + 0.06) * 100) / 100);
+    brain.catScores[cat] = (brain.catScores[cat] || 0) + 2;
+    if (brain.likedCats.indexOf(cat) < 0) brain.likedCats.push(cat);
+    brain.mutedCats = brain.mutedCats.filter((x) => x !== cat);
+    brain.humorAffinity = Math.min(0.55, Math.round(((brain.humorAffinity || 0.15) + 0.05) * 100) / 100);
     brain.dailyJokeCap = Math.min(50, 20 + Math.floor(brain.laughs * 1.5));
     saveBrain();
-    return brain.dailyJokeCap;
+    return { cat, score: brain.catScores[cat], liked: true };
   }
+  function recordDislike(category) {
+    const cat = String(category || 'ambiance');
+    brain.dismissCounts[cat] = (brain.dismissCounts[cat] || 0) + 1;
+    brain.catScores[cat] = (brain.catScores[cat] || 0) - 3;
+    brain.likedCats = brain.likedCats.filter((x) => x !== cat);
+    if (brain.mutedCats.indexOf(cat) < 0) brain.mutedCats.push(cat);
+    brain.humorAffinity = Math.max(0.02, Math.round(((brain.humorAffinity || 0.15) - 0.04) * 100) / 100);
+    brain.dailyJokeCap = Math.max(5, (brain.dailyJokeCap || 20) - 2);
+    saveBrain();
+    return { cat, score: brain.catScores[cat], muted: true };
+  }
+  function recordLaugh() { recordLike('ambiance'); return brain.dailyJokeCap; }
   function recordDismiss(category) {
     const cat = String(category || 'ambiance');
     brain.dismissCounts[cat] = (brain.dismissCounts[cat] || 0) + 1;
@@ -480,13 +565,24 @@
     const cat = canonicalCat(type, d.title || d.body);
     const truck = extractTruck(d);
     const prefs = JSON.parse(localStorage.getItem('fleet_notif_prefs') || '{}');
-    if (prefs[type] === false || prefs[cat] === false || brain.mutedCats.indexOf(cat) >= 0) return false;
+    if (source !== 'lang_switch' && (prefs[type] === false || prefs[cat] === false || brain.mutedCats.indexOf(cat) >= 0)) return false;
     if (localStorage.getItem('fleet_notif_muted') === 'true') return false;
-    if (cat !== 'ambiance' && isDuplicateEvent(cat, truck)) return false;
+    if (cat !== 'ambiance' && source !== 'lang_switch' && isDuplicateEvent(cat, truck)) return false;
 
     if (cat === 'ambiance' && isUserTyping()) return false;
-    const useWitty = brain.tone !== 'serious' && ['speeding', 'site_douroub', 'workshop_long', 'site_stuck', 'refuel', 'vidange', 'gps_dead'].includes(cat);
-    const finalBody = (source === 'ai' && d.body) ? d.body : (useWitty ? pickMsg(cat, { truck, speed: d.speed || '', place: d.place || d.location || '', hours: d.hours || 3 }) : (d.body || ''));
+    // STRICT LANGUAGE ENFORCEMENT: if user chose Arabic/French/English and an incoming alert for a known category arrived in the wrong language, localize it immediately!
+    const curLang = detectLang();
+    const knownLocalizedCats = ['speeding', 'site_douroub', 'workshop_long', 'site_stuck', 'refuel', 'vidange', 'gps_dead', 'sahara_hint', 'truck_trailer_tip'];
+    const rawBody = String(d.body || '');
+    const bodyHasAr = /[\u0600-\u06FF]/.test(rawBody);
+    const wrongLang = knownLocalizedCats.includes(cat) && (
+      (curLang === 'ar' && rawBody && !bodyHasAr) ||
+      (curLang !== 'ar' && rawBody && bodyHasAr)
+    );
+    const useWitty = (brain.tone !== 'serious' || wrongLang) && knownLocalizedCats.includes(cat);
+    const finalBody = (!wrongLang && source === 'ai' && rawBody)
+      ? rawBody
+      : (useWitty ? pickMsg(cat, { truck, speed: d.speed || '', place: d.place || d.location || '', hours: d.hours || 3 }) : rawBody);
     const finalTitle = d.title || (cat === 'ambiance' ? '🤖 Douroub AI' : ('🔔 ' + (truck ? truck + ' · ' : '') + cat.toUpperCase()));
     if (_origPush && source !== 'orig') _origPush(type, Object.assign({}, d, { title: finalTitle, body: finalBody }));
     playNotifSound(d.severity || (cat === 'ambiance' ? 'fun' : 'info'));
@@ -642,13 +738,24 @@
     toggleMute: (m) => localStorage.setItem('fleet_notif_muted', m ? 'true' : 'false'),
     isMuted: () => localStorage.getItem('fleet_notif_muted') === 'true',
     ingestAiAlert: (ev) => emitUnified(ev.kind || 'ai', { title: '🤖 Douroub AI' + (ev.truck ? ' · ' + ev.truck : ''), body: ev.text || ev.body || '', truck: ev.truck || '', place: ev.place || '', speed: ev.speed || '', hours: ev.hours || '', prompt: ev.prompt || '', severity: ev.urgent ? 'critical' : 'info' }, 'ai'),
-    recordLaugh, recordDismiss, localizeName, pickMsg, pickTimeAmbianceCat,
+    recordLike, recordDislike, recordLaugh, recordDismiss, localizeName, pickMsg, pickTimeAmbianceCat,
     triggerWeeklyFeedback, pushSaharaTip, setLanguage, getLanguage: detectLang,
-    analyzeUserChat, trackTabVisit, getBehaviorProfile, resetBehaviorProfile,
+    analyzeUserChat, trackTabVisit, trackTruckInspect, getBehaviorProfile, resetBehaviorProfile,
     setTone: (t) => { brain.tone = ['serious', 'executive', 'fun'].includes(t) ? t : 'executive'; saveBrain(); },
     unmuteCategory: (c) => { brain.mutedCats = brain.mutedCats.filter((x) => x !== c); delete brain.dismissCounts[c]; saveBrain(); },
     getStats: () => Object.assign({}, brain, { behaviorProfile: getBehaviorProfile(), combinationsCount: BANK.ar.open.length * BANK.ar.close.length * Object.values(BANK.ar).filter(Array.isArray).reduce((s, a) => s + a.length, 0) }),
     clearSession: () => { brain.seenTs = {}; saveBrain(); _queue = []; _busy = false; document.getElementById('fleetActiveToast')?.remove(); }
+  };
+  window.FleetBehaviorEngine = {
+    getProfile: getBehaviorProfile,
+    analyzeChat: analyzeUserChat,
+    recordLike,
+    recordDislike,
+    trackTab: trackTabVisit,
+    trackTruck: trackTruckInspect,
+    setLanguage,
+    getLanguage: detectLang,
+    reset: resetBehaviorProfile
   };
 
   console.log('🔔 Unified AI Smart Notification Hub V6.0 loaded');
@@ -2458,6 +2565,11 @@
           '<button type="button" class="nob-x" title="Fermer" onclick="skipOnboardPrefs()">✕</button>' +
         '</div>' +
         '<div class="nob-body">' +
+          '<div style="padding:10px 13px;border-radius:12px;background:rgba(245,158,11,.1);border:1.5px solid rgba(245,158,11,.42);font-size:11.5px;line-height:1.48;color:var(--nob-tx);display:flex;gap:10px;align-items:flex-start">' +
+            '<span style="font-size:16px;flex-shrink:0">🚧</span>' +
+            '<div><b>Application en cours de développement (Prototype Beta) — <span dir="rtl">التطبيق قيد التطوير حالياً</span></b><br>' +
+            '<span style="color:var(--nob-mu)">Version de test interne développée par CHIKHAOUI Abderrahime. <b>Protection des données (Loi n° 18-07 / 25-11) :</b> les noms des chauffeurs, téléphones, permis, emails et statuts de santé sont anonymisés automatiquement avant tout appel à l\'IA externe.</span></div>' +
+          '</div>' +
           '<div class="nob-lang-card">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
               '<b style="font-size:13px;color:var(--nob-tx)">🌍 Choisissez votre langue / اختر لغتك / Language</b>' +

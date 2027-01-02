@@ -3,6 +3,7 @@ const cors = require('cors');
 const fetch = require('node-fetch');
 const mongoose = require('mongoose');
 const fs = require('fs');
+const zlib = require('zlib');
 require('dotenv').config();
 const { calculateVidangeStatus } = require('./config.js');
 
@@ -17,9 +18,89 @@ process.on('unhandledRejection', (reason, promise) => {
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
+app.use((req, res, next) => {
+  if (req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE' || req.method === 'PATCH') {
+    _availCacheAt = 0;
+  }
+  next();
+});
+
+// Zero-dependency Gzip Compression Middleware (cuts 2.5MB payloads down to ~380KB!)
+app.use((req, res, next) => {
+  const ae = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(ae) || req.method === 'HEAD') return next();
+  const origJson = res.json.bind(res);
+  const origSend = res.send.bind(res);
+  const sendGzip = (buf, contentType) => {
+    if (res.headersSent) return;
+    if (buf.length < 1024) {
+      if (contentType && !res.getHeader('Content-Type')) res.setHeader('Content-Type', contentType);
+      return origSend(buf);
+    }
+    zlib.gzip(buf, { level: 6 }, (err, compressed) => {
+      if (res.headersSent) return;
+      if (err) {
+        if (contentType && !res.getHeader('Content-Type')) res.setHeader('Content-Type', contentType);
+        return origSend(buf);
+      }
+      if (contentType && !res.getHeader('Content-Type')) res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', compressed.length);
+      origSend(compressed);
+    });
+  };
+  res.json = (body) => sendGzip(Buffer.from(JSON.stringify(body)), 'application/json; charset=utf-8');
+  res.send = (body) => {
+    if (res.getHeader('Content-Encoding')) return origSend(body);
+    if (typeof body === 'string') return sendGzip(Buffer.from(body, 'utf8'));
+    return origSend(body);
+  };
+  next();
+});
+
+// Fast Gzipped Static Assets (caches versioned ?v= assets in browser + gzips JS/CSS/HTML on the fly)
+const staticGzipCache = new Map();
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const cleanPath = String(req.path || '');
+  if (!/\.(?:js|css|html|svg|json)$/i.test(cleanPath) || cleanPath.includes('..') || cleanPath.startsWith('/api/')) return next();
+  if (!/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) return next();
+  const fullPath = require('path').join(__dirname, cleanPath.replace(/^\/+/, ''));
+  fs.stat(fullPath, (err, st) => {
+    if (err || !st.isFile() || st.size < 1024) return next();
+    const cacheKey = `${fullPath}:${st.mtimeMs}`;
+    const mime = cleanPath.endsWith('.js') ? 'application/javascript; charset=utf-8'
+      : (cleanPath.endsWith('.css') ? 'text/css; charset=utf-8'
+      : (cleanPath.endsWith('.html') ? 'text/html; charset=utf-8'
+      : (cleanPath.endsWith('.svg') ? 'image/svg+xml' : 'application/json; charset=utf-8')));
+    const isVersioned = Boolean(req.query && req.query.v && !cleanPath.endsWith('.html'));
+    const serveBuf = (gz) => {
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Cache-Control', isVersioned ? 'public, max-age=86400' : 'no-cache');
+      res.setHeader('Content-Length', gz.length);
+      if (req.method === 'HEAD') return res.end();
+      res.end(gz);
+    };
+    const cached = staticGzipCache.get(cacheKey);
+    if (cached) return serveBuf(cached);
+    fs.readFile(fullPath, (rErr, raw) => {
+      if (rErr) return next();
+      zlib.gzip(raw, { level: 6 }, (zErr, gz) => {
+        if (zErr) return next();
+        if (staticGzipCache.size > 40) staticGzipCache.clear();
+        staticGzipCache.set(cacheKey, gz);
+        serveBuf(gz);
+      });
+    });
+  });
+});
+
 app.use(express.static(__dirname, {
-  setHeaders: (res, path) => {
-    if (path.endsWith('.html') || path.endsWith('.js') || path.endsWith('.css')) {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html') || filePath.endsWith('.js') || filePath.endsWith('.css')) {
       res.setHeader('Cache-Control', 'no-cache');
     }
   }
@@ -3946,45 +4027,82 @@ app.get('/api/admin/add-code/:code', async (req, res) => {
 });
 
 let lastValidTrucksData = null;
+let lastValidTrucksAt = 0;
+let trucksFetchInFlight = null;
+const TRUCKS_FRESH_TTL_MS = 15000;   // <15s: serve instant from memory
+const TRUCKS_STALE_TTL_MS = 180000;  // 15s-3min: serve instant + refresh in background (SWR)
 
-app.get('/api/trucks', checkAccess, async (req, res) => {
-  const MAX_RETRIES = 3;
-  const RETRY_DELAY_MS = 1500;
-  let lastError = null;
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      const activeKey = getNextGpsKey();
-      const gpsUrl = getGpsUrl('USER_GET_OBJECTS,*', activeKey);
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
-      const r = await fetch(gpsUrl, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!r.ok) throw new Error('GPS API HTTP ' + r.status);
-      const text = await r.text();
+function refreshTrucksFromGps() {
+  if (trucksFetchInFlight) return trucksFetchInFlight;
+  trucksFetchInFlight = (async () => {
+    const MAX_RETRIES = 3;
+    const RETRY_DELAY_MS = 1200;
+    let lastError = null;
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       try {
-        const j = JSON.parse(text);
+        const activeKey = getNextGpsKey();
+        const gpsUrl = getGpsUrl('USER_GET_OBJECTS,*', activeKey);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        const r = await fetch(gpsUrl, { signal: controller.signal });
+        clearTimeout(timeout);
+        if (!r.ok) throw new Error('GPS API HTTP ' + r.status);
+        const text = await r.text();
+        let j;
+        try {
+          j = JSON.parse(text);
+        } catch (parseErr) {
+          console.error(`GPS API Invalid JSON attempt ${attempt}. Length:`, text.length);
+          throw new Error('GPS API a renvoyé des données corrompues.');
+        }
         if (j && (Array.isArray(j) ? j.length > 0 : Object.keys(j).length > 0)) {
           lastValidTrucksData = j;
+          lastValidTrucksAt = Date.now();
         }
-        return res.json(j);
-      } catch(parseErr) {
-        console.error(`GPS API Invalid JSON attempt ${attempt}. Length:`, text.length);
-        throw new Error('GPS API a renvoyé des données corrompues.');
+        return j;
+      } catch (e) {
+        lastError = e;
+        console.warn(`GPS API attempt ${attempt}/${MAX_RETRIES} failed: ${e.message}`);
+        if (attempt < MAX_RETRIES) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
       }
-    } catch (e) {
-      lastError = e;
-      console.warn(`GPS API attempt ${attempt}/${MAX_RETRIES} failed: ${e.message}`);
-      if (attempt < MAX_RETRIES) await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
     }
-  }
+    throw lastError || new Error('GPS API indisponible après plusieurs tentatives.');
+  })().finally(() => {
+    trucksFetchInFlight = null;
+  });
+  return trucksFetchInFlight;
+}
 
-  // Graceful fallback: return last known good data from cache
-  if (lastValidTrucksData) {
-    console.warn(`[GPS Fallback] Serving cached truck data (${Array.isArray(lastValidTrucksData) ? lastValidTrucksData.length : Object.keys(lastValidTrucksData).length} trucks) due to GPS API failure: ${lastError?.message}`);
+app.get('/api/trucks', checkAccess, async (req, res) => {
+  const forceFresh = String(req.query.fresh || '') === '1';
+  const age = lastValidTrucksData ? (Date.now() - lastValidTrucksAt) : Infinity;
+
+  // 1. Fresh memory cache (<15s): instant <5ms response
+  if (!forceFresh && lastValidTrucksData && age < TRUCKS_FRESH_TTL_MS) {
+    res.setHeader('X-Trucks-Cache', 'hit');
     return res.json(lastValidTrucksData);
   }
 
-  res.status(500).json({ error: lastError?.message || 'GPS API indisponible après plusieurs tentatives.' });
+  // 2. Stale-While-Revalidate (15s-3min): serve instantly in <5ms & refresh GPS in background!
+  if (!forceFresh && lastValidTrucksData && age < TRUCKS_STALE_TTL_MS) {
+    res.setHeader('X-Trucks-Cache', 'stale');
+    refreshTrucksFromGps().catch(() => {});
+    return res.json(lastValidTrucksData);
+  }
+
+  // 3. Cold cache or explicit ?fresh=1: wait for single-flight GPS fetch, fallback to lastValidTrucksData
+  try {
+    const j = await refreshTrucksFromGps();
+    res.setHeader('X-Trucks-Cache', 'miss');
+    return res.json(j);
+  } catch (lastError) {
+    if (lastValidTrucksData) {
+      console.warn(`[GPS Fallback] Serving cached truck data due to GPS API failure: ${lastError?.message}`);
+      res.setHeader('X-Trucks-Cache', 'fallback');
+      return res.json(lastValidTrucksData);
+    }
+    return res.status(500).json({ error: lastError?.message || 'GPS API indisponible après plusieurs tentatives.' });
+  }
 });
 
 
@@ -4459,9 +4577,10 @@ app.get('/api/trucks/all', checkAccess, async (req, res) => {
 });
 app.get('/api/trucks/db', checkAccess, async (req, res) => {
   try {
-    const trucks = await Truck.find({}, 'deviceId truckName chassisNumber immatriculation carteNaftal trailer trailerType driverId driverName driverPhone situation lastFuelLiters lastFuelPercent lat lng speed lastUpdate odometer manualOdometer manualOdometerAt').sort({ truckName: 1 }).lean();
-    // Enrich: resolve driverPhone from Driver collection if missing on Truck
-    const allDrivers = await Driver.find({}, 'driverId name phone assignedTruckDeviceId licenseExpiry licenseCategory').lean();
+    const [trucks, allDrivers] = await Promise.all([
+      Truck.find({}, 'deviceId truckName chassisNumber immatriculation carteNaftal trailer trailerType driverId driverName driverPhone situation lastFuelLiters lastFuelPercent lat lng speed lastUpdate odometer manualOdometer manualOdometerAt').sort({ truckName: 1 }).lean(),
+      Driver.find({}, 'driverId name phone assignedTruckDeviceId licenseExpiry licenseCategory').lean()
+    ]);
     const driverByTruck = new Map();
     allDrivers.forEach(d => {
       if (d.assignedTruckDeviceId) driverByTruck.set(d.assignedTruckDeviceId, d);
@@ -5044,35 +5163,31 @@ const ALGERIA_LOGISTICS_HUBS = [
 ];
 
 // Helper: Compute real-time fleet & driver availability with complete logistics possibilities
-async function computeFleetAvailability() {
-  const trucks = await Truck.find({}).lean();
-  const drivers = await Driver.find({}).lean();
-  const trailers = await Trailer.find({}).lean();
-  
-  let activeZoneOps = [];
-  try {
-    activeZoneOps = await ZoneOperation.find({ status: { $in: ['in_progress', 'active', 'en_cours'] } }).lean();
-  } catch(_) {}
+let _availCacheData = null;
+let _availCacheAt = 0;
+let _availInFlight = null;
 
-  let activeRepairOrders = [];
-  try {
-    activeRepairOrders = await RepairOrder.find({ 
-      status: { $in: ['en_cours', 'En cours', 'Diagnostic', 'En attente pièces', 'attente_pieces'] } 
-    }).lean();
-  } catch(_) {}
+async function computeFleetAvailability(forceFresh = false) {
+  if (!forceFresh && _availCacheData && (Date.now() - _availCacheAt) < 8000) return _availCacheData;
+  if (!forceFresh && _availInFlight) return _availInFlight;
+  _availInFlight = _computeFleetAvailabilityImpl().then((data) => {
+    _availCacheData = data;
+    _availCacheAt = Date.now();
+    return data;
+  }).finally(() => { _availInFlight = null; });
+  return _availInFlight;
+}
 
-  let activeDecouchages = [];
-  try {
-    activeDecouchages = await Decouchage.find({}).sort({ date: -1 }).limit(100).lean();
-  } catch(_) {}
-
-  let activeMissions = [];
-  try {
-    activeMissions = await FleetAssignmentHistory.find({ 
-      status: 'active',
-      eventType: 'mission_start'
-    }).lean();
-  } catch(_) {}
+async function _computeFleetAvailabilityImpl() {
+  const [trucks, drivers, trailers, activeZoneOps, activeRepairOrders, activeDecouchages, activeMissions] = await Promise.all([
+    Truck.find({}).lean(),
+    Driver.find({}).lean(),
+    Trailer.find({}).lean(),
+    ZoneOperation.find({ status: { $in: ['in_progress', 'active', 'en_cours'] } }).lean().catch(() => []),
+    RepairOrder.find({ status: { $in: ['en_cours', 'En cours', 'Diagnostic', 'En attente pièces', 'attente_pieces'] } }).lean().catch(() => []),
+    Decouchage.find({}).sort({ date: -1 }).limit(100).lean().catch(() => []),
+    FleetAssignmentHistory.find({ status: 'active', eventType: 'mission_start' }).lean().catch(() => [])
+  ]);
 
   const missionByTruck = new Map();
   const missionByDriver = new Map();
@@ -13043,6 +13158,8 @@ function startServer() {
       await loadSettings();
 
       app.listen(PORT, () => console.log(`🚀 Fleet Analytics Engine running on port ${PORT}`));
+      // Pre-warm live GPS trucks cache immediately so first visitor gets <50ms load!
+      refreshTrucksFromGps().catch(() => {});
       // Run non-destructive recovery first, THEN strictly reconcile vidangeOverrides (zero race & zero orphans)
       setTimeout(async () => {
         await recoverMissingHistoryFromLocalBackup();

@@ -247,9 +247,12 @@
 
   function buildUserMemoryPayload() {
     var fc = window.FleetCompanion;
+    var bp = (window.FleetBehaviorEngine && typeof window.FleetBehaviorEngine.getProfile === 'function')
+      ? window.FleetBehaviorEngine.getProfile()
+      : null;
     return {
       userName: (localStorage.getItem('fleetUsername') || '').trim(),
-      preferredLang: S.memory.preferredLang || (S.language !== 'auto' ? S.language : ''),
+      preferredLang: (bp && bp.language) || localStorage.getItem('fleet_preferred_lang') || S.memory.preferredLang || (S.language !== 'auto' ? S.language : ''),
       facts: (S.memory.facts || []).slice(0, 15),
       watchers: (S.memory.watchers || []).slice(0, 10),
       recentTopics: (S.memory.recentTopics || []).slice(0, 8),
@@ -449,6 +452,29 @@
     }
     if (cmd.type === 'update_notification_prefs' && cmd.payload) {
       var patch = cmd.payload;
+      if (patch.language && /^(ar|fr|en)$/i.test(patch.language)) {
+        var lg = String(patch.language).toLowerCase();
+        S.language = lg;
+        S.memory.preferredLang = lg;
+        localStorage.setItem(LANG_KEY, lg);
+        localStorage.setItem('fleet_preferred_lang', lg);
+        saveMemory();
+        if (window.FleetNotifications && typeof window.FleetNotifications.setLanguage === 'function') {
+          window.FleetNotifications.setLanguage(lg, true);
+        }
+      }
+      if (patch.tone && window.FleetNotifications && typeof window.FleetNotifications.setTone === 'function') {
+        window.FleetNotifications.setTone(patch.tone);
+      }
+      if (patch.muteTopic && window.FleetNotifications && typeof window.FleetNotifications.recordDislike === 'function') {
+        window.FleetNotifications.recordDislike(patch.muteTopic);
+      }
+      if (patch.focusTopic && window.FleetNotifications && typeof window.FleetNotifications.recordLike === 'function') {
+        window.FleetNotifications.recordLike(patch.focusTopic);
+      }
+      if (patch.resetBehavior && window.FleetNotifications && typeof window.FleetNotifications.resetBehaviorProfile === 'function') {
+        window.FleetNotifications.resetBehaviorProfile();
+      }
       if (typeof patch.replySound === 'boolean') { S.replySound = patch.replySound; localStorage.setItem(SOUND_KEY, S.replySound ? '1' : '0'); }
       if (patch.addWatcher) applyMemoryUpdates([{ type: 'watcher', text: patch.addWatcher }]);
       if (patch.removeWatcher) {
@@ -460,7 +486,7 @@
         window.FleetCompanion.applyNotifPrefs(patch);
       }
       renderAll();
-      toast('🔔 Préférences & centres d\'intérêt mis à jour par Douroub AI !', 'success');
+      toast(patch.language ? ('🌍 Langue des notifications & IA → ' + String(patch.language).toUpperCase()) : '🔔 Préférences & comportement mis à jour par Douroub AI !', 'success');
       return;
     }
     if (cmd.type === 'open_dynamic_maintenance' && cmd.payload && cmd.payload.componentName) {
@@ -1242,7 +1268,8 @@
         '<button type="button" class="fai-icon-btn" title="Importer un dossier entier de fichiers Excel/CSV" onclick="document.getElementById(\'faiFolderInput\').click()"><i class="fa-solid fa-folder-open"></i></button>' +
         '<input id="faiInput" type="text" dir="' + (S.language === 'ar' ? 'rtl' : 'auto') + '" class="' + (S.language === 'ar' ? 'rtl' : '') + '" placeholder="' + (S.language === 'ar' ? 'اسأل أي شيء، أرفق ملف أو صورة، @شاحنة أو /image…' : 'Demandez tout, déposez fichier/image, @camion ou /image…') + '" oninput="FleetAIChat.onInput(this.value)" onkeydown="if(event.key===\'Enter\')FleetAIChat.send()">' +
         '<button type="button" class="fai-icon-btn fai-send" onclick="FleetAIChat.send()"' + (S.loading ? ' disabled' : '') + '><i class="fa-solid fa-paper-plane"></i></button>' +
-      '</div>';
+      '</div>' +
+      '<div style="padding:3px 10px 6px;font-size:9.5px;text-align:center;color:var(--fai-muted);background:var(--fai-foot);border-top:1px dashed var(--fai-brd2)">🚧 <b>En cours de développement</b> · <span dir="rtl">قيد التطوير حالياً</span> — 🛡️ Loi 18-07 / 25-11 : identités anonymisées avant IA</div>';
 
     var box = $('faiMsgs');
     if (box) box.scrollTop = box.scrollHeight;
@@ -1634,13 +1661,15 @@
           } catch (_) {}
         }
       }
-      // ALWAYS auto-popup MongoDB Avant→Après Security Guard Modal for ANY pending write (regardless of S.autoExec!)
+      // ALWAYS auto-popup MongoDB Avant→Après Security Guard Modal & Notification/Language prefs (regardless of S.autoExec!)
       var guardOpenedPid = '';
       if (Array.isArray(replyMsg.uiCommands) && replyMsg.uiCommands.length) {
         replyMsg.uiCommands.forEach(function (cmd) {
           if (!cmd || !cmd.autoRun) return;
           if (cmd.type === 'open_db_guard_modal') {
             guardOpenedPid = (cmd.payload && cmd.payload.proposalId) || '';
+            executeUiCommand(cmd);
+          } else if (cmd.type === 'update_notification_prefs') {
             executeUiCommand(cmd);
           } else if (S.autoExec) {
             executeUiCommand(cmd);
@@ -2306,6 +2335,7 @@
           userMemory: readUserMemory(),
           notifPrefs: prefs,
           interestProfile: getInterestProfile(),
+          behaviorProfile: (window.FleetBehaviorEngine && window.FleetBehaviorEngine.getProfile) ? window.FleetBehaviorEngine.getProfile() : null,
           language: localStorage.getItem('fleet_preferred_lang') || localStorage.getItem('douroub_ai_lang') || 'fr',
           seenIds: C.seenIds.slice(-40)
         })

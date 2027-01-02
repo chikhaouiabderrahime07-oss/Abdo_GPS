@@ -2180,7 +2180,12 @@ class FleetTrackerApp {
             if (liveTruck) {
               liveTruck.location = newLoc;
               liveTruck.lastGeocodedCoords = { lat, lng };
-              if (window.ui && window.ui.updateDashboard) window.ui.updateDashboard();
+              if (window.ui && window.ui.updateDashboard) {
+                clearTimeout(window._geoDashTimer);
+                window._geoDashTimer = setTimeout(() => {
+                  if (window.ui && window.ui.updateDashboard) window.ui.updateDashboard();
+                }, 300);
+              }
             }
           });
         }
@@ -2760,11 +2765,13 @@ class UIController {
       // NEW: Decouchage Defaults
       if(this.decouchageDateStart) this.decouchageDateStart.value = '';
       if(this.decouchageDateEnd) this.decouchageDateEnd.value = '';
-      // Safe initial fetch
+      // Safe initial fetch: load Truck DB in parallel, defer heavy off-screen tabs (refuels/maintenance/refs) until after dashboard paints!
       this.loadTruckDbCache().then(() => {
-        this.fetchAndRenderRefuels();
-        this.fetchAndRenderMaintenance();
-        this.loadVehicleReferences();
+        setTimeout(() => {
+          this.fetchAndRenderRefuels();
+          this.fetchAndRenderMaintenance();
+          this.loadVehicleReferences();
+        }, 1800);
       });
     }, 100);
   }
@@ -3028,6 +3035,8 @@ initElements() {
 
   // --- CLOUD SYNC FUNCTIONS ---
   async loadSettingsFromCloud() {
+      if (this._settingsSyncPromise) return this._settingsSyncPromise;
+      this._settingsSyncPromise = (async () => {
       try {
           const res = await fetch(`${FLEET_CONFIG.API.baseUrl}/api/settings`, {
             headers: { 'x-access-code': localStorage.getItem('fleetAccessCode') || this.currentCode || '' }
@@ -3116,6 +3125,8 @@ initElements() {
       } catch (e) {
           console.error("Using defaults (Cloud load failed):", e);
       }
+      })().finally(() => { this._settingsSyncPromise = null; });
+      return this._settingsSyncPromise;
   }
 
   async saveSettingsToCloud() {
@@ -4647,7 +4658,19 @@ renderDecouchageList() {
 
     this.startBtn.disabled = true;
     this.stopBtn.disabled = false;
-    
+
+    // Instant SWR Paint (<150ms): render last cached fleet snapshot immediately while live GPS loads!
+    try {
+      const snapRaw = localStorage.getItem('fleet_trucks_snap_v1');
+      if (snapRaw) {
+        const snap = JSON.parse(snapRaw);
+        if (snap && snap.data && snap.ts && (Date.now() - snap.ts) < 15 * 60000) {
+          if (this.loadingContainer) this.loadingContainer.innerHTML = '';
+          app.processTruckData(snap.data).then(() => this.updateDashboard()).catch(() => {});
+        }
+      }
+    } catch (_) {}
+
     await this.fetchAndUpdateTrucks();
     if (app.pollInterval) clearInterval(app.pollInterval);
     app.pollInterval = setInterval(() => this.fetchAndUpdateTrucks(), FLEET_CONFIG.UI.pollInterval);
@@ -4682,25 +4705,29 @@ renderDecouchageList() {
 
   async fetchAndUpdateTrucks() {
     try {
-      if (this.loadingContainer.innerHTML !== '') {
+      if (this.loadingContainer.innerHTML !== '' && (!app || !app.trucks || app.trucks.size === 0)) {
           this.loadingContainer.innerHTML = '<div style="text-align: center; padding: 20px; color: #666;"><i class="fa-solid fa-sync fa-spin"></i> Mise à jour...</div>';
       }
       this.errorContainer.innerHTML = '';
 
-      // \u2705 Periodic settings refresh (keeps vidange overrides + rules synced without manual reload)
+      // ✅ Run Settings sync & /api/trucks IN PARALLEL (never block live trucks behind settings!)
       const now = Date.now();
-      if (!this.lastSettingsSync || (now - this.lastSettingsSync) > this.settingsSyncIntervalMs) {
-        await this.loadSettingsFromCloud();
-      }
-      
-      const response = await fetch(`${FLEET_CONFIG.API.baseUrl}${FLEET_CONFIG.API.trucksEndpoint}`);
+      const settingsTask = (!this.lastSettingsSync || (now - this.lastSettingsSync) > this.settingsSyncIntervalMs)
+        ? this.loadSettingsFromCloud().catch(() => {})
+        : Promise.resolve();
+      const trucksTask = fetch(`${FLEET_CONFIG.API.baseUrl}${FLEET_CONFIG.API.trucksEndpoint}`);
+
+      const [, response] = await Promise.all([settingsTask, trucksTask]);
       if (!response.ok) throw new Error(`Erreur: ${response.status}`);
 
       const text = await response.text();
       let data;
       try { data = JSON.parse(text); } catch(e) { throw new Error('Veuillez redémarrer votre serveur (node server.js) pour activer cette nouveauté !'); }
       this.loadingContainer.innerHTML = '';
-      
+
+      // Persist compact snapshot for instant <150ms paint on next reload
+      try { localStorage.setItem('fleet_trucks_snap_v1', JSON.stringify({ ts: Date.now(), data })); } catch (_) {}
+
       await app.processTruckData(data);
       app.recordHistory();
       this.updateDashboard();
@@ -14710,17 +14737,22 @@ async runZoneHistoryScan() {
   // \u2705 MAINTENANCE FOLLOW-UP SYSTEM (NEW)
   // ============================================================
 
-  async loadTruckDbCache() {
+  async loadTruckDbCache(force = false) {
+    if (!force && this._truckDbPromise) return this._truckDbPromise;
+    if (!force && this.truckDbCache && this.truckDbCache.length && this._truckDbLoadedAt && (Date.now() - this._truckDbLoadedAt) < 15000) return;
+    this._truckDbPromise = (async () => {
     try {
       // Fetch truck DB + fleet availability in PARALLEL so driver phones are ready before cards render
       const [dbRes, availRes] = await Promise.all([
         fetch(`${FLEET_CONFIG.API.baseUrl}/api/trucks/db`, { headers: { 'x-access-code': this.currentCode } }).catch(() => null),
         fetch(`${FLEET_CONFIG.API.baseUrl}/api/fleet/availability`, { headers: { 'x-access-code': this.currentCode } }).catch(() => null)
       ]);
-      if (dbRes && dbRes.ok) this.truckDbCache = await dbRes.json();
+      if (dbRes && dbRes.ok) { this.truckDbCache = await dbRes.json(); this._truckDbLoadedAt = Date.now(); }
       // Merge driver phones from availability into truckDbCache
       if (availRes && availRes.ok) {
         const availData = await availRes.json();
+        this._dispoData = availData;
+        this._dispoLoadedAt = Date.now();
         const phoneMap = {};
         (availData.items || []).forEach(item => {
           if (item.driver && item.deviceId) {
@@ -14744,6 +14776,8 @@ async runZoneHistoryScan() {
         this._driverInfoByTruck = phoneMap;
       }
     } catch (e) { console.warn('Failed to load truck DB cache:', e.message); }
+    })().finally(() => { this._truckDbPromise = null; });
+    return this._truckDbPromise;
   }
 
   async refreshMaintenanceFollowup() {
@@ -18073,16 +18107,20 @@ _naftalSortTable(tblId, colIdx) {
 
   async fetchDisponibiliteData(renderLoading = true) {
     const container = document.getElementById('dispoTableContainer');
+    if (!renderLoading && this._dispoFetchPromise) return this._dispoFetchPromise;
+    if (!renderLoading && this._dispoData && this._dispoLoadedAt && (Date.now() - this._dispoLoadedAt) < 10000) return;
     if (renderLoading && container && (!this._dispoData || !this._dispoData.items)) {
       container.innerHTML = '<div style="text-align:center; padding:40px; color:var(--text-muted);"><i class="fa-solid fa-sync fa-spin"></i> Chargement disponibilité...</div>';
     }
 
+    this._dispoFetchPromise = (async () => {
     try {
       const res = await fetch(`${FLEET_CONFIG.API.baseUrl}/api/fleet/availability`, {
         headers: { 'x-access-code': this.currentCode }
       });
       if (res.ok) {
         this._dispoData = await res.json();
+        this._dispoLoadedAt = Date.now();
         // Build driver info map for dashboard cards
         this._driverInfoByTruck = {};
         (this._dispoData.items || []).forEach(item => {
@@ -18110,6 +18148,8 @@ _naftalSortTable(tblId, colIdx) {
     } catch (err) {
       console.warn('Erreur chargement suivi disponibilité:', err.message);
     }
+    })().finally(() => { this._dispoFetchPromise = null; });
+    return this._dispoFetchPromise;
   }
 
   updateDispoKPIs() {

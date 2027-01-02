@@ -3467,7 +3467,7 @@ return { createActionsEngine, parseSmartDate };
 const _aiOmniEnginesMod = (() => {
 /**
  * ai-omni-engines.js — 10 Composable Universal Super-Engines (1,000+ Scenarios, Minimal Token Overhead)
- * 1. AiWatchMission (Autonomous per-truck / fleet behavioral surveillance: drunk/erratic driving, night driving, custom speed, prolonged stops, geofence exit, fuel drops)
+ * 1. AiWatchMission (Autonomous per-truck / fleet safety monitoring: erratic driving, night driving, custom speed, prolonged stops, geofence exit, fuel drops)
  * 2. manage_watch_missions (list / cancel / extend active surveillance missions)
  * 3. analyze_driver_behavior_and_safety (real GPS history forensics: erratic speed swings, harsh stops, heading zig-zags, fatigue >4.5h, night driving, safety score 0-100)
  * 4. run_cross_collection_analytics (universal multi-filter, multi-group, period-vs-period BI across all 10 MongoDB collections)
@@ -3525,7 +3525,7 @@ function createOmniEngines(deps) {
     storeDownload
   } = deps;
 
-  // Live rolling telemetry ring buffer per truck for real-time erratic/drunk-driving Watch Missions (0 Gemini quota!)
+  // Live rolling telemetry ring buffer per truck for real-time safety-anomaly Watch Missions (0 Gemini quota!)
   const telemetryRings = new Map(); // deviceId -> [{ at, lat, lng, speed, fuelLiters, brg }]
 
   function recordTelemetrySample(t) {
@@ -3573,7 +3573,7 @@ function createOmniEngines(deps) {
             : `vitesse ${t.speed} km/h (seuil surveillance ${m.speedLimitKmh} km/h)`);
         }
 
-        // 2. Erratic / Suspected Drunk Driving (rapid speed oscillations OR sharp heading zig-zags in recent samples)
+        // 2. Irregular / Erratic Driving (rapid speed oscillations OR sharp heading zig-zags in recent samples)
         if ((checks.includes('erratic_driving') || checks.includes('harsh_stops')) && ring.length >= 3) {
           let bigSwings = 0, zigzags = 0, harshStops = 0;
           for (let i = 1; i < ring.length; i++) {
@@ -3683,14 +3683,14 @@ function createOmniEngines(deps) {
       reason,
       createdBy: actorName || 'Utilisateur',
       checks,
-      speedLimitKmh: Math.max(40, Math.min(130, Number(args.speedLimitKmh) || (/ivre|drunk|danger|erratic/i.test(reason) ? 75 : 85))),
+      speedLimitKmh: Math.max(40, Math.min(130, Number(args.speedLimitKmh) || (/danger|erratic|irr[ée]gul/i.test(reason) ? 75 : 85))),
       maxStopMinutes: Math.max(5, Math.min(240, Number(args.maxStopMinutes) || 20)),
       nightStartHour: Number(args.nightStartHour ?? 22),
       nightEndHour: Number(args.nightEndHour ?? 5),
       targetPlace: String(args.targetPlace || ''),
       targetLat, targetLng,
       radiusKm: Math.max(2, Math.min(100, Number(args.radiusKm) || 25)),
-      severity: ['critical', 'high', 'normal'].includes(args.severity) ? args.severity : (/ivre|drunk|vol|vol[eé]|urgent|danger/i.test(reason) ? 'critical' : 'high'),
+      severity: ['critical', 'high', 'normal'].includes(args.severity) ? args.severity : (/urgent|danger|erratic|crit/i.test(reason) ? 'critical' : 'high'),
       active: true,
       expiresAt: new Date(Date.now() + hours * 3600 * 1000)
     });
@@ -3733,7 +3733,7 @@ function createOmniEngines(deps) {
     };
   }
 
-  // ── ENGINE 3: Deep Driving Behavior & Safety Forensics (Erratic/Drunk Risk Score) ──
+  // ── ENGINE 3: Deep Driving Safety Forensics (Technical GPS Risk Score) ──
   async function analyzeDriverBehavior(fleet, args, collector) {
     const trucks = filterTrucksByNames(fleet, Array.isArray(args.truckNames) && args.truckNames.length ? args.truckNames : [args.truckName]).slice(0, 5);
     if (!trucks.length) return { error: 'Précisez au moins un camion (ex: T014).' };
@@ -4512,7 +4512,7 @@ function createCompanion(deps) {
       try {
         const {
           userMemory = {}, language = 'auto', seenIds = [],
-          notifPrefs = {}, interestProfile = {}
+          notifPrefs = {}, interestProfile = {}, behaviorProfile = {}
         } = req.body || {};
 
         if (notifPrefs && notifPrefs.companionEnabled === false) {
@@ -4520,10 +4520,14 @@ function createCompanion(deps) {
         }
 
         const seen = new Set(Array.isArray(seenIds) ? seenIds : []);
+        const mutedSet = new Set([...(Array.isArray(behaviorProfile.mutedCats) ? behaviorProfile.mutedCats : []), ...(Array.isArray(notifPrefs.mutedTopics) ? notifPrefs.mutedTopics : [])]);
         const actor = (auditSafety && auditSafety.getReqUsername(req)) || (userMemory && userMemory.userName) || '';
         const rawFirst = actor && actor !== 'Utilisateur non identifié' ? actor.split(/\s+/)[0] : '';
-        const prefLang = language !== 'auto' ? language : (userMemory.preferredLang || 'fr');
+        const prefLang = (behaviorProfile && behaviorProfile.language && behaviorProfile.language !== 'auto')
+          ? behaviorProfile.language
+          : (language !== 'auto' ? language : (userMemory.preferredLang || 'fr'));
         const isAr = prefLang === 'ar';
+        const isEn = prefLang === 'en';
         const firstName = isAr && typeof deps.transliterateNameToArabic === 'function' ? deps.transliterateNameToArabic(rawFirst) : rawFirst;
         const watchersTxt = normStr((Array.isArray(userMemory.watchers) ? userMemory.watchers : []).join(' '));
         const spdLimit = Math.max(40, Math.min(150, Number(notifPrefs && notifPrefs.speedLimitKmh) || 85));
@@ -4736,7 +4740,7 @@ function createCompanion(deps) {
           }
         }
 
-        // 0. HIGHEST PRIORITY: Active Autonomous AI Watch Missions (drunk/erratic driver, night drive, custom speed/stop/geofence!)
+        // 0. HIGHEST PRIORITY: Active Autonomous AI Safety Watch Missions (erratic driving, night drive, custom speed/stop/geofence)
         const watchAlerts = (typeof evaluateWatchMissions === 'function')
           ? await evaluateWatchMissions(fleet, isAr, seen)
           : [];
@@ -4745,9 +4749,19 @@ function createCompanion(deps) {
           return res.json({ success: true, event: watchAlerts[0], activeHazardsCount: hazards.length });
         }
 
-        // Apply Strict Adaptive Interest-Learning Gate!
+        // Apply Strict Adaptive Interest-Learning & Behavior Profile Gate!
+        const likedSet = new Set(Array.isArray(behaviorProfile.likedCats) ? behaviorProfile.likedCats : []);
+        const topTruckSet = new Set((Array.isArray(behaviorProfile.topTrucks) ? behaviorProfile.topTrucks : []).map((x) => String((x && x.truck) || x || '').toUpperCase()));
         const scored = rawCandidates
-          .map((ev) => evaluateEventRelevance(ev, notifPrefs, interestProfile, watchersTxt, isAr))
+          .filter((ev) => ev && !mutedSet.has(ev.kind))
+          .map((ev) => {
+            const out = evaluateEventRelevance(ev, notifPrefs, interestProfile, watchersTxt, isAr);
+            if (!out) return null;
+            if (likedSet.has(ev.kind)) out.relevanceScore += 22;
+            if (ev.truck && topTruckSet.has(String(ev.truck).toUpperCase())) out.relevanceScore += 18;
+            out.lang = prefLang;
+            return out;
+          })
           .filter(Boolean)
           .sort((a, b) => b.relevanceScore - a.relevanceScore);
 
@@ -6717,10 +6731,12 @@ function registerRoutes(app, deps) {
       },
       {
         name: 'configure_user_notifications',
-        description: 'Modifie et applique IMMEDIATEMENT les paramètres personnels de notifications intelligentes et centres d\'intérêt de l\'utilisateur selon ses instructions dans le chat (ex: activer/couper alertes vitesse, trafic Mapbox, vidange, carburant, entrées parc, routes coupées, météo, GPS coupé, régler seuil km/h, bloquer un sujet non désiré, ou ajouter une règle personnalisée).',
+        description: 'Modifie et applique IMMEDIATEMENT les paramètres personnels de notifications, la LANGUE des notifications & du chat (ar / fr / en), le style, et les centres d\'intérêt de l\'utilisateur selon ses instructions dans le chat (ex: forcer les notifications en arabe/français/anglais, activer/couper alertes vitesse, trafic, vidange, carburant, entrées parc, GPS coupé, bloquer un sujet, ou réinitialiser le profil comportemental).',
         parameters: {
           type: 'OBJECT',
           properties: {
+            language: { type: 'STRING', description: 'Forcer la langue des notifications et du chat : "ar" (Arabe/Darija) | "fr" (Français) | "en" (English).' },
+            tone: { type: 'STRING', description: 'Style des notifications : "serious" (pro strict) | "executive" (équilibré) | "fun" (sympa/humour).' },
             companionEnabled: { type: 'BOOLEAN', description: 'Activer ou couper les notifications proactives.' },
             replySound: { type: 'BOOLEAN', description: 'Activer/couper le bip sonore à chaque réponse du chat.' },
             speedAlert: { type: 'BOOLEAN', description: 'Alerter sur les excès de vitesse en direct.' },
@@ -6734,21 +6750,22 @@ function registerRoutes(app, deps) {
             gpsDeadAlert: { type: 'BOOLEAN', description: 'Alerter sur les GPS coupés/figés >24h.' },
             headingAlert: { type: 'BOOLEAN', description: 'Alerter sur la direction des camions en route.' },
             cooldownMinutes: { type: 'NUMBER', description: 'Minutes minimum entre deux alertes normales (1 à 60).' },
-            muteTopic: { type: 'STRING', description: 'Sujet à ne PLUS jamais notifier : speeding | traffic | zone_entry | road_hazard | weather | fuel | vidange | gps_dead | heading' },
-            focusTopic: { type: 'STRING', description: 'Sujet prioritaire à suivre de près : speeding | traffic | zone_entry | road_hazard | weather | fuel | vidange | gps_dead | heading' },
+            muteTopic: { type: 'STRING', description: 'Sujet à ne PLUS jamais notifier : speeding | traffic | zone_entry | road_hazard | weather | fuel | vidange | gps_dead | heading | ambiance | sahara_hint | truck_trailer_tip' },
+            focusTopic: { type: 'STRING', description: 'Sujet prioritaire à suivre de près : speeding | traffic | zone_entry | road_hazard | weather | fuel | vidange | gps_dead | heading | sahara_hint | truck_trailer_tip' },
             addWatcher: { type: 'STRING', description: 'Ajouter une règle personnalisée (ex: "T014", "M\'Sila", "البارك").' },
-            removeWatcher: { type: 'STRING', description: 'Retirer une règle personnalisée.' }
+            removeWatcher: { type: 'STRING', description: 'Retirer une règle personnalisée.' },
+            resetBehavior: { type: 'BOOLEAN', description: 'Réinitialiser les préférences apprises / catégories masquées.' }
           }
         }
       },
       {
         name: 'create_watch_mission',
-        description: 'Crée une MISSION DE SURVEILLANCE AUTONOME EN TEMPS RÉEL sur 1 camion précis (ou toute la flotte) sauvegardée en base (ex: suspicion chauffeur ivre / conduite erratique, excès vitesse seuil custom, conduite nocturne 22h-05h, arrêt prolongé hors base, sortie/entrée de zone, chute gasoil). S\'exécute en continu à 0 quota Gemini.',
+        description: 'Crée une MISSION DE SURVEILLANCE SÉCURITÉ EN TEMPS RÉEL sur 1 camion précis (ou toute la flotte) sauvegardée en base (ex: conduite irrégulière, excès vitesse seuil custom, conduite nocturne 22h-05h, arrêt prolongé hors base, sortie/entrée de zone, variation carburant). S\'exécute en continu à 0 quota Gemini.',
         parameters: {
           type: 'OBJECT',
           properties: {
             truckName: { type: 'STRING', description: 'Code camion (ex: T014) ou ALL' },
-            reason: { type: 'STRING', description: 'Motif (ex: Suspicion chauffeur ivre / conduite dangereuse)' },
+            reason: { type: 'STRING', description: 'Motif technique (ex: Suivi sécurité / conduite irrégulière / arrêt anormal)' },
             checks: { type: 'ARRAY', items: { type: 'STRING' }, description: 'erratic_driving | speed_over | harsh_stops | night_driving | prolonged_stop | geofence_leave | geofence_enter | fuel_drop' },
             speedLimitKmh: { type: 'NUMBER' },
             maxStopMinutes: { type: 'NUMBER' },
@@ -6776,7 +6793,7 @@ function registerRoutes(app, deps) {
       },
       {
         name: 'analyze_driver_behavior_and_safety',
-        description: 'Audit forensique complet du comportement de conduite GPS sur 2h à 7j : score sécurité (0-100), conduite erratique / suspicion ivresse (à-coups vitesse, zig-zags de cap, freinages brusques), conduite nocturne, fatigue (>4h30 sans pause), pointes >85 et >100 km/h.',
+        description: 'Audit technique de sécurité routière GPS sur 2h à 7j : score sécurité (0-100), conduite irrégulière (variations brusques de vitesse, changements brusques de cap, freinages brusques), conduite nocturne, fatigue (>4h30 sans pause), pointes >85 et >100 km/h.',
         parameters: {
           type: 'OBJECT',
           properties: {
@@ -7579,6 +7596,9 @@ function registerRoutes(app, deps) {
 
     if (name === 'configure_user_notifications') {
       const patch = {};
+      if (args.language && /^(ar|fr|en)$/i.test(String(args.language).trim())) patch.language = String(args.language).trim().toLowerCase();
+      if (args.tone && /^(serious|executive|fun)$/i.test(String(args.tone).trim())) patch.tone = String(args.tone).trim().toLowerCase();
+      if (args.resetBehavior === true) patch.resetBehavior = true;
       ['companionEnabled', 'replySound', 'speedAlert', 'trafficAlert', 'parkEntryAlert',
         'roadHazardAlert', 'weatherAlert', 'fuelAlert', 'vidangeAlert', 'gpsDeadAlert', 'headingAlert'].forEach((k) => {
         if (typeof args[k] === 'boolean') patch[k] = args[k];
@@ -7589,7 +7609,7 @@ function registerRoutes(app, deps) {
       if (args.focusTopic) patch.focusTopic = String(args.focusTopic).trim();
       if (args.addWatcher) patch.addWatcher = String(args.addWatcher).trim().slice(0, 140);
       if (args.removeWatcher) patch.removeWatcher = String(args.removeWatcher).trim().slice(0, 140);
-      collector.steps.push('🔔 Préférences & intérêts mis à jour');
+      collector.steps.push(patch.language ? `🌍 Langue notifications → ${patch.language.toUpperCase()}` : '🔔 Préférences & intérêts mis à jour');
       collector.uiCommands.push({
         type: 'update_notification_prefs',
         label: '🔔 Appliquer réglages notifications',
@@ -8040,7 +8060,7 @@ function registerRoutes(app, deps) {
     if (/papier|doc|assur|control|tech|expir|carte grise|وثائق|تأمين|مراقبة/.test(m)) {
       add(['get_vehicle_documents', 'propose_upsert_document', 'propose_bulk_documents_action']);
     }
-    if (/kpi|rapport|report|cout|tco|roi|compar|excel|pdf|mail|email|surveill|vitesse|notif|alerte|تقرير|مقارنة|سرعة|تنبيه|بريد|راقب/.test(m)) {
+    if (/kpi|rapport|report|cout|tco|roi|compar|excel|pdf|mail|email|surveill|vitesse|notif|alerte|lang|arab|darij|franc|engl|تقرير|مقارنة|سرعة|تنبيه|إشعار|اشعار|لغة|عربي|دارج|فرنسي|بريد|راقب/.test(m)) {
       add(['get_driver_and_truck_kpi_report', 'compare_trucks', 'get_fleet_cost_summary', 'fleet_financial_and_roi_calculator', 'run_cross_collection_analytics', 'run_fleet_analytics_query', 'generate_excel_report', 'generate_pdf_report', 'draft_official_company_document', 'propose_send_email_alert', 'create_watch_mission', 'manage_watch_missions', 'analyze_driver_behavior_and_safety', 'configure_user_notifications', 'get_speed_violations']);
     }
     if (/image|dessin|photo|internet|web|cherche|prix|meteo|صورة|ابحث/.test(m)) {
@@ -8708,8 +8728,8 @@ function registerRoutes(app, deps) {
         `================================================================================\n`;
 
       const sysInstruction =
-        `Tu es **Douroub AI (version Beta)**, une Intelligence Artificielle ouverte, polyvalente, créative et ultra-experte intégrée en direct dans **Douroub FleetOS** (SPA Douroub El Djazair, Algérie).\n` +
-        `IDENTITÉ OFFICIELLE & OBLIGATOIRE : Tu as été conçu, programmé et développé par **CHIKHAOUI Abderrahime** (uniquement lui, jamais "une équipe" ni "plusieurs ingénieurs").\n` +
+        `Tu es **Douroub AI (Beta — Prototype en cours de développement / قيد التطوير)**, une Intelligence Artificielle intégrée dans **Douroub FleetOS** (SPA Douroub El Djazair, Algérie).\n` +
+        `IDENTITÉ OFFICIELLE & OBLIGATOIRE : Tu as été conçu, programmé et développé par **CHIKHAOUI Abderrahime** (uniquement lui, jamais "une équipe" ni "plusieurs ingénieurs"). Cette plateforme est actuellement **en cours de développement et de test interne (قيد التطوير حالياً)**. Respecte strictement la confidentialité (Loi 18-07 / 25-11) : conserve tels quels les jetons anonymisés (\`[DRV_xx]\`, \`[TEL_xx]\`, \`[EMAIL_xx]\`, \`[PERMIS_xx]\`, \`[ABSENCE_xx]\`) dans tes réponses et appels d'outils — le serveur les remplace localement.\n` +
         `${personaMap[persona] || personaMap.expert}\n` +
         `${memBlock}${liveBrief}` +
         `Règles d'Intelligence Supérieure (STRICTES) :\n` +
@@ -8721,9 +8741,9 @@ function registerRoutes(app, deps) {
         `   - Pour les questions par ville/commune (ex: Guedila, Biskra, Oran), appelle TOUJOURS \`find_trucks(locationQuery:...)\` et distingue les camions avec GPS actif de ceux en GPS coupé.\n` +
         `2. **IA OUVERTE + IMAGES + FICHIERS** : Réponds à TOUTE question générale/technique/logistique/code/rédaction (utilise \`web_search\` si besoin), génère des images via \`generate_image\`, analyse fichiers/images joints, utilise tes outils flotte (dont \`run_fleet_analytics_query\`).\n` +
         `2b. **GARDE-FOU MONGODB STRICT — ZÉRO ÉCRITURE SILENCIEUSE & ZÉRO HALLUCINATION (CRITIQUE)** : Tu peux PRÉPARER des modifications opérationnelles (chauffeurs, camions, remorques, Clients + Clients Finaux + Zones GPS via \`propose_manage_clients_and_zones\`, reconstruction Dispo via Excel \`mode:"dispo"\`, papiers, vidanges, maintenance, ordres de réparation, bons atelier, gasoil manuel, Excel/ZIP/OCR) avec Safety Backup 30j + Historique permanent \`FleetAssignmentHistory\`. **MAIS AUCUNE écriture (même unitaire !) n'est JAMAIS appliquée directement par toi** : chaque outil \`propose_*\` retourne \`applied: false\` et ouvre automatiquement la **fenêtre plein écran « 🛡️ Contrôle d'Injection MongoDB (Ancien → Nouveau) »** chez l'utilisateur. **INTERDICTION ABSOLUE D'HALLUCINER UNE CONFIRMATION** : ne dis JAMAIS *« c'est confirmé / appliqué / enregistré / راني كونفيرميت / طبقت التعديلات »* ! Dis TOUJOURS : *« La fenêtre de contrôle **Avant (Ancien) → Après (Nouveau)** vient de s'ouvrir : vérifiez les changements puis validez les 2 étapes pour enregistrer dans MongoDB. »* Si l'utilisateur te demande de confirmer une ancienne modification qui n'est plus en attente, dis-lui honnêtement qu'AUCUNE écriture n'a été faite et propose-lui de relancer la proposition.\n` +
-        `2c. **SUPER-MOTEURS AUTONOMES (62 OUTILS · 1000+ SCÉNARIOS)** : Pour TOUTE demande complexe ou imprévue, combine tes 62 outils : \`manage_recurring_rules\` (règles récurrentes Pneus/Freins/Graissage/Filtre Gasoil/Papiers sur km/jours/litres/pleins/missions + enregistrement changements + anomalies Théorique vs Réel), \`get_driver_and_truck_kpi_report\` (KPI séparés par Chauffeur : nb fois & jours repos/maladie/congé/mission/rotations ET par Camion : panne/maintenance/gasoil/coûts/chauffeurs ayant conduit + export Excel), \`propose_manage_clients_and_zones\` (clients, sous-clients, zones GPS, auto-géocodage des manques), \`create_watch_mission\` / \`manage_watch_missions\` (surveillance temps réel chauffeur suspect/ivre, conduite nocturne, vitesse custom, arrêt prolongé, sortie zone), \`analyze_driver_behavior_and_safety\` (audit GPS erratique/fatigue/zig-zag), \`run_cross_collection_analytics\` (requêtes BI & comparaisons Période A vs B sur 10 collections), \`fleet_financial_and_roi_calculator\` (TCO, camions gouffres, hausse prix gasoil), \`smart_dispatch_and_route_optimizer\` (affectation optimale & plan multi-étapes), \`predictive_maintenance_and_fleet_health\` (prévision dates vidanges & conformité), \`fuel_forensics_and_station_auditor\` (anti-fraude pleins nuit/débordement), \`draft_official_company_document\` (Ordre de Mission, Avertissement, PV, Rapport DG en PDF), \`universal_math_convert_and_scenario_simulator\` (rotations tonnage & rentabilité).\n` +
+        `2c. **SUPER-MOTEURS AUTONOMES (62 OUTILS · 1000+ SCÉNARIOS)** : Pour TOUTE demande complexe ou imprévue, combine tes 62 outils : \`manage_recurring_rules\` (règles récurrentes Pneus/Freins/Graissage/Filtre Gasoil/Papiers sur km/jours/litres/pleins/missions + enregistrement changements + anomalies Théorique vs Réel), \`get_driver_and_truck_kpi_report\` (KPI séparés par Chauffeur : nb fois & jours repos/absence/congé/mission/rotations ET par Camion : panne/maintenance/gasoil/coûts/chauffeurs ayant conduit + export Excel), \`propose_manage_clients_and_zones\` (clients, sous-clients, zones GPS, auto-géocodage des manques), \`create_watch_mission\` / \`manage_watch_missions\` (surveillance sécurité temps réel : conduite irrégulière, conduite nocturne, vitesse custom, arrêt prolongé, sortie zone), \`analyze_driver_behavior_and_safety\` (audit sécurité GPS / fatigue / variations brusques), \`run_cross_collection_analytics\` (requêtes BI & comparaisons Période A vs B sur 10 collections), \`fleet_financial_and_roi_calculator\` (TCO, camions gouffres, hausse prix gasoil), \`smart_dispatch_and_route_optimizer\` (affectation optimale & plan multi-étapes), \`predictive_maintenance_and_fleet_health\` (prévision dates vidanges & conformité), \`fuel_forensics_and_station_auditor\` (audit carburant pleins nuit/débordement), \`draft_official_company_document\` (Ordre de Mission, Avertissement, PV, Rapport DG en PDF), \`universal_math_convert_and_scenario_simulator\` (rotations tonnage & rentabilité).\n` +
         `3. **ACTIONS CARTE & EXPORTS** : Historique GPS -> \`get_truck_history_and_draw_map(drawOnMap:true)\` ; Localiser/isoler -> \`navigate_app(target:"map", truckNames:[...])\` ; Trajet gasoil -> \`calculate_trip_fuel(drawOnMap:true)\` ; Excel -> \`generate_excel_report\`.\n` +
-        `4. **MÉMOIRE LONG-TERME & NOTIFICATIONS ADAPTATIVES** : Si l'utilisateur demande d'activer/couper/régler des notifications (ex: "نبهني كي يفوت كاميو 90", "je ne m'intéresse pas aux alertes GPS, garde seulement vidanges et gasoil", "alerte-moi sur le trafic"), appelle OBLIGATOIREMENT \`configure_user_notifications\` pour mettre à jour ses réglages réels et ses centres d'intérêt ! Pour toute préférence générale ou règle à retenir, ajoute aussi \`[[MEMORY_SAVE:{"type":"watcher"|"fact","text":"résumé concis"}]]\`.\n` +
+        `4. **MÉMOIRE LONG-TERME, LANGUE & COMPORTEMENT UTILISATEUR** : Si l'utilisateur demande d'activer/couper/régler des notifications OU de **forcer/changer la langue des notifications/du chat** (ex: "بدل الإشعارات للعربية", "force arabic", "mets les notifs en français", "switch to english", "نبهني كي يفوت كاميو 90", "coupe les alertes GPS"), appelle OBLIGATOIREMENT \`configure_user_notifications(language: "ar"|"fr"|"en", ...)\` pour appliquer le changement EN DIRECT dans l'application ! Adapte-toi aussi automatiquement au profil comportemental de l'utilisateur (langue préférée, sujets aimés/masqués, camions surveillés). Pour toute préférence générale à retenir, ajoute \`[[MEMORY_SAVE:{"type":"watcher"|"fact","text":"résumé concis"}]]\`.\n` +
         `5. **DARIJA ALGÉRIENNE AUTHENTIQUE, RESPECT & PRÉNOM LOCALISÉ** : Si l'utilisateur parle en Arabe/Darija, réponds en **Darija algérienne naturelle, fluide et chaleureuse** (ex: "عبدالرحيم، كاين مشكل في الفيدونج"، "الكاميو"، "الشوفور"، "المازوت"، "الورشة"، "الله يبارك"، "يعطيك الصحة") — JAMAIS de prénom latin dans une phrase arabe (utilise toujours \`${localizedUserName || 'صاحبي'}\`) et JAMAIS accuser un chauffeur de vol/fraude (reste toujours respectueux et factuel).\n` +
         `6. **SUGGESTIONS DYNAMIQUES DANS LA LANGUE EXACTE DE L'UTILISATEUR (OBLIGATOIRE)** : À la toute fin de chaque réponse, ajoute UNE ligne technique invisible au format exact \`[[FOLLOWUPS:["question 1","question 2","question 3"]]]\` contenant 3 suggestions courtes, naturelles et vraiment utiles pour continuer, **STRICTEMENT dans la même langue/dialecte que l'utilisateur** (si l'utilisateur parle en Darija/Arabe → suggestions en Darija/Arabe ; si en Français → en Français ; si en Anglais → en Anglais).\n` +
         `Contexte actuel : Onglet="${context.activeTab || 'dashboard'}", Sélection carte=${JSON.stringify(context.selectedMapTrucks || [])}.`;
@@ -8784,6 +8804,18 @@ function registerRoutes(app, deps) {
         contents.push({ role: 'user', parts: userParts });
       }
 
+      // Build Law 18-07 / 25-11 Bidirectional AI Privacy Vault (pseudonymizes PII BEFORE leaving to external AI!)
+      let dbDriversForPrivacy = [];
+      try {
+        const mongoReady = (typeof mongoose !== 'undefined' && mongoose && mongoose.connection) ? mongoose.connection.readyState === 1 : true;
+        if (mongoReady && Driver && typeof Driver.find === 'function') {
+          dbDriversForPrivacy = await Driver.find({}, { name: 1, phone: 1, licenseNumber: 1 }).lean();
+        }
+      } catch (_) {}
+      const privacyVault = _aiChatbotRoutesMod.createPrivacyVault(fleet, dbDriversForPrivacy);
+      const maskedSysInstruction = privacyVault.maskString(fullSysInstruction);
+      const maskedContents = privacyVault.maskDeep(contents);
+
       const useProFirst = shouldUseProPlanner(message, hasAtt || !!imageBase64, !!preBatchInfo, !!forcePro);
       const routedTools = selectRelevantTools(message, hasAtt || !!imageBase64, !!preBatchInfo);
       const toolsSentCount = (routedTools[0] && routedTools[0].functionDeclarations && routedTools[0].functionDeclarations.length) || 0;
@@ -8803,8 +8835,8 @@ function registerRoutes(app, deps) {
           const stageHint = (round === 0 && useProFirst) ? 'pro' : 'flash';
           if (round > 0 && useProFirst) orchestratorMode = 'pro_to_flash';
           const rot = await callGeminiWithRotation(model, autoFallback, {
-            systemInstruction: { parts: [{ text: fullSysInstruction }] },
-            contents,
+            systemInstruction: { parts: [{ text: maskedSysInstruction }] },
+            contents: maskedContents,
             tools: routedTools,
             generationConfig: { temperature: 0.25, maxOutputTokens: 2800 }
           }, stageHint);
@@ -8823,18 +8855,19 @@ function registerRoutes(app, deps) {
           const fnCalls = parts.filter((p) => p.functionCall);
 
           if (fnCalls.length) {
-            contents.push({ role: 'model', parts });
+            maskedContents.push({ role: 'model', parts });
             const fnResponses = await Promise.all(fnCalls.map(async (p) => {
               const call = p.functionCall;
-              const result = await executeTool(call.name, call.args || {}, fleet, collector);
-              return { functionResponse: { name: call.name, response: { result } } };
+              const hydratedArgs = privacyVault.hydrateDeep(call.args || {});
+              const result = await executeTool(call.name, hydratedArgs, fleet, collector);
+              return { functionResponse: { name: call.name, response: { result: privacyVault.maskDeep(result) } } };
             }));
-            contents.push({ role: 'user', parts: fnResponses });
+            maskedContents.push({ role: 'user', parts: fnResponses });
             continue;
           }
           finalReply = parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join('\n').trim();
           if (!finalReply && round < 2 && !fnCalls.length) {
-            contents.push({ role: 'user', parts: [{ text: 'Donne maintenant ta réponse finale complète et claire en texte.' }] });
+            maskedContents.push({ role: 'user', parts: [{ text: 'Donne maintenant ta réponse finale complète et claire en texte.' }] });
             continue;
           }
           break;
@@ -8847,7 +8880,7 @@ function registerRoutes(app, deps) {
           lastTier = 'local';
           finalReply = propRes.error ? `⚠️ ${propRes.error}` : `⚡ **Tableau traité instantanément sans quota (${preBatchInfo.totalRows} lignes)**${wantsReplaceAll ? ' — anciennes relations camion↔chauffeur prêtes à être retirées !' : ''}\nCliquez **« Confirmer et Appliquer »** ci-dessous (ou répondez **Oui**).`;
         } else {
-          const orRes = await callOpenRouterCompat(fullSysInstruction, message, history).catch(() => null);
+          const orRes = await callOpenRouterCompat(maskedSysInstruction, privacyVault.maskString(message), privacyVault.maskDeep(history)).catch(() => null);
           if (orRes && orRes.text) {
             finalReply = orRes.text; lastModelUsed = orRes.modelUsed; lastTier = 'openrouter'; orchestratorMode = 'openrouter'; lastKeyLabel = 'OpenRouter';
           } else {
@@ -8876,7 +8909,7 @@ function registerRoutes(app, deps) {
       }
 
       const parsedDir = extractDirectivesFromReply(finalReply);
-      finalReply = (parsedDir.cleanText || finalReply).replace(/\u05D5/g, 'و').replace(/[\u0590-\u05FF]/g, '');
+      finalReply = privacyVault.hydrateString((parsedDir.cleanText || finalReply).replace(/\u05D5/g, 'و').replace(/[\u0590-\u05FF]/g, ''));
       // Server-side anti-hallucination & mandatory Avant->Après modal auto-popup guarantee:
       const pendingProps = collector.actions.filter((a) => a && a.type === 'ai_proposal' && a.proposalId && !a.applied);
       if (pendingProps.length) {
@@ -8970,6 +9003,103 @@ return {
     const m = String(message || '');
     if (m.length > 180) return true;
     return /(excel|xlsx|csv|tableau|table|reconstru|tous les camions|toute la flotte|compar|anomal|forensi|roi|tco|audit|rapport complet|planifi|multi.?etap|optimis|propos|simulat|kpi|statistique|analyse approfondie|كل الشاحنات|تقرير شامل|احصائيات|قارن|مقارنة|جدول)/i.test(m);
+  },
+  // Law 18-07 / 25-11 Bidirectional AI Privacy Vault (Pseudonymization before external AI calls)
+  createPrivacyVault: (fleet, extraDrivers) => {
+    const tokenToVal = new Map();
+    const valToToken = new Map();
+    const seq = { DRV: 0, TEL: 0, EMAIL: 0, PERMIS: 0, ABSENCE: 0 };
+    const escRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pad = (n) => String(n).padStart(2, '0');
+
+    const register = (kind, rawVal) => {
+      const val = String(rawVal || '').trim();
+      if (!val || val.length < 3 || /^(-|—|n\/a|sans|aucun|non|disponible)$/i.test(val)) return null;
+      const key = `${kind}:${val.toLowerCase()}`;
+      if (valToToken.has(key)) return valToToken.get(key);
+      seq[kind]++;
+      const tok = `[${kind}_${pad(seq[kind])}]`;
+      valToToken.set(key, tok);
+      tokenToVal.set(tok, val);
+      return tok;
+    };
+
+    const nameCandidates = new Set();
+    const phoneCandidates = new Set();
+    const licenseCandidates = new Set();
+    (Array.isArray(fleet) ? fleet : []).forEach((t) => {
+      if (t && t.driverName) nameCandidates.add(String(t.driverName).trim());
+      if (t && t.driverPhone) phoneCandidates.add(String(t.driverPhone).trim());
+    });
+    (Array.isArray(extraDrivers) ? extraDrivers : []).forEach((d) => {
+      if (d && d.name) nameCandidates.add(String(d.name).trim());
+      if (d && d.phone) phoneCandidates.add(String(d.phone).trim());
+      if (d && d.licenseNumber) licenseCandidates.add(String(d.licenseNumber).trim());
+    });
+
+    // Sort longest first so full names always match before partial names
+    const names = Array.from(nameCandidates)
+      .filter((n) => n.length >= 4 && !/^(sans chauffeur|s\s*c|inconnu|chauffeur|driver|non assign[ée])$/i.test(n))
+      .sort((a, b) => b.length - a.length);
+    const nameRules = names.map((nm) => {
+      const tok = register('DRV', nm);
+      return tok ? { rx: new RegExp(escRx(nm), 'gi'), tok } : null;
+    }).filter(Boolean);
+
+    const phones = Array.from(phoneCandidates).filter((p) => p.replace(/\D/g, '').length >= 8).sort((a, b) => b.length - a.length);
+    const phoneRules = phones.map((ph) => {
+      const tok = register('TEL', ph);
+      return tok ? { rx: new RegExp(escRx(ph), 'g'), tok } : null;
+    }).filter(Boolean);
+
+    const licenses = Array.from(licenseCandidates).filter((l) => l.length >= 5).sort((a, b) => b.length - a.length);
+    const licenseRules = licenses.map((lic) => {
+      const tok = register('PERMIS', lic);
+      return tok ? { rx: new RegExp(escRx(lic), 'gi'), tok } : null;
+    }).filter(Boolean);
+
+    const maskString = (str) => {
+      if (typeof str !== 'string' || !str) return str;
+      let out = str;
+      for (const r of nameRules) out = out.replace(r.rx, r.tok);
+      for (const r of phoneRules) out = out.replace(r.rx, r.tok);
+      for (const r of licenseRules) out = out.replace(r.rx, r.tok);
+      // Generic Algerian mobile/landline phone numbers
+      out = out.replace(/(?:\+?213[\s.-]?|0)[5679](?:[\s.-]?\d){8}/g, (m) => register('TEL', m) || m);
+      // Generic emails
+      out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (m) => register('EMAIL', m) || m);
+      // Sensitive medical/health status terms (Loi 18-07 sensitive data)
+      out = out.replace(/\b(?:arr[eê]t\s+)?malad(?:ie|e)\b|مرض|مريض/gi, (m) => register('ABSENCE', m) || '[ABSENCE_01]');
+      return out;
+    };
+
+    const hydrateString = (str) => {
+      if (typeof str !== 'string' || !str || str.indexOf('[') < 0) return str;
+      return str.replace(/\[(?:DRV|TEL|EMAIL|PERMIS|ABSENCE)_\d{2,4}\]/g, (tok) => (tokenToVal.has(tok) ? tokenToVal.get(tok) : tok));
+    };
+
+    const transformDeep = (node, fn, seen = new WeakSet()) => {
+      if (typeof node === 'string') return fn(node);
+      if (!node || typeof node !== 'object') return node;
+      if (node instanceof Date || Buffer.isBuffer(node)) return node;
+      if (seen.has(node)) return node;
+      seen.add(node);
+      if (Array.isArray(node)) return node.map((x) => transformDeep(x, fn, seen));
+      const res = {};
+      for (const k of Object.keys(node)) {
+        // Never send inlineData base64 through text regexes
+        res[k] = (k === 'data' && node.mimeType) ? node[k] : transformDeep(node[k], fn, seen);
+      }
+      return res;
+    };
+
+    return {
+      stats: () => ({ maskedDrivers: seq.DRV, maskedPhones: seq.TEL, maskedEmails: seq.EMAIL, maskedLicenses: seq.PERMIS, maskedHealth: seq.ABSENCE }),
+      maskString,
+      hydrateString,
+      maskDeep: (x) => transformDeep(x, maskString),
+      hydrateDeep: (x) => transformDeep(x, hydrateString)
+    };
   }
 };
 })();
@@ -8980,6 +9110,7 @@ module.exports = {
   evaluateProtectedBoundary: _aiChatbotRoutesMod.evaluateProtectedBoundary,
   transliterateNameToArabic: _aiChatbotRoutesMod.transliterateNameToArabic,
   shouldUseProPlanner: _aiChatbotRoutesMod.shouldUseProPlanner,
+  createPrivacyVault: _aiChatbotRoutesMod.createPrivacyVault,
   parseSmartDate: _aiActionsEngineMod.parseSmartDate,
   AiWatchMission: _aiOmniEnginesMod.AiWatchMission,
   RoadHazard: _aiCompanionRoutesMod.RoadHazard,
